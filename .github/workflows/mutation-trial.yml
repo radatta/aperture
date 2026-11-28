@@ -1,0 +1,46 @@
+name: Mutation trial
+
+# A trial on the mutation-trial branch only (never main, never a PR, never a fork): StrykerJS's mutation score for one
+# shared module, on a hosted runner. Everything that iterates lives in scripts/ci/mutation-trial.sh and its config, so
+# this file is pushed once (the bot has no workflows permission). No secret and a read-only token; Stryker is installed
+# in a scratch dir on the runner, never in a manifest. The report is a public artifact.
+on:
+  push:
+    branches: [mutation-trial]
+
+# A newer push to this branch makes the in-flight trial moot.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Fork guard
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          case "$EVENT" in
+            push | workflow_dispatch) exit 0 ;;
+            pull_request) if [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then exit 0; fi ;;
+          esac
+          echo "::error::this repo's workflows don't run for pull requests from forks (or for event '$EVENT')"
+          exit 1
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: bash scripts/ci/mutation-trial.sh
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }} # a failed run's log is the part worth reading
+        with:
+          name: mutation-report
+          path: mutation-report/
+          retention-days: 7 # public: any signed-in user can download it (INFRA §9 → Public repo)
+          if-no-files-found: warn
