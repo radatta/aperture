@@ -26,9 +26,11 @@ is fitted as OLS on log(wall seconds), on exit-0 jobs.
 
 The common seven:
 
-- **first** run on this lane: no run of the class in 7 days. A `warm` job counts as a typecheck and a lint run.
+- **first** run on this lane: no run of the class ended in the 7 days (exactly) before this one starts. A `warm`
+  job counts as a typecheck and a lint run. The lane is the session's branch, else the git branch at the job's cwd,
+  else the session's name, as heavy.sh logs it.
 - **stale**: over 60 min since the lane's last run ended, or main moved since.
-- **other suites or gates** running, counted per job; other lanes only.
+- **other suites or gates** running, counted per job; other lanes only, never this session's own slots.
 - **other devchecks** running, counted per job; other lanes only.
 - **other typecheck, lint or test-fast** jobs running, counted per job; other lanes only.
 - **daytime**: 07–18 PT.
@@ -43,7 +45,8 @@ Honesty rules:
 - **Every fitted multiplier whose feature is on applies**, including ones whose 95% interval spans 1. Those are
   marked `(n.s.)`; the band belongs to the full model.
 - **What couldn't be read is named and not applied.** That covers a silent mac-stats (no Low Power Mode), unreadable
-  slots (no other-job counts) and a failed git (main-moved not checked).
+  slots or `/proc` (no other-job counts), a failed git (main-moved not checked) and no lane found (first and stale
+  not applied).
 - **A test file** is predicted from this lane's last run of the same command (its first 160 characters, as
   heavy.sh logs it) in 24 h, × the multipliers. With no such run it gets the class median and the no-previous band
   (×0.16–×7.6), and no multipliers.

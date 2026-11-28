@@ -667,6 +667,22 @@ describe('heavy.sh eta lookup (docs/ops/BOARD-ETA.md)', () => {
     expect(r.ev).toMatchObject({ exit: 4, eta: null });
   });
 
+  it('a 0 or junk cap falls back to 2 s, never to `timeout 0` (no cap)', () => {
+    // a model path that is a FIFO with no writer: the lookup blocks on open until its cap ends it
+    const fifo = join(tmp, 'eta-fifo');
+    expect(spawnSync('mkfifo', [fifo]).status).toBe(0);
+    for (const cap of ['0', 'soon']) {
+      const t0 = Date.now();
+      const r = heavy('true', {
+        HEAVY_CLASS: 'test-file',
+        APERTURE_ETA_MODEL: fifo,
+        HEAVY_ETA_TIMEOUT: cap,
+      });
+      expect(r.ev).toMatchObject({ exit: 0, eta: null });
+      expect(Date.now() - t0).toBeLessThan(15_000);
+    }
+  }, 40_000);
+
   it('an unusable model file costs the estimate, never the job: its exit and fields as before', () => {
     writeFileSync(join(tmp, 'bad-model.json'), '{"v":1');
     const own = join(tmp, 'tmpdir'); // heavy.sh's own temp files, apart from other runs' in /tmp

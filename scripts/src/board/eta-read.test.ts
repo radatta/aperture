@@ -1,5 +1,6 @@
 // The live side of the ETA model (eta-read.ts): the model loader, the lane's history newest first, other lanes'
 // slots by owner, power, heavy.sh's lookup and the typed words — on a temp board and a fake /proc.
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -118,6 +119,15 @@ describe('laneHistory', () => {
     expect(laneHistory(hist(), 'lane-a', 'SUITE', NOW, null).prev).toEqual({ end: NOW - 300_000 });
   });
 
+  it('reads exactly 7 days back: a run 7 days plus a minute old is no previous run', () => {
+    const at = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+    const edge = NOW - 7 * 86_400_000;
+    events(at(edge - 60_000), [job(edge - 60_000)]);
+    expect(laneHistory(hist(), 'lane-a', 'LINT', NOW, null).prev).toBeNull();
+    events(at(edge + 60_000), [job(edge + 60_000)]);
+    expect(laneHistory(hist(), 'lane-a', 'LINT', NOW, null).prev).toEqual({ end: edge + 60_000 });
+  });
+
   it('a test file takes its last same-command run within 24 h, the command cut to 160 characters', () => {
     const long = 'pnpm vitest run ' + 'x'.repeat(200);
     events('2026-11-26', [
@@ -198,6 +208,12 @@ describe('slots by owner', () => {
     expect(laneOf(board, 6, board)).toBe('lane-x');
     expect(laneOf(board, 7, board)).toBeNull();
     expect(laneOf(board, null, board)).toBeNull();
+    // a checkout on a branch wins over the session's name, as heavy.sh logs it
+    const repo = join(board, 'repo');
+    mkdirSync(repo);
+    expect(spawnSync('git', ['-C', repo, 'init', '-q', '-b', 'lane-git']).status).toBe(0);
+    expect(laneOf(board, 5, repo)).toBe('lane-git');
+    expect(laneOf(board, 6, repo)).toBe('lane-x');
   });
 });
 

@@ -269,16 +269,16 @@ describe('fitRows: the previous run', () => {
   });
 
   it('a last run over 7 days back is a first run, as live reads it; a warm job counts for typecheck', () => {
-    const old = T0 - 7.5 * 86_400_000 + 60_000;
-    put('events-2026-11-18.jsonl', [job(old)]);
+    // 7.1 days back is inside the refit's read (from minus 8 days) but past the 7-day limit
+    const old = T0 - 7.1 * 86_400_000 + 60_000;
+    put('events-2026-11-19.jsonl', [job(old)]);
     const tc = (end: number) =>
       job(end, { class: 'typecheck', label: 'typecheck', cmd: 'pnpm typecheck', wallSec: 5 });
     const { rows } = rowsOf([
-      job(T0 + 60_000), // lint: its last run is 7.5 days back
+      job(T0 + 60_000), // lint: its last run is 7.1 days back
       job(T0 + 120_000, { class: 'warm', label: 'warm', cmd: 'warm' }),
       tc(T0 + 600_000), // typecheck after a warm: not first
     ]);
-    // the old run starts 40 s before its end, so the gap to the next start is just over 7.5 days
     expect(rows.map((r) => [r.g, r.f.first])).toEqual([
       ['LINT', 1],
       ['TC', 0],
@@ -313,6 +313,29 @@ describe('fitRows: the window, the sample match, gaps and power', () => {
       T0 + 5 * 3_600_000,
     );
     expect(r.skipped).toBeGreaterThan(0);
+  });
+
+  it("its own session's slots are never others, by pid too; a job with no lane never reads as first", () => {
+    const pidOf = (pid: number) => () => {
+      const f = join(dir, 'samples-2026-11-26.jsonl');
+      const lines = readFileSync(f, 'utf8')
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l));
+      for (const l of lines) l.sessions[1].pid = pid; // lane-b's session is the job's owner
+      writeFileSync(f, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+    };
+    expect(
+      rowsOf([job(T0 + 60_000, { pid: 42 })], { extra: pidOf(42) }).rows[0]!.f.otherSuite,
+    ).toBe(0);
+    expect(rowsOf([job(T0 + 60_000, { pid: 42 })], { extra: pidOf(7) }).rows[0]!.f.otherSuite).toBe(
+      1,
+    );
+    const { rows } = rowsOf([job(T0 + 60_000, { branch: '' }), job(T0 + 600_000, { branch: '' })]);
+    expect(rows.map((r) => [r.f.first, r.f.stale])).toEqual([
+      [0, 0],
+      [0, 0],
+    ]);
   });
 
   it("a tick's own gapSec over 3 min inside a job leaves it out", () => {
@@ -432,6 +455,9 @@ describe('refit: each class', () => {
     expect(() => writeModel(p, bad)).toThrow(/not written, the loader would refuse it/);
     expect(readFileSync(p, 'utf8')).toBe('{"old":true}\n');
     expect(() => writeModel(join(dir, 'no-such-dir', 'm.json'), shipped)).toThrow();
+    // the tmp is written, then the rename fails (the target is a directory): the tmp still goes
+    mkdirSync(join(dir, 'a-dir'));
+    expect(() => writeModel(join(dir, 'a-dir'), shipped)).toThrow();
     expect(readdirSync(dir).filter((f) => f.includes('.tmp'))).toEqual([]);
   });
 });

@@ -159,9 +159,9 @@ child=$!
 [ -n "$sig" ] && kill_tree "$child"  # signalled before $child was known
 
 # The ETA lookup (docs/ops/BOARD-ETA.md): this job's estimate from the perf model, beside the command and niced, under
-# a 2 s cap; the event logs it as `eta` (null when the lookup gave none) so est vs actual can be scored. Only the
-# modelled classes (eta.ts LOOKUP_CLASSES, pinned by perf-fields.test.ts), never a load test or a guard run; HEAVY_ETA=0
-# turns it off.
+# HEAVY_ETA_TIMEOUT's cap (2 s by default); the event logs it as `eta` (null when the lookup gave none) so est vs
+# actual can be scored. Only the modelled classes (eta.ts LOOKUP_CLASSES, pinned by perf-fields.test.ts), never a
+# load test or a guard run; HEAVY_ETA=0 turns it off.
 ej=
 eta_cap=${HEAVY_ETA_TIMEOUT:-2}
 # seconds, fractions allowed; 0 or junk is the default (timeout reads 0 as no cap at all)
@@ -294,7 +294,7 @@ if [ -e "$work.stop" ]; then wait "$mon" 2>/dev/null; else kill "$mon" 2>/dev/nu
 [ -n "$slot" ] && rm -f "$slot"
 [ -n "$cj" ] && wait "$cj" 2>/dev/null  # its git calls are each under timeout 5
 eta=
-[ -n "$ej" ] && { wait "$ej" 2>/dev/null; eta=$(cat "$work.eta" 2>/dev/null); }  # at most 2 s after the fork
+[ -n "$ej" ] && { wait "$ej" 2>/dev/null; eta=$(cat "$work.eta" 2>/dev/null); }  # at most $eta_cap s after the fork
 
 read -r pk_pids pk_anon pk_cur pk_thr pk_rss pk_psi pk_cores 2>/dev/null <"$work.peak" ||
   { pk_pids=$pids0 pk_anon=$anon0 pk_cur=0 pk_thr=0 pk_rss=0 pk_psi=0 pk_cores=0; }

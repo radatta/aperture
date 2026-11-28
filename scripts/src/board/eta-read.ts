@@ -54,6 +54,7 @@ export interface Row {
   t: number; // end, ms
   start: number; // ms
   lane: string;
+  pid: number | null; // the owner's Claude session (heavy.sh's `pid`), 0 or absent: none
   class: string;
   label: string | null;
   cmd: string;
@@ -75,6 +76,7 @@ export function toRow(e: any): Row | null {
     t,
     start: t - w * 1000,
     lane: (e.branch || e.name || '?') as string,
+    pid: Number.isInteger(e.pid) && e.pid > 0 ? e.pid : null,
     class: e.class,
     label: typeof e.label === 'string' ? e.label : null,
     cmd: typeof e.cmd === 'string' ? e.cmd : '',
@@ -142,6 +144,7 @@ export function laneHistory(
   let prevCmdSec: number | null = null;
   for (const r of rowsNewestFirst(historyDir, before, FIRST_DAYS)) {
     if (r.lane !== lane || r.t > before) continue;
+    if (before - r.t > FIRST_DAYS * DAY) continue; // exactly 7 days, as the refit (eta-fit.ts fitRows)
     if (!prev && countsAs(r, g)) prev = { end: r.t };
     if (match && prevCmdSec === null && before - r.t <= PREV_CMD_MS && r.wallSec > 0 && match(r))
       prevCmdSec = r.wallSec;

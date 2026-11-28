@@ -69,7 +69,7 @@ function readJsonlFiles(dir: string, re: RegExp, from: number, to: number): unkn
 
 export interface Sample {
   t: number;
-  heavy: { lane: string; name: string; h: string }[];
+  heavy: { lane: string; name: string; pid: number | null; h: string }[];
   gapSec?: number; // the sampler's own note of a pause before this tick
 }
 export interface History {
@@ -98,7 +98,14 @@ export function readHistory(
       const sessions: Record<string, unknown>[] = Array.isArray(s.sessions) ? s.sessions : [];
       const heavy = sessions.flatMap((x) =>
         typeof x?.heavy === 'string' && x.heavy
-          ? [{ lane: String(x.branch || x.name || ''), name: String(x.name || ''), h: x.heavy }]
+          ? [
+              {
+                lane: String(x.branch || x.name || ''),
+                name: String(x.name || ''),
+                pid: Number.isInteger(x.pid) ? (x.pid as number) : null,
+                h: x.heavy,
+              },
+            ]
           : [],
       );
       return [{ t, heavy, ...(typeof s.gapSec === 'number' && { gapSec: s.gapSec }) }];
@@ -175,7 +182,7 @@ export function fitRows(h: History, from: number, to: number): { rows: FitRow[];
     if (!g || r.start < from || r.start >= to) continue;
     const es = ends.get(`${r.lane}|${g}`) ?? [];
     const ei = floorIdx(es, r.start);
-    // live reads FIRST_DAYS back: an older last run is a first run there, so here too
+    // live reads exactly FIRST_DAYS back (laneHistory): an older last run is a first run there, so here too
     const prevEnd = ei >= 0 && r.start - es[ei]! <= FIRST_DAYS * 86_400_000 ? es[ei] : undefined;
     const cs = cmdEnds.get(`${r.lane}|${cut(r.cmd)}`) ?? [];
     const ci = floorIdx(
@@ -199,7 +206,8 @@ export function fitRows(h: History, from: number, to: number): { rows: FitRow[];
     }
     const others = countOthers(
       smp.heavy
-        .filter((x) => x.lane !== r.lane && x.name !== r.lane)
+        // its own session left out by lane, name or pid, as live skips its own slots (eta-read.ts liveOthers)
+        .filter((x) => x.lane !== r.lane && x.name !== r.lane && !(r.pid && x.pid === r.pid))
         .flatMap((x) => x.h.split('+')),
     );
     const p = floorIdx(pt, r.start + 150_000);
@@ -214,6 +222,7 @@ export function fitRows(h: History, from: number, to: number): { rows: FitRow[];
       now: r.start,
       job: r,
       inGate: r.class.startsWith('gate-'),
+      noLane: r.lane === '?', // no branch or name logged: live would find no lane either
       others,
       prev: prevEnd !== undefined ? { end: prevEnd } : null,
       mainAt: m >= 0 ? h.merges[m]! : 0,

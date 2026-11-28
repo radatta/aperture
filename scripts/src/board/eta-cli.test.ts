@@ -10,6 +10,17 @@ import { INVENTED, writeInvented } from './eta-fixture.ts';
 import { loadModel } from './eta-read.ts';
 
 const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url));
+// the spawned CLI reads the real clock: no daytime multiplier, so an exact ETA holds at any hour
+const CLOCKLESS = {
+  ...INVENTED,
+  classes: Object.fromEntries(
+    Object.entries(INVENTED.classes).map(([k, c]) => {
+      const mult = { ...(c!.mult as Record<string, unknown>) };
+      delete mult.daytime;
+      return [k, { ...c, mult }];
+    }),
+  ),
+} as typeof INVENTED;
 let root: string;
 let board: string;
 let model: string;
@@ -21,7 +32,7 @@ beforeEach(() => {
   mkdirSync(join(board, 'leases', 'heavy'), { recursive: true });
   mkdirSync(join(board, 'history'), { recursive: true });
   model = join(root, 'eta-model.json');
-  writeInvented(model);
+  writeInvented(model, CLOCKLESS);
   repo = join(root, 'repo'); // no git repo until a test makes one
   mkdirSync(repo);
 });
@@ -100,9 +111,9 @@ describe('eta <class>', () => {
     const unknown = run(['eta', 'build']);
     expect(unknown.code).not.toBe(0);
     expect(unknown.err).toMatch(/unknown class "build"/);
-    const rest = { ...INVENTED.classes };
+    const rest = { ...CLOCKLESS.classes };
     delete rest.SUITE;
-    writeInvented(model, { ...INVENTED, classes: rest });
+    writeInvented(model, { ...CLOCKLESS, classes: rest });
     expect(run(['eta', 'test']).err).toMatch(/eta test: the model file has no entry for it/);
     writeFileSync(model, '{"v":1');
     const bad = run(['eta', 'lint']);
@@ -169,7 +180,7 @@ describe('eta-refit', () => {
     expect(w.out).toContain(`written: ${model}`);
     const r = loadModel(model);
     expect(r.problems).toEqual([]);
-    expect(r.model!.classes).toEqual(INVENTED.classes); // no rows: every class kept as it was
+    expect(r.model!.classes).toEqual(CLOCKLESS.classes); // no rows: every class kept as it was
     expect(readdirSync(root).filter((f) => f.includes('.tmp'))).toEqual([]);
   });
 });
