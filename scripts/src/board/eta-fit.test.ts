@@ -174,7 +174,9 @@ describe('refit and the file', () => {
     expect(r.model.classes.LINT!.fit).toMatchObject({ date: '2026-11-27', n: 50 });
     expect(r.model.classes.LINT!.baselineSec).not.toBe(shipped.classes.LINT!.baselineSec);
     expect(r.model.classes.TC).toEqual(shipped.classes.TC); // no rows: kept
-    expect(r.lines.join('\n')).toMatch(/typecheck: kept \(0 rows, under 40\), fit 2026-11-18/);
+    expect(r.lines.join('\n')).toContain(
+      `typecheck: kept (0 rows, under 40), fit ${shipped.classes.TC!.fit.date}`,
+    );
     expect(MIN_ROWS).toBe(40);
     const p = join(dir, 'eta-model.json');
     writeModel(p, r.model);

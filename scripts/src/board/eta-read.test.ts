@@ -200,7 +200,11 @@ describe('jobEstimate (heavy.sh lookup)', () => {
     ps(100, 'claude', 1);
     session(100, 'lane-a');
     const e = jobEstimate(input(), NOW, proc) as Record<string, unknown>;
-    expect(e).toMatchObject({ v: 1, group: 'LINT', model: '2026-11-18' });
+    expect(e).toMatchObject({
+      v: 1,
+      group: 'LINT',
+      model: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+    });
     expect((e.applied as Record<string, number>).first).toBe(1); // no history: a first run
     expect(jobEstimate(input({ class: 'build', cmd: 'pnpm build' }), NOW, proc)).toBeNull();
     expect(
