@@ -36,11 +36,18 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+      # A step timeout under the job's, so a hung run fails this step and the upload below still runs.
       - run: bash scripts/ci/mutation-trial.sh
+        timeout-minutes: 20
+      # always(), not !cancelled(): a timed-out or superseded run's partial log is the part worth reading. The package
+      # paths are Stryker's own files, for a run killed before the script copies them into mutation-report/.
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }} # a failed run's log is the part worth reading
+        if: always()
         with:
           name: mutation-report
-          path: mutation-report/
+          path: |
+            mutation-report/
+            packages/shared/stryker.log
+            packages/shared/reports/mutation/
           retention-days: 7 # public: any signed-in user can download it (INFRA §9 → Public repo)
           if-no-files-found: warn
