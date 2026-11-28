@@ -82,9 +82,14 @@ Honesty rules:
   steps' durations from `pnpm board eta <class>`, quoting its band, rather than guessing. Review, plan and PR steps
   have no series here; they keep the measured history behind `pnpm board lane --plan`.
 - **Est vs actual, per job.** heavy.sh starts `eta-job` beside each job of a modelled class, niced, under a 2 s cap
-  and off the command's path, and logs the result as the job event's `eta` key:
+  (`HEAVY_ETA_TIMEOUT`) and off the command's path, and logs the result as the job event's `eta` key:
   `{v, group, sec, lo, hi, applied, model}`, or `null` when the lookup gave none. A class outside the list, a load
   test, a guard run, `HEAVY_DETAIL=0` or `HEAVY_ETA=0` gets no key. `eta-error` scores those keys.
+- **Its cost.** Measured 2026-11-27 over 20 alternating lint runs: wrapper overhead 0.29 s with the lookup, 0.31 s
+  without; the lookup alone 0.24 s median, 0.27–0.65 s beside a running gate. The wrapper waits for it after the job,
+  so only a job shorter than the lookup ends later; the job's own `wallSec` and exit are never touched. Its node
+  process is in the container cgroup for that second, so a short job's container peaks (pids, anon) include it; the
+  subtree peaks don't.
 
 ## Lanes view
 
@@ -115,4 +120,9 @@ The view writes nothing. Usage numbers stay local (docs/ops/PUBLIC-CONTENT.md): 
 - `mult: {<name>: {x, lo, hi}}`.
 
 Typecheck adds `mixture`; test-file adds `medianSec` and `bandNoPrev`. Objects only, so prettier leaves the file as
-written. The seed (fit 2026-11-18) is the 11-18 analysis's current-era fit.
+written. `fit.date` is the refit's Pacific day, and is the model id `eta-error` groups by. The seed (fit 2026-11-18)
+is the 11-18 analysis's current-era fit.
+
+`APERTURE_ETA_MODEL=<path>` points every read and `eta-refit --write` at another file. It is the tests' seam; with it
+unset, a refit rewrites only `scripts/board/eta-model.json`. A refit that would write a file the loader refuses
+(a missing field, a non-finite number) writes nothing and says why.

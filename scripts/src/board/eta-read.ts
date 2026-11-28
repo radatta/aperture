@@ -168,24 +168,38 @@ export function claudeOf(procDir: string, pid: number): number | null {
   }
   return null;
 }
-const laneOfSession = (boardDir: string, pid: number | null): string | null => {
-  if (pid === null) return null;
-  const s = json(join(boardDir, 'sessions', `${pid}.json`));
-  return (s?.branch || s?.name || null) as string | null;
-};
+// A session's lane as heavy.sh logs its events: the session file's branch, else the git branch at the job's cwd; the
+// session's name is the last resort, for a lookup outside any checkout.
+const sessionFile = (boardDir: string, pid: number | null) =>
+  pid === null ? null : json(join(boardDir, 'sessions', `${pid}.json`));
+export function laneOf(boardDir: string, pid: number | null, cwd: string): string | null {
+  const s = sessionFile(boardDir, pid);
+  return (s?.branch || laneAt(cwd) || s?.name || null) as string | null;
+}
 
-// Other lanes' running heavy jobs by kind: every live slot bar the caller's own wrapper and its lane's. A slot whose
-// session can't be found counts as another lane's (a job run from a plain shell still loads the box).
+// Other lanes' running heavy jobs by kind: every live slot bar the caller's own wrapper, its own session's and its
+// lane's. A slot whose session can't be found counts as another lane's (a job run from a plain shell still loads
+// the box). null when the slots dir or /proc can't be read: unknown, never a quiet 0.
 export function liveOthers(
   boardDir: string,
   procDir: string,
   lane: string | null,
   ownWrapper: number | null,
-): Others {
+  ownClaude: number | null = null,
+): Others | null {
+  try {
+    readdirSync(join(boardDir, 'leases', 'heavy'));
+    readdirSync(procDir);
+  } catch {
+    return null;
+  }
   const heavy: string[] = [];
   for (const s of liveSlots(boardDir, procDir)) {
     if (ownWrapper !== null && s.wrapperPid === ownWrapper) continue;
-    const l = laneOfSession(boardDir, claudeOf(procDir, s.wrapperPid ?? s.pid));
+    const c = claudeOf(procDir, s.wrapperPid ?? s.pid);
+    if (ownClaude !== null && c === ownClaude) continue;
+    const f = sessionFile(boardDir, c);
+    const l = (f?.branch || f?.name || null) as string | null;
     if (lane !== null && l === lane) continue;
     heavy.push(s.label || s.class);
   }
@@ -225,6 +239,7 @@ export interface Where {
   cwd: string;
   lane: string | null;
   ownWrapper: number | null;
+  ownClaude?: number | null; // the caller's Claude session, whose own slots are never "other"
   now: number;
 }
 
@@ -236,11 +251,12 @@ export function liveCtx(w: Where, g: Group, job: Job, match: ((r: Row) => boolea
       : laneHistory(join(w.board, 'history'), w.lane, g, w.now, match);
   let others: Others | null;
   try {
-    others = liveOthers(w.board, w.proc, w.lane, w.ownWrapper);
+    others = liveOthers(w.board, w.proc, w.lane, w.ownWrapper, w.ownClaude ?? null);
   } catch {
     others = null;
   }
   return {
+    noLane: w.lane === null,
     now: w.now,
     job,
     inGate: job.class.startsWith('gate-'),
@@ -270,8 +286,8 @@ export function jobEstimate(input: unknown, now: number, procDir = '/proc'): obj
   if (!model?.classes[g]) return null;
   const owner = Number(i.owner);
   const cwd = typeof i.cwd === 'string' ? i.cwd : process.cwd();
-  const lane =
-    laneOfSession(i.board, Number.isInteger(owner) && owner > 0 ? owner : null) ?? laneAt(cwd);
+  const ownClaude = Number.isInteger(owner) && owner > 0 ? owner : null;
+  const lane = laneOf(i.board, ownClaude, cwd);
   const wrapper = Number(i.wrapper);
   const want = cut(job.cmd);
   const ctx = liveCtx(
@@ -281,6 +297,7 @@ export function jobEstimate(input: unknown, now: number, procDir = '/proc'): obj
       cwd,
       lane,
       ownWrapper: Number.isInteger(wrapper) ? wrapper : null,
+      ownClaude,
       now,
     },
     g,

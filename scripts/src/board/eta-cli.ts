@@ -2,14 +2,13 @@
 // this loads the refit and the usage side only for the verbs that need them, so heavy.sh's `eta-job` lookup and the
 // rest of the board CLI never pay for them.
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { boardDir } from '../bot/lock-cache.ts';
 import { formatEstimate, type Estimate, type Model } from './eta.ts';
 import {
   claudeOf,
   jobEstimate,
-  laneAt,
+  laneOf,
   loadModel,
   modelPath,
   parseTyped,
@@ -33,20 +32,19 @@ const model = (): Model => {
   return m;
 };
 
-// Where a typed lookup runs: this session's lane (its sessions file), else the checkout's branch.
+// Where a typed lookup runs: this session's lane, as heavy.sh logs it (eta-read.ts laneOf).
 function here(b: string, now: number): Where {
   const cwd = process.env.INIT_CWD ?? process.cwd();
-  let lane: string | null = null;
   const s = claudeOf('/proc', process.pid);
-  if (s !== null) {
-    try {
-      const f = JSON.parse(readFileSync(join(b, 'sessions', `${s}.json`), 'utf8'));
-      lane = f.branch || f.name || null;
-    } catch {
-      lane = null;
-    }
-  }
-  return { board: b, proc: '/proc', cwd, lane: lane ?? laneAt(cwd), ownWrapper: null, now };
+  return {
+    board: b,
+    proc: '/proc',
+    cwd,
+    lane: laneOf(b, s, cwd),
+    ownWrapper: null,
+    ownClaude: s,
+    now,
+  };
 }
 
 // A date (YYYY-MM-DD, midnight UTC) or an ISO time.

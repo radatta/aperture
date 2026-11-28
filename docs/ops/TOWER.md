@@ -482,7 +482,7 @@ pnpm board lane --clear          (Cleanup)
 - An unreadable file shows as a problem row in SOURCES, never dropped.
 - **The step plan** (`--plan`, at Plan's end, again whenever the estimates move): each step of
   `plan build gate review local dev pr` the lane will run, with its range in minutes from measured board history
-  (`pnpm board eta <class>` for gate, test and devcheck steps — docs/ops/BOARD-ETA.md — and archived lanes'
+  (`pnpm board eta <class>`'s band as printed for gate, test and devcheck steps — docs/ops/BOARD-ETA.md — and archived lanes'
   estimate-vs-actual), which the lane scales by its file count itself (`--files`
   records the count beside them); a trailing `?` marks
   a guess, e.g. `--plan build=60-90,gate=3-6,review=40-70,pr=10-20? --files 37`. It carries across writes until

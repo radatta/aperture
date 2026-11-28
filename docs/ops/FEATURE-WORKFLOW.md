@@ -96,9 +96,9 @@ hub message (the checkpoints stay).
    changed area and moves them in the same PR, regenerating `tools/mailroom/bench/plans.json` with
    `pnpm sim-bench:plans`; `pnpm ios-probe` is the backstop, the Simulator the proof (`docs/ops/IOS-CHECK.md` →
    _Probe check_). The plan also carries a **step plan**: build, the review (round 1 with its lenses, plus a recheck when serious findings are likely), dev test and PR, each with an
-   **ETA range** derived from measured history — `pnpm board eta <class>` for gate, test and devcheck steps (its
-   band, from the board history's `heavy.sh` records: docs/ops/BOARD-ETA.md) and archived lanes' estimate-vs-actual
-   records — scaled by the file count, never a guess (guessed ETAs ran 2–4×
+   **ETA range** derived from measured history, never a guess: `pnpm board eta <class>`'s band, quoted as it
+   prints, for gate, test and devcheck steps (docs/ops/BOARD-ETA.md), and archived lanes' estimate-vs-actual
+   records, scaled by the file count, for the rest (guessed ETAs ran 2–4×
    long, 2026-11-14); a step with no history says so and gets a wide range. The plan also carries an **Unknowns**
    list: every fact the work depends on about an outside tool, OS, platform, version, API, limit or price, each
    _searched_ (`search-specialist` on `sonnet`, its sources named), _probed_ (a local probe or the installed tool's

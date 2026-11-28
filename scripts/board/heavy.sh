@@ -14,7 +14,8 @@
 #      no slot — honoured only while <pid> is a live slot's heavy.sh and an ancestor, else it takes a slot).
 #      The command gets HEAVY_WRAPPER=<this heavy.sh's pid>, for its own steps' HEAVY_NOSLOT, and HEAVY_DETAIL_DIR, a
 #      dir whose vitest-*.json / devcheck.json it may leave for the event (SESSION-BOARD.md → Perf fields).
-#      HEAVY_DETAIL=0 turns every perf field off (the A/B switch that measures their cost).
+#      HEAVY_DETAIL=0 turns every perf field off (the A/B switch that measures their cost). HEAVY_ETA=0 turns the ETA
+#      lookup off; HEAVY_ETA_TIMEOUT=<s> is its cap (default 2, fractions allowed; the tests widen it).
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 . "$SB_SCRIPTS/lease.sh"
@@ -159,9 +160,12 @@ child=$!
 
 # The ETA lookup (docs/ops/BOARD-ETA.md): this job's estimate from the perf model, beside the command and niced, under
 # a 2 s cap; the event logs it as `eta` (null when the lookup gave none) so est vs actual can be scored. Only the
-# modelled classes (eta.ts LOOKUP_CLASSES, pinned by eta-read.test.ts), never a load test or a guard run; HEAVY_ETA=0
+# modelled classes (eta.ts LOOKUP_CLASSES, pinned by perf-fields.test.ts), never a load test or a guard run; HEAVY_ETA=0
 # turns it off.
 ej=
+eta_cap=${HEAVY_ETA_TIMEOUT:-2}
+# seconds, fractions allowed; 0 or junk is the default (timeout reads 0 as no cap at all)
+[[ $eta_cap =~ ^[0-9]*\.?[0-9]+$ && $eta_cap =~ [1-9] ]] || eta_cap=2
 if [ "$detail" = 1 ] && [ "${HEAVY_ETA:-1}" != 0 ] && [ "${HEAVY_LOADTEST:-0}" != 1 ] && [ "${HEAVY_GUARD:-0}" != 1 ]; then
   case "$class" in
     typecheck | gate-typecheck | lint | gate-lint | test | gate-test | test-fast | gate-test-fast | gate-narrow | gate-wide | ui | test-file)
@@ -169,7 +173,7 @@ if [ "$detail" = 1 ] && [ "${HEAVY_ETA:-1}" != 0 ] && [ "${HEAVY_LOADTEST:-0}" !
         jq -nc --arg board "$BOARD_DIR" --arg owner "$owner" --arg wrapper "$me" --arg class "$class" \
           --arg label "$label" --arg cmd "${cmd:0:160}" --arg cwd "$PWD" \
           '{board: $board, owner: $owner, wrapper: $wrapper, class: $class, label: $label, cmd: $cmd, cwd: $cwd}' |
-          nice -n 10 timeout 2 "${BOARD_CLI[@]}" eta-job
+          nice -n 10 timeout "$eta_cap" "${BOARD_CLI[@]}" eta-job
       ) >"$work.eta" 2>/dev/null </dev/null &
       ej=$!
       ;;

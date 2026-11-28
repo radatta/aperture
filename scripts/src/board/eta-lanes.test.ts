@@ -132,4 +132,30 @@ describe('lanesView', () => {
       'zeta',
     ]);
   });
+
+  it("puts the usage CLI's own header first, a lane's ledger estimate on its row, a torn lane file as a problem", () => {
+    const board = mkdtempSync(join(tmpdir(), 'eta-lanes-'));
+    mkdirSync(join(board, 'lanes'));
+    writeFileSync(
+      join(board, 'lanes', 'alpha.json'),
+      JSON.stringify({
+        v: 1,
+        branch: 'alpha',
+        session: 'alpha',
+        phase: 'gate',
+        step: null,
+        updatedAt: new Date(NOW).toISOString(),
+      }),
+    );
+    writeFileSync(join(board, 'lanes', 'torn.json'), '{"v":1,');
+    const entry = { lane: 'alpha', row: { qu: 20, lo: 12, hi: 33 } } as unknown as Entry;
+    const m = burn({ resetAt: NOW - H }); // burnLines' own reset header
+    const v = lanesView(board, { m, entries: [entry] }, NOW).split('\n');
+    expect(v[0]).toMatch(/^BURN reset .* · no reading since$/);
+    expect(v[1]).toMatch(/no reading since the last reset: nothing flagged/);
+    expect(v.find((l) => l.startsWith('  alpha'))).toMatch(/est 20 QU \(12–33\)$/);
+    expect(v.find((l) => l.includes('torn.json'))).toBeDefined();
+    const j = lanesJson(board, { m, entries: [entry] }, NOW);
+    expect(j.problems.map((p) => p.file)).toEqual([expect.stringMatching(/torn\.json$/)]);
+  });
 });

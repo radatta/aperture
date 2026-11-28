@@ -1,6 +1,6 @@
 // The pure ETA model (eta.ts): grouping, kinds, features, the product of multipliers, the band, the output rules.
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   countOthers,
   eventEta,
@@ -115,6 +115,11 @@ describe('groupOf', () => {
     expect(groupOf({ class: 'test-file', cmd: 'pnpm vitest run x' })).toBe('FILE');
     expect(groupOf({ class: 'typecheck', cmd: 'pnpm -C app typecheck' })).toBeNull();
     expect(groupOf({ class: 'build', cmd: 'pnpm build' })).toBeNull();
+    // heavy.sh rewrites a full suite when limits.json sets tuning.test.workspaceConcurrency
+    expect(
+      groupOf({ class: 'test', label: 'test', cmd: 'pnpm -r --workspace-concurrency=3 test' }),
+    ).toBe('SUITE');
+    expect(groupOf({ class: 'test', label: 'test', cmd: 'pnpm -r test' })).toBeNull();
   });
 
   it('gives a gate:fast --remote outer run no group (it runs no tests here: R1)', () => {
@@ -158,7 +163,17 @@ describe('kinds', () => {
 });
 
 describe('ptHour', () => {
+  // the container runs in Pacific: a UTC process is the case a local-time read would get wrong
+  const tz = process.env.TZ;
+  beforeAll(() => {
+    process.env.TZ = 'UTC';
+  });
+  afterAll(() => {
+    if (tz === undefined) delete process.env.TZ;
+    else process.env.TZ = tz;
+  });
   it('reads the Pacific hour on both sides of the DST change, whatever TZ the process has', () => {
+    expect(new Date(Date.parse('2026-07-01T15:00:00Z')).getHours()).toBe(15); // the process is in UTC
     expect(ptHour(Date.parse('2026-07-01T15:00:00Z'))).toBe(8); // PDT
     expect(ptHour(Date.parse('2026-12-01T15:00:00Z'))).toBe(7); // PST
     expect(ptHour(Date.parse('2026-12-01T08:30:00Z'))).toBe(0); // midnight is 0, not 24
@@ -262,6 +277,17 @@ describe('features', () => {
     expect(
       features('UI', ctx({ job: { class: 'ui', cmd: 'pnpm devcheck --tier delta' } })).f,
     ).toMatchObject({ deployed: 1, delta: 1 });
+    expect(
+      features('UI', ctx({ job: { class: 'ui', cmd: 'pnpm devcheck --tier=delta' } })).f.delta,
+    ).toBe(1);
+  });
+
+  it('no lane found: first and stale are unknown and off, unless a word pins them', () => {
+    const r = features('LINT', ctx({ prev: null, noLane: true }));
+    expect(r.f).toMatchObject({ first: 0, stale: 0 });
+    expect(r.unknown).toEqual(['first run and stale (no lane found): not applied']);
+    const p = features('LINT', ctx({ prev: null, noLane: true, pinned: 'first' }));
+    expect([p.f.first, p.unknown]).toEqual([1, []]);
   });
 });
 
@@ -290,6 +316,7 @@ describe('predict', () => {
     expect(predict(model, 'TC', ctx({ prev: null }))!.mixture!.state).toBe('first');
     expect(predict(model, 'TC', ctx({ mainAt: EVENING - 1000 }))!.mixture!.state).toBe('mainMoved');
     expect(predict(model, 'TC', ctx())!.mixture!.state).toBe('warm');
+    expect(predict(model, 'TC', ctx({ prev: null, noLane: true }))!.mixture!.state).toBe('unknown');
   });
 
   it('a test file scales its last run of the same command; with none, the median and the wide band', () => {
@@ -314,6 +341,48 @@ describe('formatEstimate', () => {
     expect(s).toMatch(/x0\.10–x5\.00/);
     expect(s).toMatch(/first run on a lane +~30 s {2}← this run/);
     expect(s).not.toMatch(/^typecheck: ~/m);
+    expect(s).toMatch(
+      / {2}15% of runs are a sub-2 s no-op; a tail to 50 s–75 s under contention$/m,
+    );
+  });
+
+  it.each([
+    [
+      'stale',
+      ctx({ mainAt: EVENING - 1000 }),
+      /stale \(over 60 min, or main moved\) +~11 s {2}← this run/,
+    ],
+    ['warm', ctx(), /warm repeat +~4\.0 s {2}← this run/],
+    ['unknown', ctx({ prev: null, noLane: true }), /^(?![\s\S]*← this run)/],
+  ])('marks the typecheck mixture state: %s', (_, c, re) => {
+    expect(formatEstimate(predict(model, 'TC', c)!, model.classes.TC!)).toMatch(re);
+  });
+
+  it('a test file prints its source: the last run, or the class median', () => {
+    const file = { ...model.classes.FILE!, bandBorrowed: true };
+    const m2 = { ...model, classes: { ...model.classes, FILE: file } };
+    const s = formatEstimate(predict(m2, 'FILE', ctx({ prevCmdSec: 8 }))!, file).split('\n');
+    expect(s.join('\n')).toMatch(
+      /\n {2}from this lane's last run of the same command \(8\.0 s\).*band borrowed/,
+    );
+    const n = formatEstimate(predict(model, 'FILE', ctx())!, model.classes.FILE!).split('\n');
+    expect(n[0]).toMatch(/^test-file: ~6\.0 s \(80% band 1\.2 s–48 s\) — a wide band/);
+    expect(n[1]).toMatch(/^ {2}no earlier/);
+  });
+
+  it('names the variant: a devcheck target and tier, a package, a gate step', () => {
+    const ui = predict(
+      model,
+      'UI',
+      ctx({ job: { class: 'ui', cmd: 'pnpm devcheck --tier delta' } }),
+    )!;
+    expect(formatEstimate(ui, model.classes.UI!)).toMatch(/^ui \(dev, delta\): /);
+    const lint = predict(
+      model,
+      'LINT',
+      ctx({ inGate: true, job: { class: 'gate-lint', cmd: 'pnpm lint' } }),
+    )!;
+    expect(formatEstimate(lint, model.classes.LINT!)).toMatch(/^lint \(in a gate\): /);
   });
 
   it('prints the point, the band, each multiplier with n.s. and the unknowns', () => {

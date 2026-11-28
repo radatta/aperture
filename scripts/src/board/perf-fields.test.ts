@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { writeInvented } from './eta-fixture.ts';
 
 const BOARD = fileURLToPath(new URL('../../board/', import.meta.url));
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -622,23 +623,48 @@ describe('heavy.sh perf fields', () => {
 });
 
 describe('heavy.sh eta lookup (docs/ops/BOARD-ETA.md)', () => {
+  // an invented model, and a cap wide enough for a loaded runner (the 2 s default is the container's)
+  const eta = () => {
+    const p = join(tmp, 'eta-model.json');
+    writeInvented(p);
+    return { APERTURE_ETA_MODEL: p, HEAVY_ETA_TIMEOUT: '30' };
+  };
+
   it('logs the estimate for a modelled job; null when the class is modelled but the job is not', () => {
-    const f = heavy('true', { HEAVY_CLASS: 'test-file' });
+    const f = heavy('true', { HEAVY_CLASS: 'test-file', ...eta() });
     expect(f.code).toBe(0);
-    expect(f.ev.eta).toMatchObject({
+    // invented test-file, no earlier run: the class median 5 s and its no-earlier band
+    expect(f.ev.eta).toEqual({
       v: 1,
       group: 'FILE',
-      model: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      sec: 5,
+      lo: 1,
+      hi: 40,
+      applied: {},
+      model: '2026-01-02',
     });
-    expect(f.ev.eta.lo).toBeLessThan(f.ev.eta.sec);
-    const t = heavy('true', { HEAVY_CLASS: 'typecheck' }); // not `pnpm typecheck`: no group
+    const t = heavy('true', { HEAVY_CLASS: 'typecheck', ...eta() }); // not `pnpm typecheck`: no group
     expect(t.ev).toHaveProperty('eta', null);
   });
 
   it('never tried for an unmodelled class, a load test, a guard run, HEAVY_ETA=0 or HEAVY_DETAIL=0', () => {
-    expect(heavy('true', { HEAVY_CLASS: 'build' }).ev).not.toHaveProperty('eta');
-    for (const extra of [{ HEAVY_LOADTEST: '1' }, { HEAVY_ETA: '0' }, { HEAVY_DETAIL: '0' }])
-      expect(heavy('true', { HEAVY_CLASS: 'test-file', ...extra }).ev).not.toHaveProperty('eta');
+    expect(heavy('true', { HEAVY_CLASS: 'build', ...eta() }).ev).not.toHaveProperty('eta');
+    for (const extra of [
+      { HEAVY_LOADTEST: '1' },
+      { HEAVY_GUARD: '1' },
+      { HEAVY_ETA: '0' },
+      { HEAVY_DETAIL: '0' },
+    ])
+      expect(heavy('true', { HEAVY_CLASS: 'test-file', ...eta(), ...extra }).ev).not.toHaveProperty(
+        'eta',
+      );
+  });
+
+  it('a lookup past its cap is null, and the job keeps its own exit and time', () => {
+    // a 1 ms cap: node can't even start in it, whatever the box's load
+    const r = heavy('exit 4', { HEAVY_CLASS: 'test-file', ...eta(), HEAVY_ETA_TIMEOUT: '0.001' });
+    expect(r.code).toBe(4);
+    expect(r.ev).toMatchObject({ exit: 4, eta: null });
   });
 
   it('an unusable model file costs the estimate, never the job: its exit and fields as before', () => {

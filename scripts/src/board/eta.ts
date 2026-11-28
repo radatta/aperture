@@ -24,7 +24,7 @@ export const WORD_OF: Record<Group, string> = Object.fromEntries(
   Object.entries(CLASS_WORDS).map(([w, g]) => [g, w]),
 ) as Record<Group, string>;
 
-// The heavy.sh classes a lookup is worth starting for: heavy.sh's case line must list exactly these (eta.test.ts).
+// The heavy.sh classes a lookup is worth starting for: heavy.sh's case line must list exactly these (perf-fields.test.ts).
 export const LOOKUP_CLASSES = [
   'typecheck',
   'gate-typecheck',
@@ -58,7 +58,7 @@ export function groupOf(j: Job): Group | null {
   if (cmd === 'pnpm typecheck' && (c === 'typecheck' || c === 'gate-typecheck')) return 'TC';
   if (cmd === 'pnpm lint' && (c === 'lint' || c === 'gate-lint')) return 'LINT';
   if (
-    cmd === 'pnpm test' &&
+    (cmd === 'pnpm test' || /^pnpm -r --workspace-concurrency=\d+ test$/.test(cmd)) && // heavy.sh's rewrite
     (c === 'test' || c === 'gate-test') &&
     (lab === 'test' || lab === 'gate-test')
   )
@@ -265,6 +265,7 @@ export interface Ctx {
   lpm: boolean | null; // null: unknown (mac-stats silent, missing or unreadable)
   prevCmdSec: number | null; // FILE: the lane's last run of the same command in 24 h
   pinned?: 'first' | 'warm' | 'stale'; // a typed word overrides the lane-history state
+  noLane?: boolean; // the lane couldn't be found: its history wasn't read, so first and stale aren't known
 }
 
 const STALE_MS = 60 * 60_000;
@@ -280,6 +281,10 @@ export function features(g: Group, c: Ctx): { f: Record<string, number>; unknown
     stale = c.now - c.prev.end > STALE_MS;
     if (c.mainAt === null) unknown.push('main moved (git failed): not counted');
     else if (c.mainAt > c.prev.end) stale = true;
+  }
+  if (c.noLane && !c.pinned) {
+    [first, stale] = [false, false];
+    unknown.push('first run and stale (no lane found): not applied');
   }
   if (c.pinned) [first, stale] = [c.pinned === 'first', c.pinned === 'stale'];
   f.first = +first;
@@ -300,7 +305,7 @@ export function features(g: Group, c: Ctx): { f: Record<string, number>; unknown
   f.wide = +(c.job.class === 'gate-wide');
   const cmd = c.job.cmd ?? '';
   f.deployed = +!cmd.startsWith('pnpm devcheck:local');
-  f.delta = +/--tier delta\b/.test(cmd);
+  f.delta = +/--tier[= ]delta\b/.test(cmd);
   return { f, unknown };
 }
 
@@ -320,7 +325,7 @@ export interface Estimate {
   unknown: string[];
   model: string; // the class's fit date
   wide: boolean; // a band too wide for the point to mean much (typecheck)
-  mixture?: { state: 'first' | 'mainMoved' | 'warm'; m: Mixture };
+  mixture?: { state: 'first' | 'mainMoved' | 'warm' | 'unknown'; m: Mixture };
   note?: string;
   variant?: string; // which kind of the class: a gate's width, a devcheck's target and tier, a package
 }
@@ -377,7 +382,10 @@ export function predict(model: Model, g: Group, c: Ctx): Estimate | null {
     variant: variantOf(g, f, c.job),
   };
   if (g === 'TC' && cm.mixture)
-    est.mixture = { state: f.first ? 'first' : f.stale ? 'mainMoved' : 'warm', m: cm.mixture };
+    est.mixture = {
+      state: c.noLane && !c.pinned ? 'unknown' : f.first ? 'first' : f.stale ? 'mainMoved' : 'warm',
+      m: cm.mixture,
+    };
   return est;
 }
 
@@ -404,9 +412,9 @@ export function formatEstimate(e: Estimate, cm: ClassModel): string {
     const mark = (s: string) => (e.mixture!.state === s ? '  ← this run' : '');
     out.push(
       `${w}: no point ETA — typecheck is bimodal, so its band is wide (80% ${fmtSec(e.lo)}–${fmtSec(e.hi)}, x${cm.band.lo.toFixed(2)}–x${cm.band.hi.toFixed(2)}) · ${head}`,
-      `  first run on a lane   ~${fmtSec(m.firstSec)}${mark('first')}`,
-      `  main moved since      ~${fmtSec(m.mainMovedSec)}${mark('mainMoved')}`,
-      `  warm repeat           ~${fmtSec(m.warmSec)}${mark('warm')}`,
+      `  first run on a lane                 ~${fmtSec(m.firstSec)}${mark('first')}`,
+      `  stale (over 60 min, or main moved)  ~${fmtSec(m.mainMovedSec)}${mark('mainMoved')}`,
+      `  warm repeat                         ~${fmtSec(m.warmSec)}${mark('warm')}`,
       `  ${Math.round(m.noopShare * 100)}% of runs are a sub-${m.noopUnderSec} s no-op; a tail to ${fmtSec(m.tailLoSec)}–${fmtSec(m.tailHiSec)} under contention`,
     );
   } else {

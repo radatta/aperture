@@ -254,7 +254,8 @@ keeps the old `sampler.sh` and `lib.sh` in memory but re-reads `sample.awk` each
 - **Perf fields** (_History_ → _Perf fields_): the command also gets `HEAVY_DETAIL_DIR`, whose files the event folds
   in; `HEAVY_DETAIL=0` turns every perf field off.
 - **ETA lookup**: a modelled class's job also gets its estimate, looked up beside the command, as the event's `eta`
-  key (docs/ops/BOARD-ETA.md → _In a lane_); `HEAVY_ETA=0` turns it off.
+  key (docs/ops/BOARD-ETA.md → _In a lane_); `HEAVY_ETA=0` turns it off. For about a second its node process
+  counts in a short job's container peaks (pids, anon), not in the subtree's.
 - Takes a **heavy slot** (below), runs the command in the background, and samples at 1 Hz: container
   pids / anon / current / PSI / cores, and the command's own process subtree (threads, RSS). Renews the slot
   every 30 s.

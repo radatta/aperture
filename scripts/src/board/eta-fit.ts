@@ -2,7 +2,7 @@
 // fit (perf-factors predictor.py, spec B): exit-0 jobs, at-start features, OLS on log wall time, the 80% band from
 // the pooled held-out errors of 20 seeded 80/20 splits. Statistics are PR 253's (usage/stats.ts, usage/fit.ts),
 // reused unchanged; the intervals are a seeded pairs bootstrap, as `ols` returns no inverse for HC1 (Q10).
-import { readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { median, ols, quantile } from '../usage/stats.ts';
 import { rng } from '../usage/fit.ts';
@@ -13,6 +13,7 @@ import {
   features,
   fmtSec,
   groupOf,
+  parseModel,
   WORD_OF,
   type Band,
   type ClassModel,
@@ -22,7 +23,7 @@ import {
   type Model,
   type Mult,
 } from './eta.ts';
-import { countsAs, toRow, type Row } from './eta-read.ts';
+import { countsAs, FIRST_DAYS, toRow, type Row } from './eta-read.ts';
 
 // Which multipliers each class fits, as predictor.py's pf() (post-214 is in the baseline: the era is current).
 const COMMON = ['first', 'stale', 'otherSuite', 'otherUi', 'otherLight', 'daytime', 'lpm'];
@@ -151,20 +152,37 @@ export function fitRows(h: History, from: number, to: number): { rows: FitRow[];
   const pt = h.power.map((p) => p.t);
   const out: FitRow[] = [];
   let skipped = 0;
-  const last = new Map<string, number>(); // lane|group → its last run's end
-  const lastCmd = new Map<string, { end: number; wall: number }>(); // lane|cmd
+  // Every run's end by lane|group (a warm job counts for TC and LINT; failed runs count too, as join.py) and by
+  // lane|command, sorted: a row's previous run is the latest that ended by its start, as live sees it (laneHistory),
+  // never a sibling still running (a gate's parallel steps).
+  const ends = new Map<string, number[]>();
+  const cmdEnds = new Map<string, { end: number; wall: number }[]>();
+  const push = <T>(m: Map<string, T[]>, k: string, v: T) => {
+    const a = m.get(k);
+    if (a) a.push(v);
+    else m.set(k, [v]);
+  };
+  for (const r of h.rows) {
+    for (const gg of new Set([groupOf(r), 'TC', 'LINT'] as (Group | null)[]))
+      if (gg && countsAs(r, gg)) push(ends, `${r.lane}|${gg}`, r.t);
+    if (r.class === 'test-file' && r.wallSec > 0)
+      push(cmdEnds, `${r.lane}|${cut(r.cmd)}`, { end: r.t, wall: r.wallSec });
+  }
+  for (const v of ends.values()) v.sort((a, b) => a - b);
+  for (const v of cmdEnds.values()) v.sort((a, b) => a.end - b.end);
   for (const r of h.rows) {
     const g = groupOf(r);
-    const prevOf = (gg: Group) => last.get(`${r.lane}|${gg}`);
-    const prevEnd = g ? prevOf(g) : undefined;
-    const pc = lastCmd.get(`${r.lane}|${cut(r.cmd)}`);
-    // record this run for the rows after it (a warm job counts for TC and LINT; failed runs count too, as join.py)
-    for (const gg of ['TC', 'LINT'] as Group[])
-      if (countsAs(r, gg)) last.set(`${r.lane}|${gg}`, r.t);
-    if (g) last.set(`${r.lane}|${g}`, r.t);
-    if (r.class === 'test-file')
-      lastCmd.set(`${r.lane}|${cut(r.cmd)}`, { end: r.t, wall: r.wallSec });
     if (!g || r.start < from || r.start >= to) continue;
+    const es = ends.get(`${r.lane}|${g}`) ?? [];
+    const ei = floorIdx(es, r.start);
+    // live reads FIRST_DAYS back: an older last run is a first run there, so here too
+    const prevEnd = ei >= 0 && r.start - es[ei]! <= FIRST_DAYS * 86_400_000 ? es[ei] : undefined;
+    const cs = cmdEnds.get(`${r.lane}|${cut(r.cmd)}`) ?? [];
+    const ci = floorIdx(
+      cs.map((c) => c.end),
+      r.start,
+    );
+    const pc = ci >= 0 ? cs[ci] : undefined;
     if (r.exit !== 0 || r.wallSec <= 0 || r.loadTest || r.guard) continue;
     const i = floorIdx(st, r.start);
     let smp = i >= 0 && r.start - st[i]! <= 120_000 ? h.samples[i] : undefined;
@@ -284,16 +302,16 @@ export function fitGroup(
     const c = full.coef[j + 1]!;
     const bs = boot[j]!;
     mult[name] = {
-      x: r2d(Math.exp(c)),
-      lo: r2d(Math.exp(bs.length ? quantile(bs, 0.025) : c)),
-      hi: r2d(Math.exp(bs.length ? quantile(bs, 0.975) : c)),
+      x: r3(Math.exp(c)),
+      lo: r3(Math.exp(bs.length ? quantile(bs, 0.025) : c)),
+      hi: r3(Math.exp(bs.length ? quantile(bs, 0.975) : c)),
     };
   });
   return {
     n,
     baselineSec: r3(Math.exp(full.coef[0]!)),
     mult,
-    band: { lo: r2d(Math.exp(quantile(pe, 0.1))), hi: r2d(Math.exp(quantile(pe, 0.9))) },
+    band: { lo: r3(Math.exp(quantile(pe, 0.1))), hi: r3(Math.exp(quantile(pe, 0.9))) },
     r2: r2d(full.r2),
     r2Heldout: r2d(hos.length ? median(hos) : NaN),
     splitsSkipped,
@@ -301,7 +319,7 @@ export function fitGroup(
   };
 }
 const r2d = (x: number) => Math.round(x * 100) / 100;
-const r3 = (x: number) => Number(x.toPrecision(3));
+const r3 = (x: number) => Number(x.toPrecision(3)); // significant digits: a small factor never rounds to 0
 
 // The typecheck mixture from its rows: medians by state, the no-op share, the tail. A state with no rows keeps the
 // old value.
@@ -330,6 +348,9 @@ export interface Refit {
   lines: string[];
 }
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z');
+// The fit's day as the maintainer reads it: Pacific, as the daytime multiplier (eta.ts ptHour).
+const ptDay = (ms: number) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date(ms));
 
 // A new model from the rows: each class with at least MIN_ROWS rows refitted, the rest kept as they were.
 export function refit(
@@ -344,7 +365,7 @@ export function refit(
   const lines = [
     `refit ${iso(from)} → ${iso(to)}: ${rows.length} jobs (${skipped} left out: no sample, or a sampler gap)`,
   ];
-  const date = iso(now).slice(0, 10);
+  const date = ptDay(now);
   for (const g of Object.keys(CLASS_MULTS) as Group[]) {
     const prev = old.classes[g];
     const rs = rows.filter((r) => r.g === g);
@@ -384,7 +405,7 @@ export function refit(
         medianSec: r3(med),
         bandNoPrev:
           noPrev.length >= 10
-            ? { lo: r2d(Math.exp(quantile(lr, 0.1))), hi: r2d(Math.exp(quantile(lr, 0.9))) }
+            ? { lo: r3(Math.exp(quantile(lr, 0.1))), hi: r3(Math.exp(quantile(lr, 0.9))) }
             : (prev?.bandNoPrev ?? { lo: 0.16, hi: 7.61 }),
       };
     } else
@@ -394,6 +415,10 @@ export function refit(
       );
     if (!gf) {
       keep('singular fit');
+      continue;
+    }
+    if (!Number.isFinite(gf.r2Heldout)) {
+      keep('no held-out R²: no split had variance');
       continue;
     }
     const mixture = g === 'TC' ? mixtureOf(rs, prev?.mixture) : undefined;
@@ -425,11 +450,21 @@ export function refit(
 }
 
 // tmp + rename in the same directory: a reader sees the old file or the new one, whole (O5). Objects only, so
-// prettier leaves it as written (U7).
+// prettier leaves it as written (U7). A model the loader would refuse is never written: every lookup would go null.
 export function writeModel(path: string, m: Model): void {
+  const text = JSON.stringify(m, null, 2) + '\n';
+  const { problems } = parseModel(JSON.parse(text));
+  if (problems.length)
+    throw new Error(
+      `eta-refit: not written, the loader would refuse it:\n  ${problems.join('\n  ')}`,
+    );
   const tmp = join(dirname(path), `.eta-model.${process.pid}.tmp`);
-  writeFileSync(tmp, JSON.stringify(m, null, 2) + '\n');
-  renameSync(tmp, path);
+  try {
+    writeFileSync(tmp, text);
+    renameSync(tmp, path);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
 }
 
 // ---- est vs actual

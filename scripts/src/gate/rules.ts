@@ -411,6 +411,8 @@ export const SELF_CONTAINED: Record<string, string> = {
   'scripts/src/bot/lock-events.test.ts': 'temp dir',
   'scripts/src/bot/deploy-dev.test.ts': 'temp dir',
   'scripts/src/board/cli-help.test.ts': 'temp dir',
+  'scripts/src/board/eta-cli.test.ts':
+    'temp board, model and repo; spawns board/cli.ts (same area)',
   'scripts/src/board/conflicts.test.ts': 'temp repo',
   'scripts/src/board/main-lock.test.ts': 'temp lock files',
   'scripts/src/board/merge-record.test.ts': 'temp dir',
