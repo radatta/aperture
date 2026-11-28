@@ -34,9 +34,12 @@ trap cleanup EXIT
 mkdir -p "$OUT"
 
 # The scratch project: pnpm via corepack at the root's packageManager, Stryker flat beside its plugin (the default
-# plugin glob scans core's own @stryker-mutator folder), vitest at shared's version so the peer isn't a newer copy.
+# plugin glob scans core's own @stryker-mutator folder), vitest and typescript at shared's versions so neither is a
+# newer copy.
 PM=$(node -p 'require(process.argv[1]).packageManager' "$ROOT/package.json") || exit 1
 VITEST=$(node -p 'require(process.argv[1]).devDependencies.vitest' "$PKG/package.json") || exit 1
+# core's tsconfig preprocessor (it rewrites the sandbox copy's relative `extends`) imports typescript from beside it.
+TS=$(node -p 'require(process.argv[1]).devDependencies.typescript' "$PKG/package.json") || exit 1
 cat >"$SCRATCH/package.json" <<EOF
 {
   "name": "mutation-trial-scratch",
@@ -45,6 +48,7 @@ cat >"$SCRATCH/package.json" <<EOF
   "devDependencies": {
     "@stryker-mutator/core": "$STRYKER",
     "@stryker-mutator/vitest-runner": "$STRYKER",
+    "typescript": "$TS",
     "vitest": "$VITEST"
   }
 }
@@ -70,7 +74,7 @@ t2=$(date +%s)
 cp reports/mutation/mutation.json reports/mutation/mutation.html stryker.log "$OUT/" 2>/dev/null
 {
   echo "head=$(git -C "$ROOT" rev-parse HEAD)"
-  echo "node=$(node --version) pnpm=$(pnpm --version) stryker=$STRYKER vitest=$VITEST nproc=$(nproc)"
+  echo "node=$(node --version) pnpm=$(pnpm --version) stryker=$STRYKER vitest=$VITEST typescript=$TS nproc=$(nproc)"
   echo "args=${ARGS[*]:-full}"
   echo "install_s=$((t1 - t0)) stryker_s=$((t2 - t1)) stryker_rc=$rc"
 } >"$OUT/meta.txt"
