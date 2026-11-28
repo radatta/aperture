@@ -439,7 +439,7 @@ its output verbatim — the script composes, the hub doesn't; `/nm` also acts on
 | `/hs <HH:MM>`     | `pnpm board stop <HH:MM>\|off`               | a hard stop at a time (pace-watch exit 12)                                          |
 | `/burn [HH:MM]`   | `pnpm usage burn [--at HH:MM]`               | usage now, at the reset and at a time, low–high                                     |
 | `/wi <id>`        | `pnpm board wi <id>`                         | what F209, PR 206, d3 or a lane is                                                  |
-| `/eta`            | `pnpm board eta` (once board-eta lands)      | lane and plan ETAs; until then the brief's LANES block                              |
+| `/eta`            | `pnpm board eta`                             | each lane's PR ETA beside the meter's 100% moment (docs/ops/BOARD-ETA.md)           |
 
 **What stays human:** merge lines stay the hub's to write and the user's to run. No shortcut sets
 an effort above `high`, writes Aperture data (an MCP write stays one at a time, shown first, on the user's explicit ask), or

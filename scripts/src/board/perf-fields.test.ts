@@ -621,6 +621,48 @@ describe('heavy.sh perf fields', () => {
   });
 });
 
+describe('heavy.sh eta lookup (docs/ops/BOARD-ETA.md)', () => {
+  it('logs the estimate for a modelled job; null when the class is modelled but the job is not', () => {
+    const f = heavy('true', { HEAVY_CLASS: 'test-file' });
+    expect(f.code).toBe(0);
+    expect(f.ev.eta).toMatchObject({
+      v: 1,
+      group: 'FILE',
+      model: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+    });
+    expect(f.ev.eta.lo).toBeLessThan(f.ev.eta.sec);
+    const t = heavy('true', { HEAVY_CLASS: 'typecheck' }); // not `pnpm typecheck`: no group
+    expect(t.ev).toHaveProperty('eta', null);
+  });
+
+  it('never tried for an unmodelled class, a load test, a guard run, HEAVY_ETA=0 or HEAVY_DETAIL=0', () => {
+    expect(heavy('true', { HEAVY_CLASS: 'build' }).ev).not.toHaveProperty('eta');
+    for (const extra of [{ HEAVY_LOADTEST: '1' }, { HEAVY_ETA: '0' }, { HEAVY_DETAIL: '0' }])
+      expect(heavy('true', { HEAVY_CLASS: 'test-file', ...extra }).ev).not.toHaveProperty('eta');
+  });
+
+  it('an unusable model file costs the estimate, never the job: its exit and fields as before', () => {
+    writeFileSync(join(tmp, 'bad-model.json'), '{"v":1');
+    const own = join(tmp, 'tmpdir'); // heavy.sh's own temp files, apart from other runs' in /tmp
+    mkdirSync(own);
+    const r = heavy('exit 3', {
+      HEAVY_CLASS: 'test-file',
+      APERTURE_ETA_MODEL: join(tmp, 'bad-model.json'),
+      TMPDIR: own,
+    });
+    expect(r.code).toBe(3);
+    expect(r.ev).toMatchObject({ exit: 3, eta: null, class: 'test-file' });
+    expect(readdirSync(own)).toEqual([]); // the .eta file swept with the rest
+  });
+
+  it("heavy.sh's lookup classes are eta.ts LOOKUP_CLASSES", async () => {
+    const { LOOKUP_CLASSES } = await import('./eta.ts');
+    const sh = readFileSync(join(BOARD, 'heavy.sh'), 'utf8');
+    const line = /\n\s+(typecheck \| [^)]+)\)\n\s+\(\n\s+jq -nc --arg board/.exec(sh)?.[1];
+    expect(line?.split(' | ')).toEqual(LOOKUP_CLASSES);
+  });
+});
+
 // lib.sh's tsBuildInfoFile list is what heavy.sh's `cache.tsc.of` counts: it must name every tsc -b project's.
 it('SB_TSBUILDINFO lists every tsconfig’s tsBuildInfoFile', () => {
   const r = spawnSync(

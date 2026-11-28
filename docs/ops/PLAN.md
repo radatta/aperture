@@ -107,7 +107,8 @@ Proof is `dev`, a named test, `manual` or `needs-you`. `fails when:` names the c
 red; a row no change could turn red is a test that can't fail.
 
 **Step plan** — `| # | Step | Phase key | Minutes | From |`: Minutes is `<lo>–<hi>` (a trailing `?` when From is
-`no history`), From the record it came from.
+`no history`), From the record it came from (a gate, test or devcheck step: `pnpm board eta <class>`'s band,
+docs/ops/BOARD-ETA.md).
 
 **Operator steps**, **Files**, **Open questions** — tables, or `none`; each open question carries a recommended
 answer.

@@ -157,6 +157,25 @@ HEAVY_WRAPPER=$me "$@" &
 child=$!
 [ -n "$sig" ] && kill_tree "$child"  # signalled before $child was known
 
+# The ETA lookup (docs/ops/BOARD-ETA.md): this job's estimate from the perf model, beside the command and niced, under
+# a 2 s cap; the event logs it as `eta` (null when the lookup gave none) so est vs actual can be scored. Only the
+# modelled classes (eta.ts LOOKUP_CLASSES, pinned by eta-read.test.ts), never a load test or a guard run; HEAVY_ETA=0
+# turns it off.
+ej=
+if [ "$detail" = 1 ] && [ "${HEAVY_ETA:-1}" != 0 ] && [ "${HEAVY_LOADTEST:-0}" != 1 ] && [ "${HEAVY_GUARD:-0}" != 1 ]; then
+  case "$class" in
+    typecheck | gate-typecheck | lint | gate-lint | test | gate-test | test-fast | gate-test-fast | gate-narrow | gate-wide | ui | test-file)
+      (
+        jq -nc --arg board "$BOARD_DIR" --arg owner "$owner" --arg wrapper "$me" --arg class "$class" \
+          --arg label "$label" --arg cmd "${cmd:0:160}" --arg cwd "$PWD" \
+          '{board: $board, owner: $owner, wrapper: $wrapper, class: $class, label: $label, cmd: $cmd, cwd: $cwd}' |
+          nice -n 10 timeout 2 "${BOARD_CLI[@]}" eta-job
+      ) >"$work.eta" 2>/dev/null </dev/null &
+      ej=$!
+      ;;
+  esac
+fi
+
 # Beside the command: which caches exist (read in its first milliseconds: tsc and eslint take over 100 ms to start, and
 # write their caches at the end), the sha and, per cache, the paths changed since this worktree's last run of that
 # kind (changed since its tracked state, or untracked, and missing or newer than the last run's start). Lines:
@@ -270,6 +289,8 @@ t1=$(date +%s%3N)
 if [ -e "$work.stop" ]; then wait "$mon" 2>/dev/null; else kill "$mon" 2>/dev/null; wait "$mon" 2>/dev/null; fi
 [ -n "$slot" ] && rm -f "$slot"
 [ -n "$cj" ] && wait "$cj" 2>/dev/null  # its git calls are each under timeout 5
+eta=
+[ -n "$ej" ] && { wait "$ej" 2>/dev/null; eta=$(cat "$work.eta" 2>/dev/null); }  # at most 2 s after the fork
 
 read -r pk_pids pk_anon pk_cur pk_thr pk_rss pk_psi pk_cores 2>/dev/null <"$work.peak" ||
   { pk_pids=$pids0 pk_anon=$anon0 pk_cur=0 pk_thr=0 pk_rss=0 pk_psi=0 pk_cores=0; }
@@ -388,7 +409,8 @@ event=$(jq -nc --arg t "$(sb_now)" --argjson pid "$owner" --arg name "$name" --a
   --argjson pids0 "$pids0" --argjson anon0 "$((anon0 / 1048576))" --argjson pidsMax "$PIDS_MAX" \
   --argjson highMiB "$((MEM_HIGH / 1048576))" --argjson oomd "$oomd" --argjson highd "$highd" \
   --argjson psi "$pk_psi" --arg verdict "$verdict" --arg stop "$stop" --argjson mix "${mix:-null}" \
-  --arg guard "${HEAVY_GUARD:-0}" --arg lt "${HEAVY_LOADTEST:-0}" --arg perf "$perf" '
+  --arg guard "${HEAVY_GUARD:-0}" --arg lt "${HEAVY_LOADTEST:-0}" --arg perf "$perf" \
+  --arg eta "$eta" --arg etaTried "${ej:+1}" '
   {v: 1, t: $t, kind: "job", pid: $pid, name: $name, branch: $branch, label: $label, class: $class, cmd: $cmd,
    exit: $exit, signal: $signal, wallSec: ($wall / 10),
    peak: {dPids: $dPids, dAnonMiB: $dAnon, pids: $pkPids, anonMiB: $pkAnon, currentMiB: $pkCur,
@@ -396,7 +418,8 @@ event=$(jq -nc --arg t "$(sb_now)" --argjson pid "$owner" --arg name "$name" --a
    before: {pids: $pids0, anonMiB: $anon0}, limits: {pidsMax: $pidsMax, highMiB: $highMiB},
    oomKillDelta: $oomd, highDelta: $highd, psiFullMax: $psi, mix: $mix, verdict: $verdict,
    stop: (if $stop == "" then null else $stop end), guard: ($guard == "1"),
-   loadTest: ($guard == "1" or $lt == "1")} + (if $perf == "{}" then {} else ($perf | fromjson? // {perfInvalid: true}) end)')
+   loadTest: ($guard == "1" or $lt == "1")} + (if $perf == "{}" then {} else ($perf | fromjson? // {perfInvalid: true}) end)
+  + (if $etaTried == "1" then {eta: (($eta | fromjson? | objects) // null)} else {} end)')
 sb_append events "$event"
 printf '%s\n' "$event" | jq -r '"heavy: \(.label) exit \(.exit) · \(.wallSec)s · pids +\(.peak.dPids) (peak \(.peak.pids)/\(.limits.pidsMax)) · anon +\(.peak.dAnonMiB) MiB (peak \(.peak.anonMiB)/\(.limits.highMiB)) · subtree \(.peak.subtreeThr) thr / \(.peak.subtreeRssMiB) MiB · \(.peak.cores) cores · psi \(.psiFullMax) · \(.verdict)"' >&2
 [ -n "$sig" ] && exit $((128 + sig))

@@ -4,16 +4,16 @@ The repo is public. Everything that reaches GitHub passes this one gate: code, d
 
 ## Never
 
-| Category                          | Look for                                                                  | Bad (synthetic)                                    | Good                                                      |
-| --------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------- | --------------------------------------------------------- |
-| Life stage or bio, first person   | school or year, job or internship plans, personal stress, self-assessment | "I'm a <year> student and always under-scope"      | "for someone who under-scopes"                            |
-| Real money                        | amounts, balances, budget numbers, account or card digits, store numbers  | "<bill> <amount> from the account ending <digits>" | "a fixed monthly bill"; fixtures: `12.34`, mask `0000`    |
-| School identifiers                | course codes, term calendar, LMS name, professors                         | "the <course code> problem set, due on <LMS>"      | "a problem set"; `School` as the area                     |
-| Family, roommates, relationships  | who pays, who lives where, who someone is to the maintainer               | "my <relation>'s half of the bill"                 | "a shared bill"                                           |
-| Verbatim quotes of the maintainer | quote marks beside an attribution; first-person fragments                 | an attribution and date, then a quoted sentence    | paraphrase, keep the date: `(the maintainer, YYYY-MM-DD)` |
-| Home path, projects folder        | see IDENTIFIERS.md                                                        | —                                                  | `<mac-repo>`, `~/<other-project>`                         |
-| Real people's names               | anyone not a cited author or public figure                                | "asked a named friend to test it"                  | "a tester"; fixtures: `Alex Example`                      |
-| Usage and cost numbers            | `pnpm usage` output: QU, meter %, k, a lane's or PR's estimate or actual  | "PR <n> took <x> QU, <y>% of the week"             | "the usage estimate"; fixtures: invented numbers          |
+| Category                          | Look for                                                                        | Bad (synthetic)                                    | Good                                                      |
+| --------------------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------- | --------------------------------------------------------- |
+| Life stage or bio, first person   | school or year, job or internship plans, personal stress, self-assessment       | "I'm a <year> student and always under-scope"      | "for someone who under-scopes"                            |
+| Real money                        | amounts, balances, budget numbers, account or card digits, store numbers        | "<bill> <amount> from the account ending <digits>" | "a fixed monthly bill"; fixtures: `12.34`, mask `0000`    |
+| School identifiers                | course codes, term calendar, LMS name, professors                               | "the <course code> problem set, due on <LMS>"      | "a problem set"; `School` as the area                     |
+| Family, roommates, relationships  | who pays, who lives where, who someone is to the maintainer                     | "my <relation>'s half of the bill"                 | "a shared bill"                                           |
+| Verbatim quotes of the maintainer | quote marks beside an attribution; first-person fragments                       | an attribution and date, then a quoted sentence    | paraphrase, keep the date: `(the maintainer, YYYY-MM-DD)` |
+| Home path, projects folder        | see IDENTIFIERS.md                                                              | —                                                  | `<mac-repo>`, `~/<other-project>`                         |
+| Real people's names               | anyone not a cited author or public figure                                      | "asked a named friend to test it"                  | "a tester"; fixtures: `Alex Example`                      |
+| Usage and cost numbers            | `pnpm usage` and `pnpm board eta` output: QU, meter %, k, an estimate or actual | "PR <n> took <x> QU, <y>% of the week"             | "the usage estimate"; fixtures: invented numbers          |
 
 ## Write it this way
 
