@@ -336,11 +336,13 @@ function gitRepo() {
   return { dir, git, sha: () => git('rev-parse', 'HEAD').stdout.trim() };
 }
 
-function heavy(cmd: string, extra: NodeJS.ProcessEnv = {}, cwd = tmp) {
+// timeoutMs: a run that hangs fails the test (spawnSync blocks vitest's own timeout)
+function heavy(cmd: string, extra: NodeJS.ProcessEnv = {}, cwd = tmp, timeoutMs?: number) {
   const r = spawnSync('bash', [join(BOARD, 'heavy.sh'), '--', 'bash', '-c', cmd], {
     env: { ...env, ...extra },
     cwd,
     encoding: 'utf8',
+    timeout: timeoutMs,
   });
   const d = join(tmp, 'board/history');
   const f = readdirSync(d).find((n) => n.startsWith('events-'))!;
@@ -673,13 +675,18 @@ describe('heavy.sh eta lookup (docs/ops/BOARD-ETA.md)', () => {
     expect(spawnSync('mkfifo', [fifo]).status).toBe(0);
     for (const cap of ['0', 'soon']) {
       const t0 = Date.now();
-      const r = heavy('true', {
-        HEAVY_CLASS: 'test-file',
-        APERTURE_ETA_MODEL: fifo,
-        HEAVY_ETA_TIMEOUT: cap,
-      });
+      const r = heavy(
+        'true',
+        {
+          HEAVY_CLASS: 'test-file',
+          APERTURE_ETA_MODEL: fifo,
+          HEAVY_ETA_TIMEOUT: cap,
+        },
+        tmp,
+        20_000,
+      );
       expect(r.ev).toMatchObject({ exit: 0, eta: null });
-      expect(Date.now() - t0).toBeLessThan(15_000);
+      expect(Date.now() - t0).toBeLessThan(8_000); // the 2 s cap and the wrapper, with room for a loaded runner
     }
   }, 40_000);
 

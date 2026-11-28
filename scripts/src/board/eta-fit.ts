@@ -227,7 +227,9 @@ export function fitRows(h: History, from: number, to: number): { rows: FitRow[];
       prev: prevEnd !== undefined ? { end: prevEnd } : null,
       mainAt: m >= 0 ? h.merges[m]! : 0,
       lpm,
-      prevCmdSec: pc && r.start - pc.end <= 86_400_000 && pc.wall > 0 ? pc.wall : null,
+      // no lane: live reads no history, so no previous command either
+      prevCmdSec:
+        r.lane !== '?' && pc && r.start - pc.end <= 86_400_000 && pc.wall > 0 ? pc.wall : null,
     };
     out.push({ g, f: features(g, ctx).f, wall: r.wallSec, prevCmd: ctx.prevCmdSec, at: r.start });
   }

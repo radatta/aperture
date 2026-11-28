@@ -332,6 +332,13 @@ describe('fitRows: the window, the sample match, gaps and power', () => {
       1,
     );
     const { rows } = rowsOf([job(T0 + 60_000, { branch: '' }), job(T0 + 600_000, { branch: '' })]);
+    // nor a previous command: live reads no history for it
+    const f = (end: number) =>
+      job(end, { branch: '', class: 'test-file', label: 'test-file', cmd: 'vitest a', wallSec: 5 });
+    expect(rowsOf([f(T0 + 60_000), f(T0 + 600_000)]).rows.map((r) => r.prevCmd)).toEqual([
+      null,
+      null,
+    ]);
     expect(rows.map((r) => [r.f.first, r.f.stale])).toEqual([
       [0, 0],
       [0, 0],
