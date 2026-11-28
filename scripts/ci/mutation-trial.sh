@@ -13,7 +13,7 @@ set -uo pipefail
 
 STRYKER=10.1.1
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd) || exit 1
-PKG="$ROOT/packages/shared"
+PKG="$ROOT/packages/shared" # the workflow's upload fallback names this package too
 CONFIG="$ROOT/scripts/ci/mutation-trial.stryker.json"
 
 # Full mode needs every runner marker, and none of the COI container's: GITHUB_ACTIONS alone is one variable anyone
@@ -25,6 +25,11 @@ else
   MODE=dry-run
 fi
 echo "mutation-trial: mode=$MODE"
+# On Actions a dry run would end green with no result: a runner marker missing is an error, not a quieter mode.
+if [ "$MODE" = dry-run ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+  echo "::error::on Actions, but not every runner marker matched; refusing a dry run"
+  exit 1
+fi
 
 # shared's vitest config adds a heavy.sh globalSetup by relative path, which Stryker's sandbox copy can't reach.
 unset HEAVY_DETAIL_DIR
@@ -39,7 +44,10 @@ else
 fi
 
 # Locally the scratch dir goes, all but its report/, and so does what Stryker left in the package.
+META=''
 cleanup() {
+  local rc=$?
+  [ -n "$META" ] && echo "exit=$rc" >>"$META"
   rm -rf "$SCRATCH/node_modules"
   [ "$MODE" = full ] && return
   rm -f "$SCRATCH/package.json" "$SCRATCH/pnpm-lock.yaml" "$SCRATCH/pnpm-workspace.yaml"
@@ -50,7 +58,7 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$OUT"
 
-# Written first, so a run that dies early still says what it ran on.
+# Written first, so a run that dies early still says what it ran on; the trap appends its exit code.
 META="$OUT/meta.txt"
 {
   echo "head=$(git -C "$ROOT" rev-parse HEAD)"
