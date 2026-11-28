@@ -72,6 +72,7 @@ import {
   type Started,
 } from './away.ts';
 import { hhmm } from './tower/fmt.ts';
+import type { EtaRun } from './eta-cli.ts';
 
 export const USAGE = `node scripts/src/board/cli.ts <command>   (-h / --help on any command: its usage; nothing runs)
   decide-heavy                          stdin {limits, liveLimits, live, slots, req} → HeavyDecision
@@ -97,7 +98,12 @@ export const USAGE = `node scripts/src/board/cli.ts <command>   (-h / --help on 
   wi <id>                               what an F-number, PR n, d<n> or lane name is
   away [ping]                           stamp the maintainer away (the hub's /away)
   back                                  what moved since /away, then clear the stamp
-  stop <HH:MM>|off                      the hub's hard stop: stop.json stopAt (pace-watch.sh exit 12)`;
+  stop <HH:MM>|off                      the hub's hard stop: stop.json stopAt (pace-watch.sh exit 12)
+  eta [<class> [context…]] [--json]     a job's ETA from the perf model: point, 80% band, the multipliers (docs/ops/BOARD-ETA.md);
+                                        bare: every lane's PR ETA beside the usage meter's 100% moment
+  eta-job                               stdin {board, owner, wrapper, class, label, cmd, cwd} → heavy.sh's eta key, or null
+  eta-error [days] [--json]             est vs actual per class, from the jobs' logged estimates (default 7 days)
+  eta-refit <from> [<to>] [--write]     refit the model on that history window; --write rewrites only eta-model.json`;
 
 // Every command's allowed flags and positionals; anything else refuses before it runs (bot/help.ts). lane parses its own.
 export const FLAGS: Record<string, Spec> = {
@@ -123,6 +129,10 @@ export const FLAGS: Record<string, Spec> = {
   away: { args: 1 },
   back: {},
   stop: { args: 1 },
+  eta: { bare: ['json'], args: 5 },
+  'eta-job': {},
+  'eta-error': { bare: ['json'], args: 1 },
+  'eta-refit': { bare: ['write'], args: 2 },
 };
 
 // Board flags are bare (--json); lane, the one with values, is skipped by the guard.
@@ -411,7 +421,7 @@ function asks(args: string[], rest: string[], stdin: () => string, now: number):
   return out;
 }
 
-export function main(argv: string[], stdin: () => string): string {
+export function main(argv: string[], stdin: () => string, eta?: EtaRun): string {
   const [cmd, ...rest] = argv;
   // lane keeps its own, fuller usage (LANE_USAGE) and flag parsing
   const guard = cmd === 'lane' ? null : cliGuard(argv, USAGE, FLAGS, bareFlags);
@@ -672,9 +682,16 @@ export function main(argv: string[], stdin: () => string): string {
       put(join(dir, STOP_FILE), stopFile(at, now.getTime()));
       return at === null ? 'STOP off' : stopLine(at, now.getTime());
     }
+    case 'eta':
+    case 'eta-job':
+    case 'eta-error':
+    case 'eta-refit':
+      if (!eta)
+        throw new Error(`${cmd}: run it through the entry block (it loads the eta modules)`);
+      return eta(cmd, args, rest, stdin);
     default:
       throw new Error(
-        `usage: cli.ts decide-heavy | staleness | overlap | report | barriers | machine | budget | budget-report | lane | sync-main | stale | brief | ran | asks | wi | away | back | stop (got ${cmd ?? 'nothing'})`,
+        `usage: cli.ts decide-heavy | staleness | overlap | report | barriers | machine | budget | budget-report | lane | sync-main | stale | brief | ran | asks | wi | away | back | stop | eta | eta-job | eta-error | eta-refit (got ${cmd ?? 'nothing'})`,
       );
   }
 }
@@ -685,7 +702,12 @@ export const exitCode = (e: unknown) => (e instanceof MainBusy && e.file === MAI
 
 if (process.argv[1]?.endsWith('cli.ts')) {
   try {
-    const out = main(process.argv.slice(2), () => readFileSync(0, 'utf8'));
+    const v = process.argv[2];
+    const eta =
+      v === 'eta' || v?.startsWith('eta-')
+        ? await (await import('./eta-cli.ts')).loadEta(v)
+        : undefined;
+    const out = main(process.argv.slice(2), () => readFileSync(0, 'utf8'), eta);
     if (out) process.stdout.write(out + '\n');
   } catch (e) {
     process.stderr.write(`board cli: ${(e as Error).message}\n`);

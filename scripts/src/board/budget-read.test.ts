@@ -98,9 +98,18 @@ describe('reads', () => {
 
   it('liveSlots keeps a live wrapper’s slot with its cmd, never a dead one', () => {
     ps(10);
-    slot('a', { pid: 1, class: 'ui', wrapperPid: 10, wrapperStart: '777', cmd: 'pnpm devcheck' });
+    slot('a', {
+      pid: 1,
+      class: 'ui',
+      label: 'ui',
+      wrapperPid: 10,
+      wrapperStart: '777',
+      cmd: 'pnpm devcheck',
+    });
     slot('b', { pid: 2, class: 'test', wrapperPid: 11, wrapperStart: '777' });
-    expect(liveSlots(board, proc)).toEqual([{ pid: 1, class: 'ui', cmd: 'pnpm devcheck' }]);
+    expect(liveSlots(board, proc)).toEqual([
+      { pid: 1, class: 'ui', cmd: 'pnpm devcheck', label: 'ui', wrapperPid: 10 },
+    ]);
   });
 
   it('liveSessions counts the hub (no branch) and skips gone and dead ones; boardLanes needs a session or a record', () => {

@@ -110,7 +110,13 @@ export function unitKey(cls: string, cmd?: string | null): { as: UnitKey; guess?
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 
-export type BudgetSlot = { pid: number; class: string; cmd?: string | null };
+export type BudgetSlot = {
+  pid: number;
+  class: string;
+  cmd?: string | null;
+  label?: string | null; // the sampler's `label // class` (eta-read.ts counts kinds by it)
+  wrapperPid?: number;
+};
 export type SampleLite = {
   t: string;
   sessions?: { pid: number; state: string }[];
