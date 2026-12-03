@@ -247,10 +247,13 @@ export function parseFoodText(
     throw new Error(`Text over ${FUEL_LIMITS.parseText} characters`);
   const items: ParsedFoodItem[] = [];
   const warnings: ParseFoodResult['warnings'] = [];
-  const isName = (piece: string) => {
-    const k = rawKey(parseItemText(piece).name);
-    return !!k && foods.some((f) => f.deletedAt == null && !f.archived && namesRaw(f, k));
-  };
+  // The parsed name, or (as the item loop falls back) the whole piece less a leading article, so a name that
+  // opens with a fraction word ("half and half") still rejoins.
+  const isName = (piece: string) =>
+    [parseItemText(piece).name, piece.trim().replace(/^(?:a|an|the)\s+/i, '')].some((n) => {
+      const k = rawKey(n);
+      return !!k && foods.some((f) => f.deletedAt == null && !f.archived && namesRaw(f, k));
+    });
   const all = splitFoodText(text, isName);
   const parts = all.slice(0, FUEL_LIMITS.itemsPerLog);
   if (all.length > parts.length)

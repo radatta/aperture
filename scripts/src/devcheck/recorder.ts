@@ -12,7 +12,7 @@
 // each id goes in kind-prefixed (api/core.ts FUEL_VIA), an entry with its day. A dry-run import makes nothing.
 // An import's day meta and profile have no id in the answer: they're read off the request (metaIdsOfImport) and
 // recorded as it goes out, as the API client does.
-import { ledgerIdsOfImport, ledgerIdsOfWrite } from './api/fuel';
+import { isCalendarDay, ledgerIdsOfImport, ledgerIdsOfWrite } from './api/fuel';
 import { fuelFoodId, fuelMetaId, fuelProfileId, fuelTargetsId } from './api/core';
 
 export const CREATE_METHODS = [
@@ -63,7 +63,7 @@ export function metaIdsOfImport(run: string, postData: string | null): string[] 
     const days = Array.isArray(input.days)
       ? input.days
           .map((d) => (d as { day?: unknown } | null)?.day)
-          .filter((d) => typeof d === 'string')
+          .filter((d): d is string => typeof d === 'string' && isCalendarDay(d))
       : [];
     return [...new Set(days)]
       .map((d) => fuelMetaId(run, d))

@@ -163,6 +163,11 @@ describe('parse_food against the library', () => {
       foodId: 'F0',
       fractionEaten: 0.25,
     });
+    // A name that opens with a fraction word and holds a separator rejoins as one item.
+    const h = resolveFoods(lib([{ ...fuelFoodFixtures()[0]!, name: 'Half and half sample' }]));
+    const r = parseFoodText('half and half sample', h);
+    expect(r.items).toHaveLength(1);
+    expect(r.items[0]).toMatchObject({ foodId: 'F0', fractionEaten: 1, confidence: 'high' });
   });
 
   it('past the item cap, the rest are named in a note, never dropped silently', () => {

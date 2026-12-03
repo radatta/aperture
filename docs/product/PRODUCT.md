@@ -73,7 +73,7 @@ _Amended 2026-10-12:_ Task mode parses natural language with Claude Haiku ([quic
 
 ## 3. The glanceable home
 
-**Principle:** ≤5 elements per view, glanceable in ~2 seconds. The home **changes by time of day — auto by the clock, with a manual override.** Three modes.
+**Principle:** ≤5 elements per view, glanceable in ~2 seconds (Daytime holds six since the Fuel card: _amended 2026-12-03, the maintainer_). The home **changes by time of day — auto by the clock, with a manual override.** Three modes.
 
 ### ☀️ Morning — plan the day (the anti-overconfidence surface)
 
@@ -92,6 +92,7 @@ Plus, once a bank is connected, a single **finance line** (budget left · N to s
 3. **Right now** — the **Big 3** (top of today's plan) with the in-progress task as a **hero** showing a calm **count-up vs its estimate**; the rest of today falls to a lighter "Also today" lane. Pomodoro focus starts from the hero. Finishing returns a gentle "what's next?", never an auto-advance.
 4. **Coming up** — a capped, soonest-first **deadline radar** (from due dates), flat and quiet — you plan _from_ it, it never scolds. (The full grouped this-week's-dues view is a later, deep view.)
 5. Time-budget glance — hours spent vs planned (running calibration)
+6. **Fuel card** — cal and protein against target, steps, days since Flux ([fuel](../areas/fuel/index.md)); it links to `/fuel`
 
 ### 🌙 Night — log + reflect (the honest mirror)
 

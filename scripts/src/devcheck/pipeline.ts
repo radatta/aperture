@@ -782,11 +782,12 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
       case 'fuelFood': {
         const food = fuelRowOf(id).id;
         const run = d.ledger.read().find((e) => e.id === id && e.op === 'created')?.run;
-        if (
-          run &&
-          (await client.reads.searchFoods(runNonce(run), FOOD_PAGE)).some((f) => f.id === food)
-        )
-          return true;
+        if (run) {
+          // Every run's food names carry its nonce: a search short of a page that lacks the food proves it gone.
+          const mine = await client.reads.searchFoods(runNonce(run), FOOD_PAGE);
+          if (mine.some((f) => f.id === food)) return true;
+          if (mine.length < FOOD_PAGE) return false;
+        }
         const page = await client.reads.searchFoods('', FOOD_PAGE);
         if (page.some((f) => f.id === food)) return true;
         if (page.length >= FOOD_PAGE)

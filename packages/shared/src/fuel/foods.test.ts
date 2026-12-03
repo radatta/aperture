@@ -119,6 +119,9 @@ describe('fuel foods', () => {
     ).toEqual({ cal: 2100, proteinG: 1, fatG: 2, carbsG: 3 });
     expect(checkSteps('8123')).toBe(8123);
     expect(checkSteps('8,123')).toBe(8123);
+    expect(checkSteps('12,345.0')).toBe(12345);
+    expect(() => checkSteps('8123,0')).toThrow('steps'); // a comma decimal, never 81230
+    expect(() => checkSteps('81,23')).toThrow('steps');
     expect(checkSteps('8123.0')).toBe(8123);
     expect(checkSteps(8122.6)).toBe(8123);
     expect(() => checkSteps(-1)).toThrow('steps');
@@ -136,6 +139,11 @@ describe('fuel foods', () => {
     const food = { name: 'x', basis: 'per_100g' as const, cal: 1, proteinG: 0, fatG: 0, carbsG: 0 };
     expect(() => checkFoodInput({ ...food, kind: 'snack' as never })).toThrow('kind must be');
     expect(() => checkFoodInput({ ...food, servingUnit: 'oz' as never })).toThrow('servingUnit');
+    const combo = (c: object) =>
+      checkFoodInput({ ...food, kind: 'combo', components: [c] as never });
+    expect(() => combo({ foodId: 'f1', amount: 1, unit: 'oz' })).toThrow('unit must be one of');
+    expect(() => combo({ foodId: 'f1', amount: 1e300, unit: 'g' })).toThrow('A combo component');
+    expect(() => combo({ foodId: 'f1', amount: 50, unit: 'g' })).not.toThrow();
     const now = 1_780_000_000_000;
     expect(() => checkEatenAt(1_780_000_000, now)).toThrow('epoch milliseconds');
     expect(() => checkEatenAt(now + 2 * 86_400_000, now)).toThrow('epoch milliseconds');
