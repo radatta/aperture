@@ -1,0 +1,123 @@
+import { describe, expect, it } from 'vitest';
+import {
+  allergenHits,
+  checkFoodInput,
+  checkLogItem,
+  checkSteps,
+  checkTargetsInput,
+  comboMacros,
+  foldTag,
+  foodKey,
+  resolveFoods,
+  searchFoodList,
+} from './foods';
+import type { Food } from './types';
+
+const food = (p: Partial<Food>): Food =>
+  ({
+    id: 'f',
+    userId: 'u',
+    createdAt: 0,
+    updatedAt: 0,
+    deletedAt: null,
+    name: 'x',
+    brand: null,
+    kind: null,
+    basis: 'per_100g',
+    servingLabel: null,
+    servingSize: null,
+    servingUnit: null,
+    cal: 0,
+    proteinG: 0,
+    fatG: 0,
+    carbsG: 0,
+    sugarG: null,
+    fiberG: null,
+    sodiumMg: null,
+    allergens: [],
+    source: 'label',
+    sourceUrl: null,
+    asOf: null,
+    confidence: 'high',
+    place: null,
+    notes: '',
+    isUsual: false,
+    usualOrder: 0,
+    defaultAmount: null,
+    archived: false,
+    components: null,
+    ...p,
+  }) as Food;
+
+describe('fuel foods', () => {
+  it('allergen tags fold case, spaces and one plural before matching', () => {
+    expect(foldTag(' Sample Tags ')).toBe('sample_tag');
+    expect(allergenHits(['Allergen X', 'other'], ['allergen_xs'])).toEqual(['allergen_x']);
+    expect(allergenHits(null, ['a'])).toEqual([]);
+  });
+
+  it('the dedupe key ignores case, punctuation and accents', () => {
+    expect(foodKey("Sample Café's Bar!", 'Fixture  Foods')).toBe(
+      foodKey('sample cafes bar', 'fixture foods'),
+    );
+    expect(foodKey('Bar', null)).not.toBe(foodKey('Bar', 'Brand'));
+  });
+
+  it('a combo sums its components at their amounts; a component edit moves the combo', () => {
+    const a = food({ id: 'A', cal: 60, proteinG: 3, fatG: 3, carbsG: 5, basis: 'per_100ml' });
+    const b = food({ id: 'B', cal: 400, proteinG: 10, fatG: 10, carbsG: 70 });
+    const combo = food({
+      id: 'C',
+      basis: 'per_serving',
+      components: [
+        { foodId: 'A', amount: 400, unit: 'ml' },
+        { foodId: 'B', amount: 50, unit: 'g' },
+      ],
+    });
+    expect(
+      comboMacros(
+        combo,
+        new Map([
+          ['A', a],
+          ['B', b],
+        ]),
+      ),
+    ).toEqual({ cal: 440, proteinG: 17, fatG: 17, carbsG: 55 });
+    const edited = resolveFoods([{ ...a, cal: 70 }, b, combo]).find((f) => f.id === 'C')!;
+    expect(edited.cal).toBe(480);
+  });
+
+  it('search puts usuals first in their order, then name; skips archived and deleted', () => {
+    const list = [
+      food({ id: '1', name: 'Sample rice' }),
+      food({ id: '2', name: 'Sample yogurt', isUsual: true, usualOrder: 2 }),
+      food({ id: '3', name: 'Sample shake', isUsual: true, usualOrder: 1 }),
+      food({ id: '4', name: 'Sample old', archived: true }),
+      food({ id: '5', name: 'Sample gone', deletedAt: 1 }),
+    ];
+    expect(searchFoodList(list, { query: 'sample' }).map((f) => f.id)).toEqual(['3', '2', '1']);
+    expect(searchFoodList(list, { query: 'yog' }).map((f) => f.id)).toEqual(['2']);
+  });
+
+  it('refusals name the problem', () => {
+    expect(() => checkLogItem({ name: 'thing' })).toThrow('is not in the library');
+    expect(() => checkLogItem({ foodId: 'F', fractionEaten: 0 })).toThrow('fractionEaten');
+    expect(() =>
+      checkFoodInput({ name: 'x', basis: 'per_100g', cal: -1, proteinG: 0, fatG: 0, carbsG: 0 }),
+    ).toThrow('cal must be');
+    expect(() => checkTargetsInput({ effectiveFrom: '2026-01-01', cal: 2000 }, null)).toThrow(
+      'first targets need',
+    );
+    expect(
+      checkTargetsInput({ effectiveFrom: '2026-01-01', cal: 2100 }, {
+        cal: 2000,
+        proteinG: 1,
+        fatG: 2,
+        carbsG: 3,
+      } as never),
+    ).toEqual({ cal: 2100, proteinG: 1, fatG: 2, carbsG: 3 });
+    expect(checkSteps('8123')).toBe(8123);
+    expect(() => checkSteps(-1)).toThrow('steps');
+    expect(() => checkSteps('12.5')).toThrow('steps');
+  });
+});

@@ -312,6 +312,8 @@ export interface Settings extends BaseEntity {
   remindPlanned: boolean; // default true — a task planned for the day, at 09:00
   nudgeMorning: boolean; // default true — the 08:30 "plan your day" nudge (RITUAL_TIMES)
   nudgeNight: boolean; // default true — the 21:30 "close the day" nudge
+  nudgeFuelLog: boolean; // default true — Fuel's 19:00 "nothing logged since 2 PM" (FUEL_NUDGE_TIMES)
+  nudgeFuelProtein: boolean; // default true — Fuel's 20:30 "protein short"
   // LeetCode coach: Opus picks the day's problems from the rules' candidates (coachAi.ts). Rows from before read
   // back undefined and count as on (coachAiPickOn). Off → the rule plan, no call.
   coachAiPick: boolean; // default true
