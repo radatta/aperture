@@ -237,7 +237,13 @@ describe('T23 the dev-lock writer and the reader agree', () => {
     const GAPS = [1, 5, 20, 59, 60, 61, 90];
     for (let seed = 1; seed <= 30; seed++) {
       let x = seed;
-      const r = () => ((x = (x * 1103515245 + 12345) % 2 ** 31), x / 2 ** 31);
+      const r = () => {
+        // mulberry32
+        x = (x + 0x6d2b79f5) | 0;
+        let z = Math.imul(x ^ (x >>> 15), 1 | x);
+        z = (z + Math.imul(z ^ (z >>> 7), 61 | z)) ^ z;
+        return ((z ^ (z >>> 14)) >>> 0) / 2 ** 32;
+      };
       const pick = <T>(xs: T[]) => xs[Math.floor(r() * xs.length)]!;
       const w = writer();
       let now = T0;
@@ -381,18 +387,14 @@ describe('T17 the cold path', () => {
   // T35: retro.ts stays pure: its value imports are exactly these, none from the bot
   it('retro.ts imports nothing with I/O and nothing from the bot', () => {
     const src = readFileSync(resolve(import.meta.dirname, 'retro.ts'), 'utf8');
-    // every specifier in the text (static, export-from, dynamic, require; either quote), less type-only imports
+    // every specifier outside `import type` statements: static, export-from, side-effect, dynamic, require
+    const code = src.replace(/^import type [^;]*;/gm, '');
     const specs = [
-      ...src.matchAll(/(?:\bfrom|\bimport\s*\(|\brequire\s*\()\s*['"]([^'"]+)['"]/g),
+      ...code.matchAll(
+        /(?:\bfrom|\bimport\s*\(|\bimport(?=\s*['"])|\brequire\s*\()\s*['"]([^'"]+)['"]/g,
+      ),
     ].map((m) => m[1]!);
-    const types = [...src.matchAll(/^import type [^;]*?from\s*['"]([^'"]+)['"]/gm)].map(
-      (m) => m[1]!,
-    );
-    expect(specs.filter((x) => !types.includes(x)).sort()).toEqual([
-      '../lane/pace.ts',
-      '../usage/meter.ts',
-      './rollup.ts',
-    ]);
+    expect([...specs].sort()).toEqual(['../lane/pace.ts', '../usage/meter.ts', './rollup.ts']);
     expect(specs.filter((x) => x.includes('/bot/'))).toEqual([]);
   });
   it('the board CLI imports no retro module statically', () => {
