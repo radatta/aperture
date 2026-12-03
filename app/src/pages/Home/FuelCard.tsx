@@ -115,11 +115,14 @@ function NightFuel({ view }: { view: FuelDayView }) {
     hhmm: hhmmOfEpoch(now),
     dayStartHour: settings?.dayStartHour ?? 4,
   });
-  // An answer unmounts the ask and the button pressed: focus moves on to the check-in.
+  // An answer unmounts the ask and the button pressed: focus moves on to the check-in — unless the user
+  // already moved it somewhere else while the save was in flight.
   const checkinRef = useRef<HTMLDivElement>(null);
   const answer = async (partial: boolean) => {
+    const pressed = document.activeElement;
     await setDay.mutateAsync({ partial });
-    checkinRef.current?.focus();
+    const at = document.activeElement;
+    if (at === pressed || at === document.body || !at?.isConnected) checkinRef.current?.focus();
   };
   return (
     <div className="mt-2 flex flex-col gap-3">

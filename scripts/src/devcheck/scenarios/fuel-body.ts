@@ -165,7 +165,7 @@ export const fuelBody: Scenario = {
       offDev: {
         file: 'app/src/pages/Home/Home.test.tsx',
         test: 'the ask: from 21:30 only, with the flag unset and under 1,000 cal; Yes sets false, No sets true',
-        why: 'the ask reads the wall clock, and moving the browser’s clock past 21:30 moves it for the sign-in too (oidc-client-ts times token expiry by Date.now), expiring the dev session mid-run; the write the ask makes is setFoodDay’s partial flag, proven on dev by fuel’s ui-day row',
+        why: 'a run can’t choose its hour: the ask reads the wall clock, and a moved browser clock moves the sign-in’s too (oidc-client-ts times token expiry by Date.now; whether the session survives is unrun). The ask’s write, setFoodDay’s partial flag, is proven on dev by fuel’s ui-day row',
       },
     },
   ],
