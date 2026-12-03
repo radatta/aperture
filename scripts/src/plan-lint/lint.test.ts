@@ -90,15 +90,59 @@ describe('template', () => {
     expect(checks(plan().replace(' — a synthetic example', ''))[0]).toMatch(/^template:/);
   });
 
-  it('light takes at most 5 files', () => {
-    const rows = [1, 2, 3, 4, 5, 6].map((n) => `| ${n} | \`docs/x.md\` | commit |`).join('\n');
-    const files = `| # | File | Via |\n| --- | --- | --- |\n${rows}`;
+  describe('light takes at most 5 files, counted as distinct files, not rows', () => {
     const light = { 'Ordering and races': null, 'Pre-mortem': null };
-    expect(checks(plan('light', { ...light, Files: files }))).toEqual([
-      'template: light allows at most 5 files; this plan lists 6',
-    ]);
-    const five = files.split('\n').slice(0, -1).join('\n');
-    expect(checks(plan('light', { ...light, Files: five }))).toEqual([]);
+    const table = (rows: string[], head = '| # | File | Via |') =>
+      `${head}\n| --- | --- | --- |\n${rows.join('\n')}`;
+    const six = [
+      '`packages/x/src/write.ts`',
+      '`packages/x/src/list.ts`',
+      '`packages/x/src/list.test.ts`',
+      '`docs/x.md`',
+      '`tools/y.sh`',
+      '`packages/x/src/new.ts` (new)',
+    ];
+    const lint6 = (files: string) => checks(plan('light', { ...light, Files: files }));
+    const over = 'template: light allows at most 5 files; this plan lists 6';
+
+    it('flags six distinct files on six rows', () => {
+      expect(lint6(table(six.map((f, i) => `| ${i + 1} | ${f} | commit |`)))).toEqual([over]);
+      expect(lint6(table(six.slice(0, 5).map((f, i) => `| ${i + 1} | ${f} | commit |`)))).toEqual(
+        [],
+      );
+    });
+
+    it('flags one row naming six files', () => {
+      expect(lint6(table([`| 1 | ${six.join(', ')} | commit |`]))).toEqual([over]);
+    });
+
+    it('counts one file named on six rows once', () => {
+      const rows = [1, 2, 3, 4, 5, 6].map((n) => `| ${n} | \`docs/x.md\` | step ${n} |`);
+      expect(lint6(table(rows))).toEqual([]);
+    });
+
+    it('counts a path with and without a trailing slash once, and a row with no path as one', () => {
+      const rows = [
+        '| 1 | `packages/x/src` | a directory |',
+        '| 2 | `packages/x/src/` | the same one |',
+        '| 3 | the lane status file | no repo path |',
+      ];
+      expect(lint6(table([...rows, ...six.slice(0, 3).map((f) => `| 4 | ${f} | commit |`)]))).toEqual(
+        [],
+      );
+      expect(lint6(table([...rows, ...six.slice(0, 4).map((f) => `| 4 | ${f} | commit |`)]))).toEqual(
+        [over],
+      );
+    });
+
+    it('reads only the File column when the table has one', () => {
+      const via = `\`${['tools/y.sh', 'docs/x.md', 'CLAUDE.md'].join('`, `')}\``;
+      const rows = six.slice(0, 5).map((f, i) => `| ${i + 1} | ${f} | after ${via} |`);
+      expect(lint6(table(rows))).toEqual([]);
+      // no File column: every path on the row counts
+      const noCol = six.slice(0, 3).map((f, i) => `| ${i + 1} | ${f} | after ${via} |`);
+      expect(lint6(table(noCol, '| # | Path | Via |'))).toEqual([over]);
+    });
   });
 });
 
