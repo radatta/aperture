@@ -686,7 +686,7 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
       stepsRaw: unused,
       recordFuelDay: () => undefined,
       recordFuelProfile: () => undefined,
-      recordFuelBody: () => undefined,
+      recordFuelBody: () => '',
       setCheckin: unused,
       setWeighIn: unused,
       logActivity: unused,
