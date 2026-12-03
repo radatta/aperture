@@ -35,7 +35,6 @@ const H = 3600e3;
 const DAY = 24 * H;
 const nums = (s: Section) => s.rows.map((r) => r[1]);
 const row = (s: Section, what: string) => s.rows.find((r) => r[0].includes(what))?.[1];
-const hours = (x: string) => Number(/([\d.]+) h/.exec(x)![1]);
 const withTz = <T>(tz: string, f: () => T): T => {
   const old = process.env.TZ;
   process.env.TZ = tz;
@@ -387,7 +386,7 @@ describe('T26 dev-lock rows, seeded', () => {
   const gen = (seed: number) => {
     const r = rand(seed);
     const pick = <T>(xs: T[]) => xs[Math.floor(r() * xs.length)]!;
-    return Array.from({ length: 30 }, () => {
+    return Array.from({ length: 30 }, (): Record<string, unknown> => {
       const t = S - 2 * H + Math.floor(r() * 28 * 3600) * 1000; // whole seconds, padding days included
       const branch = pick(['a', 'b', 'c']);
       const slot = pick(['dev', 'devb']);
