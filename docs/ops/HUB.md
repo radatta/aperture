@@ -41,7 +41,7 @@ Reply with: …    (only if needed)
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `[kickoff]` | Start this lane: points at its kickoff file; the lane answers with its own `[kickoff]` (_Checkpoints_).                                                                   |
 | `[go]`      | Start, resume, or scope added. Never the user's approval: scope the user decided comes as `[relay]`; an autonomous lane may take a `[go]`'s scope as its own logged call. |
-| `[hold]`    | Pause or stop, with what to leave in place.                                                                                                                               |
+| `[hold]`    | Pause or stop, with what to leave in place. One that names a time: _Watchers_ → _Soft and hard stop_.                                                                     |
 | `[relay]`   | The user's words, verbatim, plus what they mean for this lane. The only tag that can carry approval.                                                                      |
 | `[rebase]`  | Main moved: what merged, which PRs to read, and whether to act now or later.                                                                                              |
 | `[merged]`  | Your PR landed: which deploy run to watch to green before cleanup.                                                                                                        |
@@ -76,6 +76,10 @@ Each checkpoint, and each phase change between them, is also `pnpm board lane <p
 or `[blocked]` is also `--needs` with the command or link, so the tower's NEEDS YOU shows it. The lane file also carries the
 lane's step plan and ETA ranges (`--plan`, `--files`, `--eta-next`, `--eta-pr`), updated at every phase change, so
 status needs no extra message (`docs/ops/FEATURE-WORKFLOW.md` → _Lane status and checkpoints_).
+
+A lane whose change touches `.github/workflows/` leads its `[kickoff]` with that, before the what:
+`[kickoff] <branch> — workflows change, the user's push: <what, one line>. Touches: …`. The bot can't push such a
+branch, so the hub lines the push up with a time the user is around (`docs/ops/FEATURE-WORKFLOW.md` → phase 2).
 
 **No phone pings, no asking in the pane.** A lane never sends a push notification and never asks the user in its
 own pane, in either mode (the user, 2026-11-16): the hub is the user's one inbox, and whether to ping the phone is
@@ -299,6 +303,11 @@ acting lane's pane: actions on live state, with no whole diff to show, no undo a
   their change is on main. The tower never writes it: what it derives (merges, slots, lane phases) shows over the
   hand-written fields, and each fact it contradicts is a stale item for the hub to fix — `pnpm board stale`, the
   header chip, SLIPPING (`docs/ops/TOWER.md` → _Board freshness_).
+- **What the hub builds for a live surface goes through a lane.** Anything the hub makes that feeds the board, the
+  tower or the maintainer's status line is a lane's work — Plan, review, tests (`docs/ops/FEATURE-WORKFLOW.md`) —
+  never a `localNotes/`-only script wired into one. A hub-written status-line script that no plan or review had read
+  kept reading job classes a gate change had moved, and showed no data for a day (`docs/ops/TOWER.md` → _Board
+  freshness_ → _Status line_; the readers rule: `docs/ops/PLAN.md` → _Change census_).
 - **Self-check.** `board-hub-nudge.sh`, the hub's only hook (`.claude/hooks/README.md` → _Board hooks_), nudges at the
   end of a turn and never blocks: "can't" with no search, an ETA or rate with no "(from: …)", a lane's environment
   claim relayed unchecked, a `[pr-open]`/`[merged]` with no `pace.json` read, lanes messaged with `queue.json`
@@ -365,8 +374,12 @@ from a file. What each exit asks:
 
 **Soft and hard stop** (the user's rule, 2026-11-17). Soft: no new lane starts, and running lanes park at a clean
 checkpoint (committed, status file written), never mid-step. Hard: every lane stops after its current command and
-releases any dev lock. A stop at a time (`/hs <HH:MM>`, `pnpm board stop`) means work until a minute before it,
-then stop clean — never "stop now".
+releases any dev lock. A stop at a time (`/hs <HH:MM>`, `pnpm board stop`, or any `[hold]` that names a deadline)
+means work until a minute before it, then stop clean — never "stop now". Clean means done before the time: the work
+committed, the lane status file written, the lane's own heavy runs killed by PID, any dev lock released. A step that
+can't finish by then stops at its last clean point near the time, not when the `[hold]` arrives. The hub's `[hold]`
+for such a stop names the time and never asks for an immediate one: a hold worded that way idled every lane for
+about seven minutes (2026-11-18).
 
 `autoStart` entries in `queue.json` (`SESSION-BOARD.md` → _Control tower_ → `queue.json`) are lanes the user has
 already approved to start; exit 6 only finds capacity for one, it never adds approval.

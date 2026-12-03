@@ -109,13 +109,24 @@ hub message (the checkpoints stay).
    lane writes the step plan and its ranges to its lane status file (below), then records its **usage estimate** on
    the plan's numbers: `pnpm usage estimate --lane <branch> --lines <n> [--ui] --lenses <a,b,…>` (lines: source,
    tests and docs together; `--ui` when it touches `app/` or `extension/`, as the fit counts it; the lenses phase 6
-   will run; `docs/ops/USAGE-METER.md` → _Ledger and score_). A re-plan records it again. **→ hub:** `[kickoff]` — what, areas
+   will run; `docs/ops/USAGE-METER.md` → _Ledger and score_). A re-plan records it again. A change that touches
+   `.github/workflows/` is planned for here, never found at PR time: the bot can't push such a branch (phase 8), so
+   the plan's _Operator steps_ carry the user's push at a time the user is around, and the `[kickoff]` leads with it
+   (`docs/ops/HUB.md` → _Checkpoints_). **→ hub:** `[kickoff]` — what, areas
    touched, open questions, the Unknowns, mode, the step plan, the usage estimate (its inputs, point and range).
 3. **Questions** — collaborative: `[ask-maintainer]` with each question's options and a pick. Autonomous: answer and
    log them.
 4. **Build** — only on the user's "execute". When asking for it, give a rough estimate of how many files the change
    will touch — a gauge of size, not a commitment — and the lenses the review will run. While building, after each
    section run the touched files' tests (`vitest run <file>`) and a typecheck.
+   **A bug fix carries a fail-to-pass test**: one that fails on `origin/main` for the bug's own reason and passes on
+   the branch. A bug fix is any change meant to correct behaviour already on `main`: a whole lane, or one fix inside
+   it (a defect a dev test turns up included: phase 9). Run it red first, before the fix is written or with the fix
+   reverted. The PR body (`localNotes/pr-<branch>.md`, started now: the review reads it) names the test and the
+   `origin/main` sha it failed on, in a line that starts `Fail-to-pass:`. Where no such test can exist (behaviour
+   only a real device shows, config or infra with no unit), that line says why and names the dev-check row or
+   _Needs you_ row that proves the fix instead. The tests lens holds the diff to it
+   (`.claude/agents/review-tests.md`).
 5. **Gate** — `pnpm gate:fast` (`docs/ops/GATE.md`): full typecheck and lint, then the tests the branch's diff can
    reach, each step under `heavy.sh` by itself; it runs a package's whole suite, or all of them, when its rules say so,
    and prints why. Its exit code is real (`pipefail` if piped). The full suite runs on GitHub on every push (phase 8);
@@ -198,14 +209,16 @@ hub message (the checkpoints stay).
 9. **Dev feedback** — collaborative: `[ask-maintainer]` for how dev testing went. **Every defect a dev test turns up
    — the headless agent's oddity, the user's repro, a devcheck row — is a bug to fix:** "pre-existing" decides
    only where (this branch when it's the same surface, else its own small PR), never whether; triage by reading the
-   code path or reproducing, never "automation artifact" or "by design" unverified. Fixes go back through the gate
+   code path or reproducing, never "automation artifact" or "by design" unverified. A fix for a defect already on
+   `main` carries its fail-to-pass test (phase 4). Fixes go back through the gate
    (plus the fix-diff recheck: `docs/ops/REVIEW.md` → _After a dev fix or a rebase_), then back to dev (phase 8). Repeat until the all-clear. The all-clear needs
    `pnpm gate:ci` green on the head sha (the full suite), every row of the feature's matrix proven on dev, covered off dev, or listed under _Needs you_, and every other
    scenario's row likewise (_Other scenarios (regression)_) — a row the report shows `fail` or `skipped` is untested
    (a `deferred` slow row counts like off dev, with `ios-standalone`'s caveat: `docs/ops/DEV-CHECK.md` → _Slow
    tier_), whatever the status line says. Autonomous: the all-clear is the green full run with every row so.
 10. **PR** — a pending agent-rule patch blocks it, and the hub verifies the branch's agent-rule commits
-    (`docs/ops/HUB.md` → _Agent-rule edits_). On the all-clear, scan the PR title, body and the report against `docs/ops/PUBLIC-CONTENT.md`, then
+    (`docs/ops/HUB.md` → _Agent-rule edits_). A bug fix's PR body carries its `Fail-to-pass:` line (phase 4). On the
+    all-clear, scan the PR title, body and the report against `docs/ops/PUBLIC-CONTENT.md`, then
     `pnpm bot lock release` (**→ hub:** `[lock]` released), `pnpm bot push`, then `pnpm mailroom open-pr`
     (`docs/ops/MAILROOM.md` → _Using it_; **→ hub:** `[pr-open]` with the URL, or `[pr-ready]` when the mailroom was
     unreachable). A push to an open PR after a rebase is `pnpm bot push --after-rebase` (a `.github/workflows/`
