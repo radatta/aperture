@@ -20,6 +20,8 @@ import { IntakeLabel } from './IntakeLabel';
 import { QuickAdd } from './QuickAdd';
 import { UsualsChips } from './UsualsChips';
 
+export { BodyPage } from './BodyPage';
+
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 // The day arrows are small icon buttons; give them a 44 px tap box.
 const ARROW = 'min-h-11 min-w-11 justify-center';
@@ -27,7 +29,6 @@ const ARROW = 'min-h-11 min-w-11 justify-center';
 // Fuel: one food day per page (`?day=` for a past one). The label on top, the itemized day under it, then
 // the ways in (usuals, quick add) and the day's own facts (partial, note, steps). Past days are editable:
 // a meal logged late still belongs to the day it was eaten.
-export { BodyPage } from './BodyPage';
 
 export function FuelPage() {
   const today = useFuelToday();

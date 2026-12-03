@@ -133,7 +133,7 @@ function page(
 ) {
   const a = opts.a ?? actions();
   const todayBody = opts.today ?? { weighIn: null, checkin: null, activities: [] };
-  render(
+  const r = render(
     <MemoryRouter initialEntries={['/fuel/body']}>
       <BodyView
         today={TODAY}
@@ -144,7 +144,7 @@ function page(
       />
     </MemoryRouter>,
   );
-  return { a, user: userEvent.setup() };
+  return { a, user: userEvent.setup(), unmount: r.unmount };
 }
 
 const weightCard = () =>
@@ -157,7 +157,10 @@ describe('Body page — weight (T46)', () => {
     const card = weightCard();
     expect(within(card).getByText('73.0 kg')).toBeTruthy();
     expect(within(card).getByRole('img', { name: /^Weight, 3 weigh-ins/ })).toBeTruthy();
-    expect(within(card).getByText('Rate after 4 weigh-ins in 21 days')).toBeTruthy();
+    expect(within(card).getByText('Rate needs 4 weigh-ins in 21 days')).toBeTruthy();
+    // The list reads its days as the latest line does: Today, Yesterday, then "Aug 14".
+    expect(within(card).getAllByRole('listitem').at(-1)!.textContent).toMatch(/^Aug 14 · 72\.0 kg/);
+    expect(within(card).getByRole('button', { name: 'Update Aug 14' })).toBeTruthy();
     expect(kg().value).toBe('');
     expect(kg().getAttribute('inputmode')).toBe('decimal');
     expect(within(card).getByRole('button', { name: 'Today' }).getAttribute('aria-pressed')).toBe(
@@ -174,6 +177,7 @@ describe('Body page — weight (T46)', () => {
     await waitFor(() => expect(a.setWeighIn).toHaveBeenLastCalledWith(TODAY, { kg: 70.5 }));
     expect(await within(weightCard()).findByText('Saved 70.5 kg for today.')).toBeTruthy();
     expect(kg().value).toBe('');
+    expect(document.activeElement).toBe(kg()); // the emptied field disables Save: focus stays on the field
     await user.click(within(weightCard()).getByRole('button', { name: 'Yesterday' }));
     await user.type(kg(), '70.5{Enter}');
     await waitFor(() => expect(a.setWeighIn).toHaveBeenLastCalledWith(day(-1), { kg: 70.5 }));
@@ -231,9 +235,15 @@ describe('Body page — weight (T46)', () => {
   });
 
   it('with no weigh-ins the Recent heading stays, so a Clear of the last one keeps focus there', () => {
-    page({ s: read(summary({ weighIns: [] })) });
+    const none = page({ s: read(summary({ weighIns: [] })) });
     expect(within(weightCard()).getByText('Recent')).toBeTruthy();
     expect(within(weightCard()).queryByRole('list')).toBeNull();
+    expect(within(weightCard()).getAllByText(/No weigh-ins in this range/)).toHaveLength(1);
+    none.unmount();
+    page({ s: read(summary({ weighIns: [weighIn(day(-2), 72)] })) });
+    expect(
+      within(weightCard()).getByRole('img', { name: /^Weight, 1 weigh-in since/ }),
+    ).toBeTruthy();
   });
 });
 
@@ -256,6 +266,8 @@ describe('Body page — movement (T47)', () => {
     const sent = vi.mocked(a.logActivity).mock.calls[0]![0];
     expect(sent).toMatchObject({ day: TODAY, kind: 'sport', minutes: 30, intensity: 'moderate' });
     expect(isUlid(sent.id!)).toBe(true);
+    // The emptied form disables Add: focus goes to the list, never the page.
+    await waitFor(() => expect(document.activeElement).toBe(within(card).getByText('Today')));
   });
 
   it('a failed add keeps the draft and its id, so the retry is the same write', async () => {
@@ -391,7 +403,7 @@ describe('Body page — neck (T48)', () => {
   });
 
   it('no goal, no "of"; nothing to chart says how to get one', () => {
-    page({ s: read(summary({ goal: null, sets: [] })) });
+    const first = page({ s: read(summary({ goal: null, sets: [] })) });
     const card = neck();
     expect(within(card).getByText('Flux · 0 days this week')).toBeTruthy();
     expect(within(card).getByText('No Flux session in this range')).toBeTruthy();
@@ -399,6 +411,9 @@ describe('Body page — neck (T48)', () => {
       within(card).getByText('An angle exercise on 3 days draws its chart here.'),
     ).toBeTruthy();
     expect(within(card).queryByRole('img')).toBeNull();
+    first.unmount();
+    page({ s: read(summary({ goal: 0, sets: [] })) }); // a week off reads as no goal, never "of 0"
+    expect(within(neck()).getByText('Flux · 0 days this week')).toBeTruthy();
   });
 });
 
@@ -450,6 +465,18 @@ describe('Body page — check-in charts', () => {
       Number(chart.querySelector(`[data-day="${d}"] circle`)!.getAttribute('cx'));
     expect(cx(day(-1)) - cx(day(-11))).toBeCloseTo((cx(day(0)) - cx(day(-1))) * 10);
   });
+
+  it('the card heads the form once: its own "Check-in" is for screen readers only', () => {
+    page();
+    const card = screen
+      .getByRole('heading', { name: 'Check-in' })
+      .closest('div.rounded-2xl') as HTMLElement;
+    const shown = within(card)
+      .getAllByText('Check-in')
+      .filter((e) => !e.classList.contains('sr-only'));
+    expect(shown).toHaveLength(1);
+    expect(within(card).getByRole('region', { name: 'Check-in' })).toBeTruthy();
+  });
 });
 
 describe('Body page — reads and tabs (T50)', () => {
@@ -485,13 +512,16 @@ describe('Body page — the route (T50)', () => {
     await timersAdopted();
     await screen.findByRole('heading', { name: 'Fuel · Body' });
     await screen.findByRole('heading', { name: 'Weight' });
-    expect(summary).toHaveBeenCalledWith({ to: (await api.getFuelDay()).day });
+    // No `to`: the server's day ends the range, so a device clock ahead of it is never refused.
+    expect(summary).toHaveBeenCalledWith({});
     const user = userEvent.setup();
     await user.type(kg(), '72.5');
     await user.click(within(weightCard()).getByRole('button', { name: 'Save' }));
     await within(weightCard()).findByText('Saved 72.5 kg for today.');
-    await waitFor(() => expect(summary).toHaveBeenCalledTimes(2)); // the write marks the summary stale
-    expect((await summary.mock.results[1]!.value).weight.latest?.kg).toBe(72.5);
+    // The write's own series goes into the summary: no refetch that could read before the write.
+    expect(within(weightCard()).getByText('72.5 kg')).toBeTruthy();
+    expect(within(weightCard()).getByRole('button', { name: 'Clear Today' })).toBeTruthy();
+    expect(summary).toHaveBeenCalledTimes(1);
 
     const nav = screen.getByRole('navigation', { name: 'Fuel' });
     await user.click(within(nav).getByRole('link', { name: 'Today' }));

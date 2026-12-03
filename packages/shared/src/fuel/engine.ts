@@ -36,7 +36,7 @@ import {
 import { matchFood, parseFoodText } from './parse';
 import type { FluxSet } from '../types';
 import { BodyEngine, liveBody } from './bodyEngine';
-import type { BodyRows, BodyStore } from './bodyEngine';
+import type { BodyRange, BodyRows, BodyStore } from './bodyEngine';
 import type {
   ActivityInput,
   ActivityPatch,
@@ -91,6 +91,12 @@ export interface FuelStore extends BodyStore {
   // A day's food and body rows from one read of the day collection (the day view).
   dayWithBody(day: string, consistent?: boolean): Promise<{ rows: FuelDayRows; body: BodyRows }>;
   rangeRows(from: string, to: string, consistent?: boolean): Promise<FuelDayRows[]>; // only days with a row
+  // A range's food and body rows from one read (the body summary).
+  rangeWithBody(
+    from: string,
+    to: string,
+    consistent?: boolean,
+  ): Promise<{ rows: FuelDayRows[]; body: BodyRange }>;
   foods(consistent?: boolean): Promise<Food[]>; // tombstones included
   targets(consistent?: boolean): Promise<NutritionTargets[]>; // tombstones included
   profile(consistent?: boolean): Promise<NutritionProfile | null>;
@@ -276,6 +282,13 @@ const withGoal = (t: NutritionTargets): NutritionTargets => ({
 const metaSet = (m: FoodDay | null): boolean =>
   !!m && (m.partial !== null || !!m.note || m.hunger !== null);
 
+// The days with food, a meta or steps, summarised against the targets (listFuelDays and the body summary).
+const summarizeRows = (rows: FuelDayRows[], targets: NutritionTargets[]): FuelDaySummary[] =>
+  rows
+    .filter((r) => live(r.entries).length || metaSet(r.meta) || r.steps?.steps != null)
+    .map((r) => summarizeDay(r.day, r.entries, r.meta, targets, r.steps?.steps ?? null))
+    .sort((a, b) => a.day.localeCompare(b.day));
+
 export class FuelEngine {
   // Set by the first write: from then on every read is strongly consistent (FuelStore).
   private strong = false;
@@ -299,10 +312,18 @@ export class FuelEngine {
       },
       view: (day) => this.getFuelDay({ day }),
       activityNote: async () => (await this.getNutritionProfile()).activityNote,
-      fuelDays: (from, to) => this.listFuelDays({ from, to }),
+      range: async (from, to) => {
+        const [r, targets] = await Promise.all([
+          store.rangeWithBody(from, to, this.strong),
+          this.targets(),
+        ]);
+        return {
+          body: r.body,
+          days: summarizeRows(r.rows, targets),
+          goal: targetsOn(targets, to)?.fluxDaysPerWeek ?? null,
+        };
+      },
       fluxSets: (from, to) => store.fluxSets(from, to, this.strong),
-      fluxGoal: async () =>
-        targetsOn(await this.targets(), await this.today())?.fluxDaysPerWeek ?? null,
     });
   }
 
@@ -394,10 +415,7 @@ export class FuelEngine {
       this.store.rangeRows(range.from, range.to, this.strong),
       this.targets(),
     ]);
-    return rows
-      .filter((r) => live(r.entries).length || metaSet(r.meta) || r.steps?.steps != null)
-      .map((r) => summarizeDay(r.day, r.entries, r.meta, targets, r.steps?.steps ?? null))
-      .sort((a, b) => a.day.localeCompare(b.day));
+    return summarizeRows(rows, targets);
   }
 
   async searchFoods(q: FoodSearch = {}): Promise<Food[]> {

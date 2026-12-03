@@ -67,9 +67,10 @@ Each row sits in the food day's collection, so one day read returns food and bod
 ## 3. The summary (`bodySummary.ts`, `bodyPatterns.ts`)
 
 `getBodySummary({days, to})` serves the Body page and `body_summary`: `days` is 7–92 (default 92), ending
-`to` (default today). It reads the body rows, the food days (`listFuelDays`) and the Flux sets for the range
-and the day before it. Flux is joined, never copied, and a deleted set drops out of every number. The three
-reads are not one snapshot; nothing is stored from the join, so the next read is whole.
+`to` (default today; the Body page leaves it out, so the server's day ends the range). It reads the body rows
+and the food days for the range, and the Flux sets for the range and the day before it (§7). Flux is joined,
+never copied, and a deleted set drops out of every number. The reads are not one snapshot; nothing is stored
+from the join, so the next read is whole.
 
 - **Weight:** the same `weightSeries` as `listWeights`. **`weighInDue`:** the last weigh-in is 3–13 days back;
   quiet at 14 or with none, so someone who never started is never nagged.
@@ -79,7 +80,8 @@ reads are not one snapshot; nothing is stored from the join, so the next read is
 - **Neck:** per angle exercise, the day's mean of its Flux metric (`setMetric`) and the catalogue's target.
   Count kinds are left out, as Flux History does.
 - **Check-ins:** the days with an answer; averages skip a null; stomach-off days counted.
-- **Flux:** the last day in the range, days since, this week's days and the goal (null: no "of M").
+- **Flux:** the last day in the range, days since, the days in `to`'s week, and the goal live on `to` (§6; null:
+  no "of M", and the page reads 0 the same way).
 - **Patterns,** two pairs, each two groups and their means, never a cause:
   - energy on days at 85% of the cal target or more against days under it (a partial day is in neither);
   - neck pain on days with Flux that day or the day before against days without.
@@ -124,10 +126,10 @@ the error with Retry, never empty charts.
   days on `DayChart`.
 - **What moves together:** each pair's text, or "Not enough data yet (n of 14 days)".
 - **Home, morning:** under the Fuel line, "Fuel · weigh-in due" links here while `weighInDue` would be true
-  (the last weigh-in 3–13 days back). Its own read, `listWeights` over 14 days, waits for the day read and runs
-  in morning mode only, so Home's cold load is unchanged.
-- **Settings › Fuel:** a targets version's "Flux days a week" (a whole number 0–7, checked inline); a blank
-  field carries the live goal over, as steps does, so clearing it is `set_targets` with null.
+  (§3). Its own read, `listWeights` over 14 days, waits for the day read and runs in morning mode only, so it
+  adds one call to a morning cold load and never to its first burst.
+- **Settings › Fuel:** a targets version's "Flux days a week" (§6's range, checked inline); a blank field
+  carries the live goal over, as steps does, so clearing it is `set_targets` with null.
 - **`DayChart`** (`app/src/components/DayChart/`): hand-drawn SVG, x by date (never by index), at its
   measured size (`app/src/lib/useMeasuredSize.ts`); dots, an optional line and target hairline, an optional
   strip of daily cells with a 2 px gap; empty and one-point states.
@@ -145,8 +147,8 @@ the error with Retry, never empty charts.
 - `body_summary` (read-only): the §3 summary as the engine returns it, 7 to 92 days ending `to`; its
   description says the patterns show what moved together, never a cause
 
-`get_targets` and `set_targets` (`fuelTools.ts`) carry `fluxDaysPerWeek`, the neck card's goal (0–7; null
-clears it).
+`get_targets` and `set_targets` (`fuelTools.ts`) carry `fluxDaysPerWeek`, the neck card's goal: a whole number
+from 0 to `FUEL_LIMITS.fluxGoalMax` (7); null clears it.
 
 Every write answers the fuel day (totals, target, remaining, status) with its `body` block. The descriptions
 are static, and each one says the same things:
@@ -174,16 +176,22 @@ The body rows are part of Fuel, not a module beside it:
 - the Home card's night state mounts the form and the ask, keyed by the day (`key={day}`), so a rollover
   never carries a failed tap's Retry or the draft onto the next day;
 - the dev check's ledger knows the body kinds;
-- the summary's reads: `bodyRange`, one Query over the day prefix from `from` to `to` (the check-ins and
-  activities), beside `weighIns` for the weight series; `fuelDays` is `listFuelDays`; `fluxSets` the store's
-  bounded Flux read (the day before `from` to `to`, one Query, never the whole prefix; it returns tombstones as
-  `weighIns` does, and the summary drops them); `fluxGoal` the targets' `fluxDaysPerWeek`;
+- the summary's reads: `range`, the store's `rangeWithBody`, one Query over the day prefix from `from` to `to`
+  parsed for the food days and the body rows both (as `dayWithBody` is for one day), with the targets read once
+  for the days' status and the goal; a `weighIns` read of the prompt's two weeks only when the range doesn't
+  cover them (`to` before today, or under 14 days); and `fluxSets`, the store's bounded Flux read (the day
+  before `from` to `to`, one Query, never the whole prefix). Every read returns tombstones and the summary drops
+  them;
 - the goal on `NutritionTargets`: `fluxDaysPerWeek`, normalised to null for a row written before it (the
   engine's `withGoal`), compared in "is this a new version" like the macros, so a goal-only change is a version;
-  `argSpecs` and `set_targets` take it;
+  `argSpecs` and `set_targets` take it. A rollback is lossy one way: code from before the field reads a row that
+  has it, but a version it writes leaves the field out, so after a roll forward that version reads null and the
+  goal is cleared from then on;
 - the Body page: `useBody` (queries and mutations under the `fuel` query-key prefix; a check-in tap marks
-  the summary stale without refetching, a weigh-in or activity write refetches it once), the hook-driven
-  `BodyPage` around `BodyView` mounted with `key={today}` so a rollover resets its forms, the `fuel/body`
+  the summary stale without refetching; a weigh-in puts its answer's series, read in its own request, into the
+  summary, since a refetch in a new request reads eventually; an activity write refetches it once), the
+  hook-driven `BodyPage` around `BodyView` mounted with `key={today}` (`useFuelToday` re-reads the minute clock)
+  so a rollover resets its forms and reads the new day, the `fuel/body`
   route (a second lazy page over the Fuel chunk), and `FuelTabs` on the Today page; its query keys are
   `fuelBodySummary(to)` and `fuelWeights(from, to)`, under the `fuel` prefix, so any Fuel write marks them;
 - Flux's `Sparkline` imports `useMeasuredSize` from `app/src/lib/` and drops its own copy.
@@ -199,19 +207,21 @@ The body rows are part of Fuel, not a module beside it:
 - `lambdas/src/ddb/fuelStore.test.ts`: the body keys beside the food keys, one Query per day view and per
   export, the weights range's bounds, and each compare-and-set.
 - `app/src/modules/fuel/*.test.tsx`: taps, order, clear, failure and Retry, keyboard, and the partial ask.
-- `lambdas/src/mcp/bodyTools.test.ts`: each tool, its refusals and its descriptions; `logTools.test.ts`:
-  `get_day`'s body block from the one Fuel day read; `body_summary` equals
-  the engine's summary and stays under 100,000 characters at 92 days (T44).
+- `lambdas/src/mcp/bodyTools.test.ts`: each tool, its refusals and its descriptions, and `body_summary` equal
+  to the engine's summary and under 100,000 characters at 92 days (T44); `logTools.test.ts`: `get_day`'s body
+  block from the one Fuel day read.
 - `app/src/pages/Home/Home.test.tsx` and `failedReads.test.tsx`: the night card's pill, the ask, the
   check-in's single patch, the cache keeping its food half, focus after Edit and after the ask, and no form
   over a failed read.
 - `packages/shared/src/fuel/contract.ts`: the Flux goal on both clients (set, carried, a goal-only version,
   refusals, null clears, the summary's `flux.goal`); `engine.test.ts`: an old targets row reads it as null.
-- `lambdas/src/ddb/fuelStore.test.ts` also bounds the summary's two Queries; `fuelTools.test.ts` the goal
-  through `set_targets` and `get_targets`.
+- `lambdas/src/ddb/fuelStore.test.ts` also bounds the summary's two Queries; `bodyEngine.test.ts`: the
+  prompt window read only when the range misses it; `fuelTools.test.ts` the goal through `set_targets` and
+  `get_targets`; `engine.test.ts`: the goal live on `to`.
 - `app/src/pages/Home/Home.test.tsx`: the morning weigh-in line (due at 4 and 13 days, quiet at 2, 14 and none;
   its read waits for the day read); `Settings/FuelSection.test.tsx`: the goal field; `failedReads.test.tsx`:
-  a failed summary read on `/fuel/body`; `Body.test.tsx`: the route, a write refreshing the summary, the tabs.
+  a failed summary read on `/fuel/body`; `Body.test.tsx`: the route, a weigh-in landing in the summary, the
+  tabs; `app/src/data/hooks/useFuel.test.tsx`: the app day moving on the minute tick.
 - The dev check: `scripts/src/devcheck/scenarios/fuel-body.ts` drives the night card, the API and MCP on dev,
   and the Body page: the summary over a seeded window (a deleted Flux set left out), `body_summary` equal to it,
   the goal through MCP, the page untouched at 440 and 390 in both themes, a weigh-in, an activity's add, edit

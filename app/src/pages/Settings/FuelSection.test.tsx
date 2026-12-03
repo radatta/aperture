@@ -94,6 +94,11 @@ describe('Settings › Fuel: targets', () => {
     await user.click(screen.getByRole('button', { name: 'Save targets' }));
     expect(alerts()).toMatch(/Flux days a week must be a whole number from 0 to 7/);
     expect(field.value).toBe('8');
+    // A negative gets the goal's own message, not the generic one.
+    await user.clear(field);
+    await user.type(field, '-1');
+    await user.click(screen.getByRole('button', { name: 'Save targets' }));
+    expect(alerts()).toMatch(/Flux days a week must be a whole number from 0 to 7/);
     expect(set).not.toHaveBeenCalled();
 
     await user.clear(field);

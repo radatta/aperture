@@ -52,15 +52,18 @@ beforeEach(() => {
     view,
     activityNote: async () => (await backend.getNutritionProfile()).activityNote,
     // T44 adds rows the summary joins (Flux sets, food days) without going through their own tools.
-    fuelDays: async (from, to) => [
-      ...(await backend.listFuelDays({ from, to })),
-      ...extraDays.filter((d) => d.day >= from && d.day <= to),
-    ],
+    range: async (from, to) => ({
+      body: await store.bodyRange(from, to),
+      days: [
+        ...(await backend.listFuelDays({ from, to })),
+        ...extraDays.filter((d) => d.day >= from && d.day <= to),
+      ],
+      goal: null,
+    }),
     fluxSets: async (from, to) => [
       ...(await backend.listFluxSets({ from, to })),
       ...extraSets.filter((x) => x.day >= from && x.day <= to),
     ],
-    fluxGoal: async () => null,
   });
   const methods: Record<string, (...a: never[]) => Promise<unknown>> = {
     getFuelDay: (input: { day?: string }) => view(input.day ?? DAY),

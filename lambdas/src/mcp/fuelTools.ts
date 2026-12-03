@@ -432,8 +432,7 @@ export const FUEL_TOOLS: Tool[] = [
   },
   {
     name: 'set_targets',
-    description:
-      'Adds a targets version starting on effectiveFrom (earlier days keep theirs). Omitted numbers carry over from the version live then; null clears steps or fluxDaysPerWeek (Flux days a week, 0 to 7). Writes to their targets: only on their explicit ask, and say the numbers back first.',
+    description: `Adds a targets version starting on effectiveFrom (earlier days keep theirs). Omitted numbers carry over from the version live then; null clears steps or fluxDaysPerWeek (Flux days a week, 0 to ${FUEL_LIMITS.fluxGoalMax}). Writes to their targets: only on their explicit ask, and say the numbers back first.`,
     annotations: WRITES,
     inputSchema: {
       type: 'object',
@@ -441,7 +440,11 @@ export const FUEL_TOOLS: Tool[] = [
         effectiveFrom: DAY,
         ...MACRO_PROPS,
         steps: { type: ['number', 'null'] },
-        fluxDaysPerWeek: { type: ['integer', 'null'], minimum: 0, maximum: 7 },
+        fluxDaysPerWeek: {
+          type: ['integer', 'null'],
+          minimum: 0,
+          maximum: FUEL_LIMITS.fluxGoalMax,
+        },
         note: { type: 'string' },
       },
       required: ['effectiveFrom'],

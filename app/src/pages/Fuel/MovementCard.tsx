@@ -110,6 +110,7 @@ export function MovementCard({
     if (await run(() => onLog({ id, day: today, ...fields }))) {
       pendingId.current = null;
       setDraft(BLANK);
+      list.current?.focus(); // the new row is in the list; an emptied form disables Add
     }
   };
   const remove = async (id: string) => {

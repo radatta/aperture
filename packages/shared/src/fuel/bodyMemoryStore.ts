@@ -48,6 +48,7 @@ export class MemoryBodyStore implements BodyStore {
     return copy({
       checkins: t.bodyCheckins.filter(on),
       activities: t.bodyActivities.filter(on),
+      weighIns: t.weighIns.filter(on),
     });
   }
   async replaceCheckin(day: string, next: BodyCheckin, expectedUpdatedAt: number | null) {

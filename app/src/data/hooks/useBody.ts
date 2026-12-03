@@ -1,13 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { QueryClient } from '@tanstack/react-query';
-import { bodyOf } from '@aperture/shared';
+import type { Query, QueryClient } from '@tanstack/react-query';
+import { bodyOf, weighInDue } from '@aperture/shared';
 import type {
   ActivityInput,
   ActivityPatch,
+  BodySummary,
   BodyWriteResult,
   CheckinPatch,
   FuelDayView,
   WeighInInput,
+  WeighInWriteResult,
 } from '@aperture/shared';
 import { useApi } from '../api-context';
 import { qk } from '../queryKeys';
@@ -31,10 +33,11 @@ export function useSetCheckin(day: string) {
   });
 }
 
-// The Body page's one summary read: 92 days ending `to`. A body write marks it stale with the other Fuel keys.
-export function useBodySummary(to: string) {
+// The Body page's one summary read: 92 days ending today. `today` keys it, so the day's rollover reads afresh;
+// the call leaves `to` out, so the server's own day decides (a device clock ahead of it is never refused).
+export function useBodySummary(today: string) {
   const api = useApi();
-  return useQuery({ queryKey: qk.fuelBodySummary(to), queryFn: () => api.getBodySummary({ to }) });
+  return useQuery({ queryKey: qk.fuelBodySummary(today), queryFn: () => api.getBodySummary({}) });
 }
 
 export function useWeights(from: string, to: string, enabled = true) {
@@ -53,13 +56,26 @@ function landed(qc: QueryClient, r: BodyWriteResult) {
   void qc.invalidateQueries({ queryKey: qk.fuel() });
 }
 
+// A weigh-in's answer carries the series read in its own request (92 days to today, the summary's window), so
+// it goes straight into the summary: a refetch in a new request reads eventually and could miss the write.
 export function useSetWeighIn() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ day, input }: { day: string; input: WeighInInput | null }) =>
       api.setWeighIn(day, input),
-    onSuccess: (r) => landed(qc, r),
+    onSuccess: (r: WeighInWriteResult) => {
+      const w = r.weights;
+      // A summary ending on the series' day takes it as is; any other refetches, as after the other writes.
+      const patched = (q: Query) =>
+        q.queryKey[1] === 'body-summary' && (q.state.data as BodySummary | undefined)?.to === w.to;
+      qc.setQueriesData<BodySummary>({ queryKey: qk.fuel(), predicate: patched }, (old) =>
+        old ? { ...old, weight: w, weighInDue: weighInDue(w.latest?.day ?? null, w.to) } : old,
+      );
+      qc.setQueryData(qk.fuelDay(r.view.day, false), r.view);
+      void qc.invalidateQueries({ queryKey: qk.fuel(), predicate: (q) => !patched(q) });
+      void qc.invalidateQueries({ queryKey: qk.fuel(), predicate: patched, refetchType: 'none' });
+    },
   });
 }
 

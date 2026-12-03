@@ -354,8 +354,8 @@ export function checkTargetsInput(t: TargetsInput, live: NutritionTargets | null
   )
     throw new Error(`steps must be a whole number from 0 to ${FUEL_LIMITS.stepsMax}`);
   const g = t.fluxDaysPerWeek;
-  if (g != null && !(Number.isInteger(g) && g >= 0 && g <= 7))
-    throw new Error('fluxDaysPerWeek must be a whole number from 0 to 7');
+  if (g != null && !(Number.isInteger(g) && g >= 0 && g <= FUEL_LIMITS.fluxGoalMax))
+    throw new Error(`fluxDaysPerWeek must be a whole number from 0 to ${FUEL_LIMITS.fluxGoalMax}`);
   if ((t.note ?? '').length > FUEL_LIMITS.note)
     throw new Error(`Note over ${FUEL_LIMITS.note} characters`);
   const m = {

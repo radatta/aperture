@@ -14,10 +14,13 @@ import type {
 import { useApi } from '../api-context';
 import { qk } from '../queryKeys';
 import { useSettings } from './useSettings';
+import { useNow } from '../../lib/useNow';
 
+// The app day, re-read on the shared minute clock (and when the tab shows again), so a page left open past
+// the day's start moves to the new day instead of writing to the last one.
 export function useFuelToday(): string {
   const { data: settings } = useSettings();
-  return todayKey(settings?.dayStartHour ?? 4);
+  return todayKey(settings?.dayStartHour ?? 4, useNow());
 }
 
 // One composed read per day (the engine's view): the page asks for stats, the Home card doesn't.
