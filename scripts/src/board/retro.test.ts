@@ -264,6 +264,14 @@ describe('T5b dev-lock edges', () => {
     });
     expect(row(dev([take(1, 'a'), lapsed]), 'dev')).toMatch(/^busy 0\.8 h · unreleased 0 h /);
   });
+  it("an older bot's release never ends a hold behind another branch's later take", () => {
+    // a at 1 (no release), b at 2 released at 2.5; then a's takenAt-less release at 5 belongs to no read hold
+    const relB = ev(2.5, { action: 'released', branch: 'b', slot: 'dev', heldSec: 1800 });
+    const relA = ev(5, { action: 'released', branch: 'a', slot: 'dev' });
+    expect(row(dev([take(1, 'a'), take(2, 'b'), relB, relA]), 'dev')).toMatch(
+      /^busy 1\.3 h · unreleased 0\.3 h /, // [1, 1.75] + [2, 2.5]; unreleased [1.75, 2]
+    );
+  });
   it("a released row carrying another hold's takenAt never ends this hold", () => {
     const other = ev(3, {
       action: 'released',
@@ -275,8 +283,9 @@ describe('T5b dev-lock edges', () => {
     // a's hold at 2 stays release-less: busy [2, 2.75] + the other hold [0.5, 1]; unreleased [2.75, 24]
     expect(row(dev([take(2, 'a'), other]), 'dev')).toMatch(/^busy 1\.3 h · unreleased 21\.3 h /);
   });
-  // T21: round 2's chain. The lock wait from 1:11 (wait-end at 2:06, waitedSec 3300) is open as of its own start,
-  // so the writer keeps one wait from 1 to the take at 2:18; old code read 2.3 lane-h over 2.
+  // T21: round 2's chain. The writer keeps one wait from 1 to the take at 2:18; the old code read 2.3 lane-h over 2
+  // (it summed the claim beside the spans). This pins the union; the wait-end's own start is pinned by T24, T25 and
+  // the orphan wait-end case.
   it("a wait-end is judged by its own lock wait's start: one wait, counted once", () => {
     const s = dev([
       ev(1, { action: 'wait-start', branch: 'a' }),
@@ -380,8 +389,11 @@ describe('T5b dev-lock edges', () => {
 // the window exactly; no branch waits longer than the window.
 describe('T26 dev-lock rows, seeded', () => {
   const rand = (seed: number) => () => {
-    seed = (seed * 1103515245 + 12345) % 2 ** 31;
-    return seed / 2 ** 31;
+    // mulberry32
+    seed = (seed + 0x6d2b79f5) | 0;
+    let z = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    z = (z + Math.imul(z ^ (z >>> 7), 61 | z)) ^ z;
+    return ((z ^ (z >>> 14)) >>> 0) / 2 ** 32;
   };
   const gen = (seed: number) => {
     const r = rand(seed);
@@ -424,26 +436,27 @@ describe('T26 dev-lock rows, seeded', () => {
       }
     });
   };
-  const i = { ...fixtureInputs(), phases: [] };
-  it('50 seeds: repeats change nothing, buckets partition, no branch over the window', () => {
+  const i = fixtureInputs(); // its phases keep the local/dev bucket in play
+  it('50 seeds: repeats change nothing, buckets partition, waits disjoint per branch', () => {
     for (let seed = 1; seed <= 50; seed++) {
       const rows = gen(seed);
       const d = devTimes({ ...i, events: rows });
       expect(devTimes({ ...i, events: rows.flatMap((x) => [x, x]) }), `seed ${seed}`).toEqual(d);
       for (const x of Object.values(d.slots))
         expect(x.busy + x.unreleased + x.waiting + x.active + x.none, `seed ${seed}`).toBe(U - S);
-      const sorted = [...rows].sort(
-        (a, b) => Date.parse(a.t as string) - Date.parse(b.t as string),
-      );
-      for (const ws of waitsOf(sorted, i.openWaitMs).values())
-        expect(
-          total(
-            clip(
-              ws.map((x) => x.iv),
-              i.w,
-            ),
+      let sum = 0;
+      for (const ws of waitsOf(rows, i.openWaitMs).values()) {
+        ws.forEach(
+          (x, k) => k && expect(x.iv[0], `seed ${seed}`).toBeGreaterThan(ws[k - 1]!.iv[1]),
+        );
+        sum += total(
+          clip(
+            ws.map((x) => x.iv),
+            i.w,
           ),
-        ).toBeLessThanOrEqual(U - S);
+        );
+      }
+      expect(d.waitedMs, `seed ${seed}`).toBe(sum);
     }
   });
 });
@@ -535,6 +548,14 @@ describe('T8 report tables', () => {
     ['1–2 h', [60, 120]],
     ['2 h 15 min', [135, 135]],
     ['1.5 h', [90, 90]],
+    ['1.5h', [90, 90]],
+    ['2 hrs', [120, 120]],
+    ['≈30', [30, 30]],
+    ['45 min?', [45, 45]],
+    ['30?', [30, 30]],
+    ['3, 5.4 and 3.6 (runs)', 'not minutes or hours'],
+    ['1 h–2 h', 'not minutes or hours'],
+    ['30 min–1 h', 'not minutes or hours'],
     ['3 min each', 'per-unit'],
     ['8 min/run', 'per-unit'],
     ['5 a run', 'per-unit'],
@@ -542,7 +563,7 @@ describe('T8 report tables', () => {
     ['75 incl. fixes', 'not minutes or hours'],
     ['4 runs, 3–7 min', 'not minutes or hours'],
     ['2 planned', 'not minutes or hours'],
-    ['27 QU', 'not minutes or hours'],
+    ['12 QU', 'not minutes or hours'],
     ['5M tokens', 'not minutes or hours'],
     ['1,200', 'not minutes or hours'],
     ['45 s', 'not minutes or hours'],

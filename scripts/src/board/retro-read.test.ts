@@ -157,7 +157,7 @@ describe('T13 read-only', () => {
 // T23–T25: the bot's own writer (lockLog) writes the rows; the reader's waits must be the writer's.
 describe('T23 the dev-lock writer and the reader agree', () => {
   const MIN = 60e3;
-  const T0 = Date.parse('2026-03-02T00:30:00Z'); // scripts stay inside one UTC day: the writer reads two
+  const T0 = Date.parse('2026-03-02T00:30:00Z'); // scripts span at most 24 h: the writer's two-day read sees them
   const SHA = 'a'.repeat(40);
   const held = (branch: string, ms: number): Holder => ({
     branch,
@@ -188,6 +188,7 @@ describe('T23 the dev-lock writer and the reader agree', () => {
       collect(dirsFrom(dir), { since: T0 - 60 * MIN, until: T0 + 24 * 60 * MIN }, null),
     ).rows.find((r) => r[0] === 'lanes waiting for a slot')?.[1];
 
+  // pins the union of the claim and the chain's spans (the old code read 2.7 over 2)
   it("a lock wait started late inside an open wait keeps it whole (lock-events.test.ts's shape)", () => {
     const { dir, at, log } = writer();
     log.refused('mine', new LockHeld(other, 'dev'), []);
@@ -267,9 +268,16 @@ describe('T23 the dev-lock writer and the reader agree', () => {
         expect(got.length, `seed ${seed} ${br}: waits`).toBe(
           mine.filter((e) => e.action === 'wait-start').length,
         );
-        expect(got.filter((g) => g.taken).length, `seed ${seed} ${br}: taken`).toBe(
-          mine.filter((e) => e.action === 'acquired' && e.waitFrom).length,
-        );
+        const claims = mine.filter((e) => e.action === 'acquired' && e.waitFrom);
+        const taken = got.filter((g) => g.taken);
+        expect(taken.length, `seed ${seed} ${br}: taken`).toBe(claims.length);
+        // each taken wait ends at its take, and starts at its waitFrom or up to a slow first read before it
+        taken.forEach((g, k) => {
+          const from = Date.parse(claims[k]!.waitFrom as string);
+          expect(g.iv[1], `seed ${seed} ${br}: end`).toBe(Date.parse(claims[k]!.takenAt as string));
+          expect(from - g.iv[0], `seed ${seed} ${br}: start`).toBeGreaterThanOrEqual(0);
+          expect(from - g.iv[0], `seed ${seed} ${br}: start`).toBeLessThanOrEqual(90e3);
+        });
       }
       for (let n = 1; n <= rows.length; n++) {
         const pre = rows.slice(0, n);
@@ -373,12 +381,19 @@ describe('T17 the cold path', () => {
   // T35: retro.ts stays pure: its value imports are exactly these, none from the bot
   it('retro.ts imports nothing with I/O and nothing from the bot', () => {
     const src = readFileSync(resolve(import.meta.dirname, 'retro.ts'), 'utf8');
-    const from = src
-      .split('\n')
-      .filter((l) => /^import (?!type )/.test(l))
-      .map((l) => /from '([^']+)'/.exec(l)![1]);
-    expect(from.sort()).toEqual(['../lane/pace.ts', '../usage/meter.ts', './rollup.ts']);
-    expect(src).not.toMatch(/from '\.\.\/bot\//);
+    // every specifier in the text (static, export-from, dynamic, require; either quote), less type-only imports
+    const specs = [
+      ...src.matchAll(/(?:\bfrom|\bimport\s*\(|\brequire\s*\()\s*['"]([^'"]+)['"]/g),
+    ].map((m) => m[1]!);
+    const types = [...src.matchAll(/^import type [^;]*?from\s*['"]([^'"]+)['"]/gm)].map(
+      (m) => m[1]!,
+    );
+    expect(specs.filter((x) => !types.includes(x)).sort()).toEqual([
+      '../lane/pace.ts',
+      '../usage/meter.ts',
+      './rollup.ts',
+    ]);
+    expect(specs.filter((x) => x.includes('/bot/'))).toEqual([]);
   });
   it('the board CLI imports no retro module statically', () => {
     const src = readFileSync(CLI, 'utf8');

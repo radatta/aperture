@@ -58,7 +58,8 @@ const ymd = (d: Date, utc: boolean) =>
     : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 // Every file day name that can hold a row of the window: one day either side, in UTC (events, samples) and local
-// (vm-pace, ctx, meter) naming. Rows are kept by their own time, so an extra day costs a read, never a number.
+// (vm-pace, ctx, meter) naming. Rows are kept by their own time, so an extra day costs a read, never a number (a
+// hold with no release row taken before the days read is the exception: NOT_MEASURED).
 export function dayNames(w: Win): string[] {
   const out = new Set<string>();
   for (let t = w.since - DAY; t <= w.until + DAY; t += 6 * H)
@@ -411,7 +412,7 @@ const holdKey = (e: Record<string, unknown>, start: number) =>
 export function waitsOf(rows: Record<string, unknown>[], openWaitMs: number): Map<string, Wait[]> {
   const by = new Map<string, Span[]>();
   const seen = new Set<string>();
-  for (const e of rows) {
+  for (const e of [...rows].sort((a, b) => time(a.t) - time(b.t))) {
     const t = time(e.t);
     const br = String(e.branch);
     const l = by.get(br) ?? [];
@@ -486,12 +487,13 @@ export function devTimes(i: Inputs): DevTimes {
     if (typeof e.slot !== 'string') continue;
     if (e.action === 'acquired') ensure(e, holdStart(e));
     else if (e.action === 'released') {
-      const h = Number.isFinite(time(e.takenAt))
-        ? ensure(e, time(e.takenAt))
-        : [...holds.values()]
-            .filter((x) => x.slot === e.slot && x.branch === e.branch && x.start <= time(e.t))
-            .sort((a, b) => b.start - a.start)[0]; // an older bot's row: the holder last seen, the branch's latest
-      if (h && !h.rel) h.rel = e;
+      // an older bot's row releases the slot's holder last seen: its latest hold, if it is this branch's
+      const latest = () =>
+        [...holds.values()]
+          .filter((x) => x.slot === e.slot && x.start <= time(e.t))
+          .sort((a, b) => b.start - a.start)[0];
+      const h = Number.isFinite(time(e.takenAt)) ? ensure(e, time(e.takenAt)) : latest();
+      if (h && h.branch === e.branch && !h.rel) h.rel = e;
     }
   }
   const busy = new Map<string, Iv[]>();
@@ -771,10 +773,11 @@ export function duration(cell: string): Duration | string {
   if (hi < lo) return 'not minutes or hours';
   const u = UNIT.exec(rest);
   if (u) rest = rest.slice(u[0].length).replace(/^\?\s*/, '');
+  if (u && /^[–-]\s*\d/.test(rest)) return 'not minutes or hours'; // a unit on both ends of a range
   if (/^(?:each\b|per\b|an?\s|\/)/.test(rest)) return 'per-unit';
   if (rest.startsWith('+')) return 'a sum';
   if (!u)
-    return rest === '' || /^(?:[(;]|,(?!\d))/.test(rest) ? { lo, hi } : 'not minutes or hours';
+    return rest === '' || /^(?:[(;]|,(?!\s*\d))/.test(rest) ? { lo, hi } : 'not minutes or hours';
   if (!u[1]!.startsWith('h')) return { lo, hi };
   const m = HMIN.exec(rest);
   if (!m && /^\d/.test(rest)) return 'not minutes or hours';
@@ -990,6 +993,7 @@ export const NOT_MEASURED = [
   'CPU per job (job events carry wall time and peak cores, not CPU seconds)',
   'tests run on GitHub by `gate:fast --remote`',
   'whether a hold with no release row was renewed or had lapsed after one lock TTL (renew logs nothing): it reads unreleased',
+  'a hold with no release row taken over a day before the window: its acquired row is not read, so the slot reads idle',
   'PRs still open at the end of the window (gh is read for merged PRs only)',
 ];
 
