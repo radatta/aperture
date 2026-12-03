@@ -230,6 +230,43 @@ describe('CheckinForm — assistive clicks and a late row', () => {
   });
 });
 
+describe('CheckinForm — rows that arrive while the form is open', () => {
+  it('a note set elsewhere shows as soon as the row carries it, even after a tap; Save stays off until typing', async () => {
+    const onPatch = vi.fn(async () => {});
+    const user = userEvent.setup();
+    const { rerender } = render(<CheckinForm checkin={null} onPatch={onPatch} />);
+    await user.click(radio('Energy (1–5)', '3'));
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    rerender(<CheckinForm checkin={row({ energy: 3, note: 'set elsewhere' })} onPatch={onPatch} />);
+    expect((screen.getByLabelText('Note') as HTMLTextAreaElement).value).toBe('set elsewhere');
+    expect((screen.getByRole('button', { name: 'Save note' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  it('a complete row arriving under a user mid-check-in leaves the form open', async () => {
+    const onPatch = vi.fn(async () => {});
+    const user = userEvent.setup();
+    const { rerender } = render(<CheckinForm checkin={null} onPatch={onPatch} />);
+    await user.click(radio('Energy (1–5)', '4'));
+    const full = row({ sleepHours: 7, sleepQuality: 3, energy: 4, neckPain: 1, stomach: 'ok' });
+    rerender(<CheckinForm checkin={full} onPatch={onPatch} />);
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+    expect(checkedIn('Energy (1–5)')).toEqual(['4']);
+  });
+
+  it('after a Space press, an assistive click (no pointer events) still toggles', async () => {
+    const onPatch = vi.fn(async () => {});
+    const user = userEvent.setup();
+    render(<CheckinForm checkin={null} onPatch={onPatch} />);
+    radio('Energy (1–5)', '2').focus();
+    await user.keyboard(' ');
+    await waitFor(() => expect(onPatch).toHaveBeenLastCalledWith({ energy: 2 }));
+    fireEvent.click(radio('Energy (1–5)', '2'));
+    await waitFor(() => expect(onPatch).toHaveBeenLastCalledWith({ energy: null }));
+  });
+});
+
 describe('CheckinForm — a view without body (T21)', () => {
   it('an old view reads as an empty day: the untouched form', () => {
     const onPatch = vi.fn(async () => {});

@@ -4,6 +4,7 @@ import {
   ACTIVITY_KINDS,
   BODY_LIMITS,
   CHECKIN_FIELDS,
+  STOMACH_FEELS,
   bodyOf,
 } from '@aperture/shared/fuel-body';
 import type { BodyDayView, WeighIn, WeightSeries } from '@aperture/shared/fuel-body';
@@ -49,7 +50,10 @@ const ACTIVITY_PROPS = {
   intensity: nullable(INTENSITY),
   steps: nullable({ type: 'integer', minimum: 0, maximum: BODY_LIMITS.stepsMax }),
   neckOk: nullable({ type: 'boolean', description: 'the neck felt fine during it' }),
-  startedAt: nullable({ type: 'number', description: 'epoch ms, when known' }),
+  startedAt: nullable({
+    type: 'number',
+    description: "epoch ms, when known; must fall on the row's day (its app day or calendar date)",
+  }),
   note: { type: 'string', description: `at most ${BODY_LIMITS.note} characters` },
 };
 
@@ -109,7 +113,7 @@ export const BODY_TOOLS: Tool[] = [
         sleepQuality: scale(1, 5, '1–5'),
         energy: scale(1, 5, '1–5'),
         neckPain: scale(0, 10, '0–10, 0 is none'),
-        stomach: nullable({ type: 'string', enum: ['ok', 'off'] }),
+        stomach: nullable({ type: 'string', enum: STOMACH_FEELS }),
         mood: scale(1, 5, '1–5'),
         note: { type: 'string', description: `at most ${BODY_LIMITS.note} characters` },
       },

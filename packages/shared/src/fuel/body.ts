@@ -11,6 +11,7 @@ import {
   CHECKIN_FIELDS,
   RATE_MIN_POINTS,
   RATE_WINDOW_DAYS,
+  STOMACH_FEELS,
   TREND_ALPHA,
 } from './bodyTypes';
 import type {
@@ -170,16 +171,16 @@ export function checkCheckinPatch(patch: unknown): CheckinPatch {
   for (const k of SCALE_1_5)
     if (p[k] != null && !intIn(p[k], 1, 5)) throw new Error(`${k} must be 1 to 5`);
   if (p.neckPain != null && !intIn(p.neckPain, 0, 10)) throw new Error('neckPain must be 0 to 10');
-  if (p.stomach != null && p.stomach !== 'ok' && p.stomach !== 'off')
-    throw new Error('stomach must be ok or off');
+  if (p.stomach != null && !STOMACH_FEELS.includes(p.stomach as never))
+    throw new Error(`stomach must be ${STOMACH_FEELS.join(' or ')}`);
   if (p.note != null && typeof p.note !== 'string') throw new Error('note must be text');
   if ((p.note ?? '').length > BODY_LIMITS.note)
     throw new Error(`Note over ${BODY_LIMITS.note} characters`);
   return p;
 }
 
-// The row a patch leaves: undefined keeps a field, null clears it. Null when every field is empty (the row
-// is deleted then).
+// The row a patch leaves: undefined keeps a field, null clears it. A row with every field empty is kept and
+// reads as none (bodyDayOf).
 export function mergeCheckin(
   day: string,
   cur: BodyCheckin | null,

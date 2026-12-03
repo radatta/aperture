@@ -42,7 +42,7 @@ const HOUR = 3_600_000;
 export function bodyContract(h: BodyHarness) {
   const body = async (d = DAY) => bodyOf(await h.api().getFuelDay({ day: d }));
 
-  it('body: check-in patches merge per field, null clears one, all empty deletes the row, an equal patch writes nothing', async () => {
+  it('body: check-in patches merge per field, null clears one, all empty reads as none, an equal patch writes nothing', async () => {
     h.at(DAY);
     const api = h.api();
     await api.setCheckin(DAY, { sleepHours: 7.5, energy: 3 });
@@ -114,6 +114,12 @@ export function bodyContract(h: BodyHarness) {
     const cleared = await api.setWeighIn(past, null);
     expect(cleared.replaced).toMatchObject({ kg: 72.5 });
     expect(bodyOf(cleared.view).weighIn).toBeNull();
+    expect((await api.setWeighIn(past, null)).replaced).toBeNull(); // clearing a cleared day: nothing
+    // A new weigh-in on the cleared day replaces nothing, and the series holds only it.
+    const revived = await api.setWeighIn(past, { kg: 73.5 });
+    expect(revived.replaced).toBeNull();
+    expect(revived.weights.points.map((p) => p.kg)).toEqual([73.5]);
+    await api.setWeighIn(past, null);
     expect((await api.listWeights({ from: addDays(DAY, -10), to: DAY })).points).toEqual([]);
     await expect(api.setWeighIn(DAY, { kg: 19 })).rejects.toThrow(
       'kg must be a number from 20 to 400 (convert pounds first)',
@@ -178,6 +184,14 @@ export function bodyContract(h: BodyHarness) {
     await expect(
       api.logActivity({ day: DAY, kind: 'walk', minutes: 10, intensity: 'hard' as 'easy' }),
     ).rejects.toThrow('intensity must be easy or moderate');
+    // startedAt must fall on the row's day, on log and on update.
+    const twoDaysBack = Date.parse(`${addDays(DAY, -2)}T20:00:00Z`);
+    await expect(
+      api.logActivity({ day: DAY, kind: 'walk', minutes: 10, startedAt: twoDaysBack }),
+    ).rejects.toThrow(`startedAt is not on ${DAY}`);
+    await expect(
+      api.updateActivity(DAY, a.created[0]!, { startedAt: twoDaysBack }),
+    ).rejects.toThrow(`startedAt is not on ${DAY}`);
     for (let i = 0; i < 18; i++) {
       h.advance(200_000);
       await api.logActivity({ day: DAY, kind: 'walk', minutes: 10 + i });
