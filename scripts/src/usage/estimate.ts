@@ -2,7 +2,8 @@
 // the review lenses its paths call for, and the fan-out agents its plan names (docs/ops/USAGE-METER.md → Estimate).
 //   turns  T = exp(a + b·ln lines + c·ui) · smear
 //   main   = a + b·T + c·ctxSumM, with the average context ≈ g0 + g1·T, so ctxSumM = T·(g0 + g1·T) / 1e6
-//   agents = Plan + rules lens + the other lenses + rechecks(lines, ui) · recheck price + fan-out · its price
+//   agents = Plan + the plan checkers + rules lens + the other lenses + rechecks(lines, ui) · recheck price
+//            + fan-out · its price
 // Every constant is fitted from this repo's own merged PRs in the lens regime; under the thin-data rules below it
 // falls back to its prior (priors.json, else the placeholders below) and says so. The numbers don't transfer
 // between repos, the structure does. Pure: the CLI passes the PR table and the priors in.
@@ -38,6 +39,8 @@ export const DEFAULT_PRIORS: Priors = {
   rechecks: { a: -2, bLines: 0.6, cUi: 0.5 },
   prices: {
     Plan: 1,
+    'plan-reviewer': 1,
+    'plan-link-checker': 1,
     'code-reviewer': 1,
     'review-correctness': 1,
     'review-tests': 1,
@@ -121,6 +124,9 @@ export const LENSES: Record<string, string> = {
   ui: 'review-ui',
   extension: 'review-extension',
 };
+// The plan checkers (docs/ops/PLAN.md → After Plan, step 2): one launch each after every Plan, priced per PR like
+// Plan. Never review lenses. On trial (F419): if step 2 comes out, empty this list.
+export const CHECKERS = ['plan-reviewer', 'plan-link-checker'] as const;
 // Priced per run, times a count: the recheck and the fan-out agent. The rest are priced per PR.
 const PER_RUN = new Set(['review-fixes', 'general-purpose']);
 
@@ -221,6 +227,7 @@ export interface EstimateIn {
   lines: number;
   ui: boolean;
   lenses: string[]; // agent types beyond Plan and the rules lens
+  checkers: string[]; // the plan checkers that run (CHECKERS for a live lane; what a merged PR ran)
   fanout: number;
 }
 export interface Range {
@@ -266,6 +273,7 @@ export function predict(
     agents.push({ what, qu: p.v * times, basis: p.basis });
   };
   push('Plan', 'Plan');
+  for (const t of new Set(inp.checkers)) push(t, t);
   for (const t of new Set(['code-reviewer', ...inp.lenses])) push(t, t);
   const r = u.rechecks.v;
   const rechecks = Math.max(
@@ -300,6 +308,7 @@ export function inputsOf(r: PRRow): EstimateIn {
     lines: r.lines,
     ui: r.ui,
     lenses,
+    checkers: CHECKERS.filter((c) => r.runs.some((x) => x.agentType === c)),
     fanout: r.runs.filter((x) => x.agentType === 'general-purpose').length,
   };
 }

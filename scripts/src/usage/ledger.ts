@@ -49,6 +49,9 @@ function parseRow(x: unknown): LedgerRow | null {
   if (!nums.every(num) || !(r.lo! <= r.qu! && r.qu! <= r.hi!)) return null;
   if (!i || !num(i.lines) || typeof i.ui !== 'boolean' || !num(i.fanout)) return null;
   if (!Array.isArray(i.lenses) || !i.lenses.every((l) => typeof l === 'string')) return null;
+  // optional: a row written before the plan checkers were priced has none, which is what it priced
+  const checkers = i.checkers === undefined ? [] : i.checkers;
+  if (!Array.isArray(checkers) || !checkers.every((c) => typeof c === 'string')) return null;
   if (!b || !num(b.regime) || !BASES.includes(b.band as string) || !BASES.includes(b.k as string))
     return null;
   if (b.priors !== 'file' && b.priors !== 'placeholders') return null;
@@ -58,7 +61,13 @@ function parseRow(x: unknown): LedgerRow | null {
     lane: r.lane,
     at,
     phase: r.phase as string | null,
-    inp: { lines: i.lines, ui: i.ui, lenses: i.lenses as string[], fanout: i.fanout },
+    inp: {
+      lines: i.lines,
+      ui: i.ui,
+      lenses: i.lenses as string[],
+      checkers: checkers as string[],
+      fanout: i.fanout,
+    },
     qu: r.qu as number,
     lo: r.lo as number,
     hi: r.hi as number,

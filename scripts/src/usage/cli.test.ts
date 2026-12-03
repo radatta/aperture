@@ -90,6 +90,10 @@ describe('usage cli … --help and refusals', () => {
       /^estimate: 1000 lines, ui; lenses: Plan, code-reviewer, review-correctness, review-tests, review-ui; fan-out 2/,
     );
     expect(text).toContain('no usage cache: every constant is a prior');
+    // the plan checkers are priced right after Plan, and the total holds them
+    expect(text).toMatch(
+      /\n {2}agents [\d.]+ QU: Plan [\d.]+\* · plan-reviewer [\d.]+\* · plan-link-checker [\d.]+\* · code-reviewer /,
+    );
     expect(text).toContain('÷/× 2.00 prior');
     expect(text).toMatch(/turns ~\d+ \[prior\]/);
     expect(text).toMatch(
@@ -545,7 +549,7 @@ describe('usage report end to end', () => {
         lane,
         at,
         phase: 'plan',
-        inp: { lines: 8, ui: true, lenses: ['review-correctness'], fanout: 0 },
+        inp: { lines: 8, ui: true, lenses: ['review-correctness'], checkers: [], fanout: 0 },
         qu: 2,
         lo: 1,
         hi: 4,
@@ -666,7 +670,13 @@ describe('the estimate ledger: estimate --lane and score', () => {
       v: 1,
       lane: 'lane-a',
       phase: 'plan',
-      inp: { lines: 300, ui: false, lenses: ['review-correctness', 'review-shell'], fanout: 0 },
+      inp: {
+        lines: 300,
+        ui: false,
+        lenses: ['review-correctness', 'review-shell'],
+        checkers: ['plan-reviewer', 'plan-link-checker'], // every lane runs both after Plan
+        fanout: 0,
+      },
       basis: { band: 'prior', k: 'prior', priors: 'placeholders' },
     });
     expect(rows[0].lo).toBeLessThanOrEqual(rows[0].qu);
