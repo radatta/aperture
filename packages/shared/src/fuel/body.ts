@@ -2,7 +2,8 @@
 // part of the contract (bodyContract.ts runs it on the stub and the Lambda).
 import { addDays, daysBetween } from '../dates';
 import { isUlid } from '../ulid';
-import { round1 } from './calc';
+import { entryDay, round1 } from './calc';
+import type { FuelLoggedBy } from './types';
 import {
   ACTIVITY_INTENSITIES,
   ACTIVITY_KINDS,
@@ -61,6 +62,7 @@ export function checkWeighInInput(input: unknown): WeighInInput & { kg: number }
   );
   if (extra.length) throw new Error(`A weigh-in takes no "${extra[0]}"`);
   const kg = checkKg(input.kg);
+  checkLoggedBy(input.loggedBy);
   if (input.measuredAt != null && !(finite(input.measuredAt) && input.measuredAt > 0))
     throw new Error('measuredAt must be epoch ms');
   if (input.context != null && typeof input.context !== 'string')
@@ -183,7 +185,7 @@ export function mergeCheckin(
   cur: BodyCheckin | null,
   patch: CheckinPatch,
   updatedAt: number,
-): BodyCheckin | null {
+): BodyCheckin {
   const pick = <K extends Exclude<keyof CheckinPatch, 'note'>>(k: K) =>
     (patch[k] !== undefined ? patch[k] : (cur?.[k] ?? null)) as BodyCheckin[K];
   const next: BodyCheckin = {
@@ -197,7 +199,7 @@ export function mergeCheckin(
     note: patch.note !== undefined ? (patch.note ?? '').trim() : (cur?.note ?? ''),
     updatedAt,
   };
-  return checkinEmpty(next) ? null : next;
+  return next; // an emptied row is kept, all null, and reads as none (bodyDayOf)
 }
 
 export const checkinEmpty = (c: BodyCheckin): boolean =>
@@ -257,6 +259,7 @@ export function checkActivityInput(input: unknown): ActivityInput {
   if (extra.length) throw new Error(`An activity takes no "${extra[0]}"`);
   if (input.id != null && !(typeof input.id === 'string' && isUlid(input.id)))
     throw new Error(`Invalid activity id "${String(input.id)}"`);
+  checkLoggedBy(input.loggedBy);
   checkActivityFields(input, true);
   return input as unknown as ActivityInput;
 }
@@ -285,8 +288,34 @@ export function bodyDayOf(rows: {
   activities: readonly Activity[];
 }): BodyDayView {
   return {
-    weighIn: rows.weighIn,
-    checkin: rows.checkin,
+    weighIn: rows.weighIn?.deletedAt == null ? rows.weighIn : null,
+    checkin: rows.checkin && !checkinEmpty(rows.checkin) ? rows.checkin : null,
     activities: live(rows.activities).sort(byWhen),
   };
+}
+
+// The weigh-ins that count: a cleared day's row stays as a tombstone.
+export const liveWeighIns = (ws: readonly WeighIn[]): WeighIn[] =>
+  ws.filter((w) => w.deletedAt == null);
+
+export const LOGGED_BY: readonly FuelLoggedBy[] = ['app', 'mcp', 'import'];
+export function checkLoggedBy(v: unknown): void {
+  if (v !== undefined && !LOGGED_BY.includes(v as never))
+    throw new Error(`loggedBy must be ${LOGGED_BY.join(', ')}`);
+}
+
+// An activity's startedAt must fall on its row's day: the app day of that moment, or its calendar date (the
+// 01:30 case, as for any body row).
+export function checkStartedOnDay(
+  startedAt: number | null | undefined,
+  day: string,
+  timeZone: string,
+  dayStartHour: number,
+): void {
+  if (startedAt == null) return;
+  if (
+    entryDay(startedAt, timeZone, dayStartHour) !== day &&
+    entryDay(startedAt, timeZone, 0) !== day
+  )
+    throw new Error(`startedAt is not on ${day}`);
 }

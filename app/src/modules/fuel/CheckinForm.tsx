@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react';
-import { CHECKIN_FIELDS, SLEEP_CHIPS } from '@aperture/shared/fuel-body';
+import { BODY_LIMITS, CHECKIN_FIELDS, SLEEP_CHIPS } from '@aperture/shared/fuel-body';
 import type {
   BodyCheckin,
   CheckinField,
@@ -27,7 +27,7 @@ const SLEEP: ScaleOption<SleepChoice>[] = [
   { value: 'other', label: 'Other' },
 ];
 const SLEEP_STEP = 0.5;
-const SLEEP_MAX = 16;
+const SLEEP_MAX = BODY_LIMITS.sleepMax;
 
 // The five taps that make a check-in complete; mood and the note sit behind "More".
 const CORE = ['sleepHours', 'sleepQuality', 'energy', 'neckPain', 'stomach'] as const;
@@ -102,7 +102,18 @@ export function CheckinForm({
   const val = <K extends CheckinField>(k: K) =>
     (k in draft ? draft[k] : server[k]) as NonNullable<CheckinPatch[K]> | null;
   const [note, setNote] = useState<string>(() => checkin?.note ?? '');
+  const [noteEdited, setNoteEdited] = useState(false);
   const unsaved = (k: CheckinField) => k in failed;
+  // Mounted before the day loaded (disabled, no row): when the row first arrives and nothing was touched,
+  // take its note and collapse state, so the note field never shows empty over a stored note.
+  const [seen, setSeen] = useState(checkin !== null);
+  if (!seen && checkin !== null) {
+    setSeen(true);
+    if (Object.keys(draft).length === 0 && !noteEdited) {
+      setNote(checkin.note);
+      setCollapsed(isComplete(checkin));
+    }
+  }
 
   if (collapsed && checkin)
     return (
@@ -110,7 +121,7 @@ export function CheckinForm({
         <Text size="sm" tone="muted" tabular>
           Check-in · {summaryOf(checkin)}
         </Text>
-        <Button variant="quiet" size="sm" onClick={() => setCollapsed(false)}>
+        <Button variant="quiet" size="sm" className="min-h-11" onClick={() => setCollapsed(false)}>
           Edit
         </Button>
       </div>
@@ -212,7 +223,7 @@ export function CheckinForm({
       <Button
         variant="quiet"
         size="sm"
-        className="self-start"
+        className="min-h-11 self-start"
         aria-expanded={more}
         onClick={() => setMore((m) => !m)}
       >
@@ -241,13 +252,17 @@ export function CheckinForm({
               autogrow
               value={note}
               disabled={disabled}
-              maxLength={500}
-              onChange={(e) => setNote(e.target.value)}
+              maxLength={BODY_LIMITS.note}
+              onChange={(e) => {
+                setNote(e.target.value);
+                setNoteEdited(true);
+              }}
             />
             <div className="flex items-center gap-2">
               <Button
                 variant="ghost"
                 size="sm"
+                className="min-h-11"
                 disabled={disabled || note.trim() === (val('note') ?? '')}
                 onClick={() => send({ note: note.trim() })}
               >
