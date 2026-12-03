@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./contract": "./src/contractTests.ts",
     "./flux": "./src/flux/index.ts",
+    "./fuel-body": "./src/fuel/bodyIndex.ts",
     "./console-guard": "./src/consoleGuard.ts"
   },
   "types": "./src/index.ts",
