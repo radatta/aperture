@@ -13,35 +13,39 @@
 # reads as "unknown", which taints rather than records.
 # Ids only — never a title or a marker word. Prod (`aperture`) is never matched. Fails closed for deletes.
 # Ledger: <main checkout>/localNotes/devcheck/mcp-ledger.dev.jsonl. Format: docs/ops/DEV-CHECK.md → Ledgers.
+# On PreToolUse a guard (README.md → Guard errors): anything that stops it before a decision ends in exit 2, which
+# blocks the call. A PostToolUse call blocks nothing (the tool already ran): it records what it can. bash 3.2 too.
+GUARD_OK=0
+trap '[ "$GUARD_OK" = 1 ] || { echo "guard-error: mcp-dev-ledger could not decide, so this call is blocked. Do not retry; see .claude/hooks/README.md → Guard errors." >&2 || :; exit 2; }' EXIT
+trap 'echo "guard-error: mcp-dev-ledger got a signal" >&2 || :; exit 2' TERM INT HUP
+pass() { GUARD_OK=1; exit 0; }
 
 set -uo pipefail
+source "${BASH_SOURCE[0]%/*}/_hook-common.sh" || exit 2
 
-INPUT=$(cat)
+INPUT=$(cat) || exit 2
 MSG="aperture-dev deletes are limited to task ids this hook recorded from a create response (CLAUDE.md → Aperture MCP connector). Never delete by title or marker — ask the user."
 
-# Without jq nothing below can be read; a delete must not slip through on that.
+# Without jq nothing below can be read: a PostToolUse call passes (nothing to block), every Pre call — a delete, an
+# attach that must be recorded first — is denied.
 if ! command -v jq >/dev/null 2>&1; then
   case "$INPUT" in
-    *'"hook_event_name":"PostToolUse"'*|*'"hook_event_name": "PostToolUse"'*) exit 0 ;;
-    *mcp__aperture-dev__delete_task*)
-      printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"aperture-dev delete blocked: jq is missing, so the ledger cannot be checked."}}'
-      exit 0 ;;
+    *'"hook_event_name":"PostToolUse"'*|*'"hook_event_name": "PostToolUse"'*) pass ;;
   esac
+  printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"aperture-dev call blocked: jq is missing, so the ledger cannot be checked or written."}}' && GUARD_OK=1
   exit 0
 fi
 
-EVENT=$(printf '%s' "$INPUT" | jq -r '.hook_event_name // ""')
-TOOL=$(printf '%s' "$INPUT" | jq -r '.tool_name // ""')
-SID=$(printf '%s' "$INPUT" | jq -r '.session_id // ""')
+EVENT=$(printf '%s' "$INPUT" | jq -r '.hook_event_name // ""') || exit 2
+TOOL=$(printf '%s' "$INPUT" | jq -r '.tool_name // ""') || exit 2
+SID=$(printf '%s' "$INPUT" | jq -r '.session_id // ""') || exit 2
+[ "$EVENT" != PostToolUse ] || GUARD_OK=1
 
-deny() {
-  printf '%s' "$1" | jq -Rs '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:.}}'
-  exit 0
-}
+deny() { guard_deny "$1"; }
 
 case "$TOOL" in
   mcp__aperture-dev__create_task|mcp__aperture-dev__create_tasks|mcp__aperture-dev__split_task|mcp__aperture-dev__update_task|mcp__aperture-dev__delete_task) ;;
-  *) exit 0 ;;
+  *) pass ;;
 esac
 
 # The ledger lives in the main checkout, found from THIS script's location — never from the session's cwd, which
@@ -78,27 +82,27 @@ if [ "$EVENT" != "PostToolUse" ]; then
       # An attach is recorded BEFORE the call: update_task applies fields in order and can fail after the
       # parentId landed, and a failed call gets no PostToolUse. Recording an attach that then didn't happen only
       # costs an extra deny later; missing one that did could let a delete cascade into the user's task.
-      NEWP=$(printf '%s' "$INPUT" | jq -r '.tool_input.parentId // ""')
-      ID=$(printf '%s' "$INPUT" | jq -r '.tool_input.id // ""')
-      [ -n "$NEWP" ] && [ -n "$ID" ] || exit 0
+      NEWP=$(printf '%s' "$INPUT" | jq -r '.tool_input.parentId // ""') || exit 2
+      ID=$(printf '%s' "$INPUT" | jq -r '.tool_input.id // ""') || exit 2
+      [ -n "$NEWP" ] && [ -n "$ID" ] || pass
       [ -n "$LEDGER" ] || deny "aperture-dev attach blocked: the ledger can't be located, so this attach can't be recorded."
       case "$(rec_state "$ID")" in
         yes) add reparented "$ID" "$NEWP" ;;
         *) [ "$(rec_state "$NEWP")" = no ] || add tainted "$NEWP" ;;
       esac
       flush || deny "aperture-dev attach blocked: couldn't write the ledger, so this attach can't be recorded."
-      exit 0 ;;
+      pass ;;
     mcp__aperture-dev__delete_task) ;;
-    *) exit 0 ;;
+    *) pass ;;
   esac
-  ID=$(printf '%s' "$INPUT" | jq -r '.tool_input.id // ""')
+  ID=$(printf '%s' "$INPUT" | jq -r '.tool_input.id // ""') || exit 2
   [ -n "$ID" ] && [ -n "$LEDGER" ] && [ -f "$LEDGER" ] || deny "$MSG (no ledger, or no id.)"
   VERDICT=$(jq -rs --arg id "$ID" '
     if any(.[]; .op == "created" and .id == $id) | not then "unrecorded"
     elif any(.[]; .op == "tainted" and .id == $id) then "tainted"
     else "ok" end' "$LEDGER" 2>/dev/null)
   case "$VERDICT" in
-    ok) exit 0 ;;
+    ok) pass ;;
     tainted) deny "$MSG $ID has a part this hook never recorded — deleting it would delete that part too." ;;
     *) deny "$MSG $ID was never recorded (or the ledger is unreadable)." ;;
   esac

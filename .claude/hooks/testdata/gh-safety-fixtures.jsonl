@@ -82,3 +82,6 @@
 {"expect":"deny","why":"the secrets arm past the 64 KiB pipe buffer (the SIGPIPE fail-open)","reason":"at any depth","cmd":"cat .secrets/ci-bot/app.env\n#{PAD_200K}"}
 {"expect":"deny","why":"every arm past the pipe buffer, e.g. rm -rf","cmd":"rm -rf /tmp/x\n#{PAD_200K}"}
 {"expect":"allow","why":"known gap: a quote-split name defeats a text match (README: not a wall)","cmd":"cat .sec\"\"rets/ci-bot/app.env"}
+{"expect": "deny", "why": "the long s (ſ) — what a UTF-8 grep -i folds onto s — is spelled out, so it denies on every host", "reason": "at any depth", "cmd": "cat .ſecrets/ci-bot/app.env"}
+{"expect": "deny", "why": "an upper-case long-s form under -i", "reason": "at any depth", "cmd": "cat cdk/.ſECRETS/device-token.dev"}
+{"expect": "deny", "why": "a non-ASCII letter before the dot is not a word char in the C locale: stricter, denies", "env": {"LC_ALL": "C.UTF-8"}, "reason": "at any depth", "cmd": "cat é.secrets/ci-bot/app.env"}

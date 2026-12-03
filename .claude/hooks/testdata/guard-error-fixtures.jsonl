@@ -1,0 +1,53 @@
+{"hook":"gh-safety-guard.sh","expect":"guard-error","why":"a payload that isn't JSON","raw":"not json","reason":"guard-error: gh-safety-guard"}
+{"hook":"gh-safety-guard.sh","expect":"guard-error","why":"jq failing","stub":{"jq":"#!/bin/sh\nexit 3\n"},"cmd":"ls"}
+{"hook":"gh-safety-guard.sh","expect":"guard-error","why":"grep erroring (exit 2) is not a no-match","stub":{"grep":"#!/bin/sh\nexit 2\n"},"cmd":"ls"}
+{"hook":"gh-safety-guard.sh","expect":"guard-error","why":"its helper missing, on a push","repo":true,"lone":true,"cmd":"git push origin feature-x"}
+{"hook":"gh-safety-guard.sh","expect":"deny","reason":"working directory","why":"a push from a session cwd that is gone","repo":true,"cwd":"{GONE}","cmd":"git push origin feature-x"}
+{"hook":"gh-safety-guard.sh","expect":"guard-error","why":"TERM while jq runs","stub":{"jq":"#!/bin/sh\n: > \"$HOOK_FIXTURE_MARK\"\nsleep 2\n"},"signal":"TERM","cmd":"ls"}
+{"hook":"gh-safety-guard.sh","expect":"guard-error","why":"TERM while it reads stdin","signal":"TERM","cmd":"ls","stub":{"cat":"#!/bin/sh\n: > \"$HOOK_FIXTURE_MARK\"\nexec {REAL:cat} \"$@\"\n"}}
+{"hook":"gh-safety-guard.sh","expect":"guard-error","why":"a closed stderr can't turn the exit into 1","close_stderr":true,"raw":"not json"}
+{"hook":"precommit-guard.sh","expect":"guard-error","why":"a payload that isn't JSON","raw":"not json","reason":"guard-error: precommit-guard"}
+{"hook":"precommit-guard.sh","expect":"guard-error","why":"jq failing","stub":{"jq":"#!/bin/sh\nexit 3\n"},"cmd":"git commit -m \"fixed cache policy ttl\""}
+{"hook":"precommit-guard.sh","expect":"guard-error","why":"grep erroring on the commit test","stub":{"grep":"#!/bin/sh\nexit 2\n"},"cmd":"git commit -m \"fixed cache policy ttl\""}
+{"hook":"precommit-guard.sh","expect":"guard-error","why":"its helper missing, on a commit","repo":true,"lone":true,"cmd":"git commit -m \"fixed cache policy ttl\""}
+{"hook":"precommit-guard.sh","expect":"guard-error","why":"git failing inside a repo","repo":true,"stub":{"git":"#!/bin/sh\nexit 128\n"},"cmd":"git commit -m \"fixed cache policy ttl\""}
+{"hook":"precommit-guard.sh","expect":"allow","why":"not a commit: no tool beyond jq and grep runs","stub":{"git":"#!/bin/sh\nexit 128\n"},"cmd":"ls"}
+{"hook":"secrets-read-guard.sh","expect":"guard-error","tool":"Read","why":"a payload that isn't JSON","raw":"not json","reason":"guard-error: secrets-read-guard"}
+{"hook":"secrets-read-guard.sh","expect":"guard-error","tool":"Read","why":"jq failing","stub":{"jq":"#!/bin/sh\nexit 3\n"},"input":{"file_path":"/etc/hostname"}}
+{"hook":"secrets-read-guard.sh","expect":"guard-error","tool":"Read","why":"grep erroring is not a no-match","stub":{"grep":"#!/bin/sh\nexit 2\n"},"input":{"file_path":"/etc/hostname"}}
+{"hook":"secrets-read-guard.sh","expect":"guard-error","tool":"Read","why":"TERM while jq runs","stub":{"jq":"#!/bin/sh\n: > \"$HOOK_FIXTURE_MARK\"\nsleep 2\n"},"signal":"TERM","input":{"file_path":"/etc/hostname"}}
+{"hook":"secrets-read-guard.sh","expect":"deny","tool":"Grep","why":"a catch-all glob whose find walk fails and finds nothing: can't tell, so denied","stub":{"find":"#!/bin/sh\nexit 1\n"},"input":{"pattern":"x","glob":"*","path":"{PLAIN_DIR}"},"reason":"couldn't search"}
+{"hook":"main-branch-guard.sh","expect":"guard-error","tool":"Write","why":"a payload that isn't JSON","raw":"not json","reason":"guard-error: main-branch-guard"}
+{"hook":"main-branch-guard.sh","expect":"guard-error","tool":"Write","why":"jq failing","stub":{"jq":"#!/bin/sh\nexit 3\n"},"input":{"file_path":"/tmp/x.txt","content":"x"}}
+{"hook":"main-branch-guard.sh","expect":"guard-error","tool":"Write","why":"its helper missing","repo":true,"lone":true,"input":{"file_path":"{REPO}/a.txt","content":"x"}}
+{"hook":"main-branch-guard.sh","expect":"deny","reason":"working directory","tool":"Write","why":"a session cwd that is gone","repo":true,"cwd":"{GONE}","input":{"file_path":"{REPO}/a.txt","content":"x"}}
+{"hook":"main-branch-guard.sh","expect":"guard-error","tool":"Write","why":"git failing inside a repo","repo":true,"branch":"main","stub":{"git":"#!/bin/sh\nexit 128\n"},"input":{"file_path":"{REPO}/a.txt","content":"x"}}
+{"hook":"mcp-dev-ledger.sh","expect":"guard-error","tool":"mcp__aperture-dev__delete_task","why":"a payload that isn't JSON","raw":"not json","reason":"guard-error: mcp-dev-ledger"}
+{"hook":"mcp-dev-ledger.sh","expect":"guard-error","tool":"mcp__aperture-dev__delete_task","why":"jq failing on a delete","stub":{"jq":"#!/bin/sh\nexit 3\n"},"input":{"id":"t1"}}
+{"hook":"mcp-dev-ledger.sh","expect":"deny","tool":"mcp__aperture-dev__update_task","why":"no jq: an attach can't be recorded, so it is denied (was: let through unrecorded)","hide":["jq"],"input":{"id":"t1","parentId":"p1"},"reason":"jq is missing"}
+{"hook":"mcp-dev-ledger.sh","expect":"allow","tool":"mcp__aperture-dev__create_task","why":"no jq on a PostToolUse call: the call already ran, nothing to block","hide":["jq"],"payload":{"hook_event_name":"PostToolUse","tool_response":{"id":"t9"}},"input":{"title":"x"}}
+{"hook":"mcp-dev-ledger.sh","expect":"guard-error","tool":"mcp__aperture-dev__delete_task","why":"its helper missing","lone":true,"input":{"id":"t1"}}
+{"hook":"coi-reverse-shell-guard.sh","expect":"guard-error","why":"hostname prints nothing: can't tell the host","stub":{"hostname":"#!/bin/sh\necho\n"},"cmd":"ls"}
+{"hook":"coi-reverse-shell-guard.sh","expect":"guard-error","why":"hostname fails","stub":{"hostname":"#!/bin/sh\nexit 1\n"},"cmd":"ls"}
+{"hook":"coi-reverse-shell-guard.sh","expect":"guard-error","why":"in the container: jq failing","container_only":true,"stub":{"jq":"#!/bin/sh\nexit 3\n"},"cmd":"ls"}
+{"hook":"coi-reverse-shell-guard.sh","expect":"guard-error","why":"in the container: a payload that isn't JSON","container_only":true,"raw":"not json"}
+{"hook":"coi-reverse-shell-guard.sh","expect":"guard-error","why":"in the container: its pattern file missing","container_only":true,"lone":true,"cmd":"ls"}
+{"hook":"coi-reverse-shell-guard.sh","expect":"guard-error","why":"in the container under bash 3.2: the lowercasing is a bad substitution","container_only":true,"bash32":true,"cmd":"ls"}
+{"hook":"coi-grep-guard.sh","expect":"guard-error","tool":"Grep","why":"hostname prints nothing","stub":{"hostname":"#!/bin/sh\necho\n"},"input":{"pattern":"x"}}
+{"hook":"coi-grep-guard.sh","expect":"guard-error","tool":"Grep","why":"hostname fails","stub":{"hostname":"#!/bin/sh\nexit 1\n"},"input":{"pattern":"x"}}
+{"hook":"coi-grep-guard.sh","expect":"guard-error","tool":"Grep","why":"in the container: jq failing","container_only":true,"stub":{"jq":"#!/bin/sh\nexit 3\n"},"input":{"pattern":"x"}}
+{"hook":"coi-grep-guard.sh","expect":"guard-error","tool":"Grep","why":"in the container: its pattern file missing","container_only":true,"lone":true,"input":{"pattern":"x"}}
+{"hook":"coi-grep-guard.sh","expect":"guard-error","tool":"Grep","why":"in the container under bash 3.2","container_only":true,"bash32":true,"input":{"pattern":"x"}}
+{"hook":"gh-safety-guard.sh","expect":"guard-error","why":"a push whose branch git can't read, inside a repo","repo":true,"branch":"main","stub":{"git":"#!/bin/sh\nexit 128\n"},"cmd":"git push origin feature-x"}
+{"hook":"gh-safety-guard.sh","expect":"allow","why":"git failing outside any repo: the push fails on its own","cwd":"{PLAIN_DIR}","stub":{"git":"#!/bin/sh\nexit 128\n"},"cmd":"git push origin feature-x"}
+{"hook":"gh-safety-guard.sh","expect":"guard-error","why":"bash 3.2 can't write its here-string (a full disk): not a no-match","bash32":true,"fsize0":true,"cmd":"rm -rf /"}
+{"hook":"gh-safety-guard.sh","expect":"guard-error","why":"a command past 64 KiB on a full disk: bash 5's here-string fails too","fsize0":true,"cmd":"rm -rf / {PAD_200K}"}
+{"hook":"precommit-guard.sh","expect":"guard-error","why":"a full disk under bash 3.2: the commit test can't run","bash32":true,"fsize0":true,"cmd":"git commit -m \"fixed cache policy ttl\""}
+{"hook":"precommit-guard.sh","expect":"deny","why":"outside any repo the message rule still runs","cwd":"{PLAIN_DIR}","cmd":"git -C /elsewhere commit -m \"one two three four five six seven eight nine\"","reason":"9 words"}
+{"hook":"precommit-guard.sh","expect":"guard-error","why":"TERM while jq runs","stub":{"jq":"#!/bin/sh\n: > \"$HOOK_FIXTURE_MARK\"\nsleep 2\n"},"signal":"TERM","cmd":"git commit -m \"fixed cache policy ttl\""}
+{"hook":"main-branch-guard.sh","expect":"guard-error","tool":"Write","why":"TERM while jq runs","stub":{"jq":"#!/bin/sh\n: > \"$HOOK_FIXTURE_MARK\"\nsleep 2\n"},"signal":"TERM","input":{"file_path":"/tmp/x.txt","content":"x"}}
+{"hook":"mcp-dev-ledger.sh","expect":"guard-error","tool":"mcp__aperture-dev__delete_task","why":"TERM while jq runs","stub":{"jq":"#!/bin/sh\n: > \"$HOOK_FIXTURE_MARK\"\nsleep 2\n"},"signal":"TERM","input":{"id":"t1"}}
+{"hook":"coi-reverse-shell-guard.sh","expect":"guard-error","why":"TERM while hostname runs","stub":{"hostname":"#!/bin/sh\n: > \"$HOOK_FIXTURE_MARK\"\nsleep 2\necho coi-fixture\n"},"signal":"TERM","cmd":"ls"}
+{"hook":"coi-grep-guard.sh","expect":"guard-error","tool":"Grep","why":"TERM while hostname runs","stub":{"hostname":"#!/bin/sh\n: > \"$HOOK_FIXTURE_MARK\"\nsleep 2\necho coi-fixture\n"},"signal":"TERM","input":{"pattern":"x"}}
+{"hook":"gh-safety-guard.sh","expect":"guard-error","why":"a grep that decorates its count (GREP_OPTIONS, a wrapper): not a no-match","stub":{"grep":"exec {REAL:grep} -H \"$@\""},"cmd":"rm -rf /"}
+{"hook":"gh-safety-guard.sh","expect":"allow","why":"GREP_OPTIONS from the session is unset (BSD grep reads it): a plain command still allows","env":{"GREP_OPTIONS":"-H"},"stub":{"grep":"exec {REAL:grep} $GREP_OPTIONS \"$@\""},"cmd":"ls"}

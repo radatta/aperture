@@ -66,7 +66,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/main-branch-guard.sh"
+            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/main-branch-guard.sh",
+            "onFailure": "block"
           },
           {
             "type": "command",
@@ -88,15 +89,18 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/coi-reverse-shell-guard.sh"
+            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/coi-reverse-shell-guard.sh",
+            "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/gh-safety-guard.sh"
+            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/gh-safety-guard.sh",
+            "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/precommit-guard.sh"
+            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/precommit-guard.sh",
+            "onFailure": "block"
           },
           {
             "type": "command",
@@ -114,15 +118,18 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/coi-reverse-shell-guard.sh"
+            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/coi-reverse-shell-guard.sh",
+            "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/gh-safety-guard.sh"
+            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/gh-safety-guard.sh",
+            "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/precommit-guard.sh"
+            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/precommit-guard.sh",
+            "onFailure": "block"
           }
         ]
       },
@@ -131,7 +138,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/coi-grep-guard.sh"
+            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/coi-grep-guard.sh",
+            "onFailure": "block"
           }
         ]
       },
@@ -140,7 +148,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/secrets-read-guard.sh"
+            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/secrets-read-guard.sh",
+            "onFailure": "block"
           }
         ]
       },
@@ -149,7 +158,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/mcp-dev-ledger.sh"
+            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/mcp-dev-ledger.sh",
+            "onFailure": "block"
           }
         ]
       }
