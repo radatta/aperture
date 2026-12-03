@@ -21,8 +21,18 @@ const iso = (t: number) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
 // 400 = 2700 (55%), vitest 400 + 1800 = 2200 (45%).
 export const SAMPLES = [
   { t: iso(S - 100e3), v: 1, cg: { cpuCores: 1 }, cats: { claude: { cpu: 1 } } },
-  { t: iso(S + 200e3), v: 1, cg: { cpuCores: 6 }, cats: { claude: { cpu: 4 }, vitest: { cpu: 2 } } },
-  { t: iso(S + 500e3), v: 1, cg: { cpuCores: 8 }, cats: { claude: { cpu: 2 }, vitest: { cpu: 6 } } },
+  {
+    t: iso(S + 200e3),
+    v: 1,
+    cg: { cpuCores: 6 },
+    cats: { claude: { cpu: 4 }, vitest: { cpu: 2 } },
+  },
+  {
+    t: iso(S + 500e3),
+    v: 1,
+    cg: { cpuCores: 8 },
+    cats: { claude: { cpu: 2 }, vitest: { cpu: 6 } },
+  },
   { t: iso(S + 800e3), v: 1, cg: { cpuCores: null }, cats: {} },
   { t: iso(S + 2000e3), v: 1, cg: { cpuCores: 5 }, cats: { claude: { cpu: 5 } } },
   { t: iso(S + 2300e3), v: 1, cg: { cpuCores: 3 }, cats: { claude: { cpu: 3 } } },
@@ -30,12 +40,39 @@ export const SAMPLES = [
   { t: iso(U + 200e3), v: 1, cg: { cpuCores: 4 }, cats: { claude: { cpu: 4 } } },
 ];
 
-const job = (t: number, x: Record<string, unknown>) => ({ v: 1, t: iso(t), kind: 'job', exit: 0, ...x });
-const lease = (t: number, x: Record<string, unknown>) => ({ v: 1, t: iso(t), kind: 'lease', lease: 'heavy', class: 'test', ...x });
-const lock = (t: number, x: Record<string, unknown>) => ({ v: 1, t: iso(t), kind: 'devlock', name: null, sha: 'f'.repeat(40), ...x });
+const job = (t: number, x: Record<string, unknown>) => ({
+  v: 1,
+  t: iso(t),
+  kind: 'job',
+  exit: 0,
+  ...x,
+});
+const lease = (t: number, x: Record<string, unknown>) => ({
+  v: 1,
+  t: iso(t),
+  kind: 'lease',
+  lease: 'heavy',
+  class: 'test',
+  ...x,
+});
+const lock = (t: number, x: Record<string, unknown>) => ({
+  v: 1,
+  t: iso(t),
+  kind: 'devlock',
+  name: null,
+  sha: 'f'.repeat(40),
+  ...x,
+});
 export const EVENTS = [
   // jobs: test 2 runs (60 s ok, 120 s failed) = 180 s; typecheck 30 s; gate-wide envelope 600 s, listed last.
-  job(h(1), { class: 'test', label: 'scripts', wallSec: 60, waitSec: 5, cwd: '/workspace/.claude/worktrees/lane-a/scripts', workers: 4 }),
+  job(h(1), {
+    class: 'test',
+    label: 'scripts',
+    wallSec: 60,
+    waitSec: 5,
+    cwd: '/workspace/.claude/worktrees/lane-a/scripts',
+    workers: 4,
+  }),
   job(h(2), { class: 'test', label: 'app', wallSec: 120, waitSec: 0, exit: 1 }), // an older event: no cwd, no workers
   job(h(3), { class: 'gate-wide', label: 'gate', wallSec: 600 }),
   job(h(3), { class: 'typecheck', label: 'tsc', wallSec: 30 }),
@@ -47,15 +84,53 @@ export const EVENTS = [
   lease(h(6), { action: 'denied', pid: 13 }),
   // lane starts
   { v: 1, t: iso(h(7)), kind: 'budget', scope: 'lane', actual: { pace: 'ok', capResult: 'ok' } },
-  { v: 1, t: iso(h(8)), kind: 'budget', scope: 'lane', actual: { pace: 'over-pace', capResult: 'over-cap' } },
+  {
+    v: 1,
+    t: iso(h(8)),
+    kind: 'budget',
+    scope: 'lane',
+    actual: { pace: 'over-pace', capResult: 'over-cap' },
+  },
   { v: 1, t: iso(h(8)), kind: 'budget', scope: 'job', actual: { pace: 'ok' } }, // a job's: not a lane start
   // dev: lane-a holds [2, 3] after waiting [1.5, 2]; lane-b holds [2.5, 3.5] (overlap: busy is their union, 1.5 h).
   // devb: lane-c holds from 10 with no release row → one TTL, [10, 10.75], after waiting [9, 10].
-  lock(h(2), { action: 'acquired', branch: 'lane-a', slot: 'dev', takenAt: iso(h(2)), waitSec: 1800 }),
-  lock(h(2.5), { action: 'acquired', branch: 'lane-b', slot: 'dev', takenAt: iso(h(2.5)), waitSec: 0 }),
-  lock(h(3), { action: 'released', branch: 'lane-a', slot: 'dev', takenAt: iso(h(2)), heldSec: 3600, by: 'release' }),
-  lock(h(3.5), { action: 'released', branch: 'lane-b', slot: 'dev', takenAt: iso(h(2.5)), heldSec: 3600, by: 'release' }),
-  lock(h(10), { action: 'acquired', branch: 'lane-c', slot: 'devb', takenAt: iso(h(10)), waitSec: 3600 }),
+  lock(h(2), {
+    action: 'acquired',
+    branch: 'lane-a',
+    slot: 'dev',
+    takenAt: iso(h(2)),
+    waitSec: 1800,
+  }),
+  lock(h(2.5), {
+    action: 'acquired',
+    branch: 'lane-b',
+    slot: 'dev',
+    takenAt: iso(h(2.5)),
+    waitSec: 0,
+  }),
+  lock(h(3), {
+    action: 'released',
+    branch: 'lane-a',
+    slot: 'dev',
+    takenAt: iso(h(2)),
+    heldSec: 3600,
+    by: 'release',
+  }),
+  lock(h(3.5), {
+    action: 'released',
+    branch: 'lane-b',
+    slot: 'dev',
+    takenAt: iso(h(2.5)),
+    heldSec: 3600,
+    by: 'release',
+  }),
+  lock(h(10), {
+    action: 'acquired',
+    branch: 'lane-c',
+    slot: 'devb',
+    takenAt: iso(h(10)),
+    waitSec: 3600,
+  }),
 ];
 
 // vm-pace with staleSec 3600: calm [0, 1]; hot at 8 cores [1, 2] (state + cores: load); warming [2, 3] (its row
@@ -82,13 +157,34 @@ export const PACE_LIMITS = { ...PACE_DEFAULTS, staleSec: 3600 };
 
 // ctx: two readings in the window, the most at ≥ 80% in one is 2; the reading before the window has 3.
 export const CTX = [
-  { t: iso(h(-1)), sessions: [{ name: 'x', pct: 99 }, { name: 'y', pct: 99 }, { name: 'z', pct: 99 }] },
-  { t: iso(h(1)), sessions: [{ name: 'x', pct: 85 }, { name: 'y', pct: 90 }, { name: 'z', pct: 10 }] },
+  {
+    t: iso(h(-1)),
+    sessions: [
+      { name: 'x', pct: 99 },
+      { name: 'y', pct: 99 },
+      { name: 'z', pct: 99 },
+    ],
+  },
+  {
+    t: iso(h(1)),
+    sessions: [
+      { name: 'x', pct: 85 },
+      { name: 'y', pct: 90 },
+      { name: 'z', pct: 10 },
+    ],
+  },
   { t: iso(h(2)), sessions: [{ name: 'x', pct: 81 }] },
 ];
 
 // phase log: lane-a local [1, 3], pr [3, 8]; lane-b blocked [12, 14]; lane-c dev [9, 24].
-const ph = (lane: string, to: string, t: number) => ({ v: 1, lane, from: null, to, ts: new Date(t).toISOString(), pct: null });
+const ph = (lane: string, to: string, t: number) => ({
+  v: 1,
+  lane,
+  from: null,
+  to,
+  ts: new Date(t).toISOString(),
+  pct: null,
+});
 export const PHASES = [
   ph('lane-a', 'build', h(-2)),
   ph('lane-a', 'local', h(1)),
@@ -113,7 +209,28 @@ const pr = (number: number, created: number, merged: number | null): Pr => ({
   url: null,
   draft: false,
 });
-export const PRS: Pr[] = [pr(1, h(-2), h(2)), pr(2, h(4), h(5)), pr(3, h(-30), h(-20)), pr(4, h(6), null)];
+export const PRS: Pr[] = [
+  pr(1, h(-2), h(2)),
+  pr(2, h(4), h(5)),
+  pr(3, h(-30), h(-20)),
+  pr(4, h(6), null),
+];
+// the same PRs as `gh pr list --json` prints them
+export const GH_JSON = JSON.stringify(
+  PRS.map((p) => ({
+    number: p.number,
+    title: p.title,
+    headRefName: p.branch,
+    state: p.state,
+    createdAt: iso(p.createdAt!),
+    mergedAt: p.mergedAt === null ? null : iso(p.mergedAt),
+    headRefOid: null,
+    mergeCommit: null,
+    url: null,
+    isDraft: false,
+    isCrossRepository: false,
+  })),
+);
 
 // asks: d1 answered in 30 min inside; d2 answered before the window; d3 open from 20 → 4 h at the end.
 const ask = (id: string, asked: number, status: string, answeredAt: number | null) => ({
@@ -133,7 +250,11 @@ export const ASKS = [
 // review dirs: lane-a 2 rounds + one replan round (the patch and the ui dir are not rounds); lane-b none (unknown);
 // lane-c an empty dir (0). Mean over the two known: 1.0.
 export const REVIEWS: Inputs['reviews'] = [
-  { lane: 'lane-a', files: ['round-1.md', 'round-2.md', 'replan1-round-1.md', 'round-3-fixdiff.patch', 'ui'], from: 'archive' },
+  {
+    lane: 'lane-a',
+    files: ['round-1.md', 'round-2.md', 'replan1-round-1.md', 'round-3-fixdiff.patch', 'ui'],
+    from: 'archive',
+  },
   { lane: 'lane-b', files: null, from: null },
   { lane: 'lane-c', files: [], from: 'live' },
 ];
@@ -193,7 +314,12 @@ const est = (lane: string, t: number, pct: number) => ({
   pctHi: pct * 2,
   basis: { regime: 1, band: 'fitted', k: 'fitted', priors: 'file' },
 });
-export const LEDGER = [est('lane-a', h(1), 1.5), est('lane-a', h(2), 2), est('lane-b', h(3), 0.5), est('lane-c', h(-5), 9)];
+export const LEDGER = [
+  est('lane-a', h(1), 1.5),
+  est('lane-a', h(2), 2),
+  est('lane-b', h(3), 0.5),
+  est('lane-c', h(-5), 9),
+];
 
 const jsonl = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
 
@@ -228,8 +354,10 @@ export const EXPECT = {
   cpu: ['1.4 core-h', '5.44', '0.3 h / 23.8 h', '0.1 h', '0.8 core-h · 55%', '0.6 core-h · 45%'],
   jobs: [
     '2 runs · 1 failed · 0.1 wall-h · wait 5 s · median 60 s · p90 120 s',
-    '1 runs · 0 failed · 0 wall-h · wait 0 s · median 30 s · p90 30 s',
-    '1 runs · 0 failed · 0.2 wall-h · wait 0 s · median 600 s · p90 600 s',
+    '1 run · 0 failed · 0 wall-h · wait 0 s · median 30 s · p90 30 s',
+    '1 run · 0 failed · 0.2 wall-h · wait 0 s · median 600 s · p90 600 s',
+    '1 run · median 120 s', // test · app · ? · workers ?: the older event's missing keys read ?, never 0
+    '1 run · median 60 s', // test · scripts · scripts · workers 4
   ],
   heavy: ['3', '1 / 1 / 1', '1.5 lane-h (p90 3600 s)'],
   pace: ['2 h of 4 h read', '1 h', '1 h', '1 h', '20 h', 'ok 1 · over-pace 1', 'ok 1 · over-cap 1'],
@@ -248,9 +376,9 @@ export const EXPECT = {
   ],
   review: ['2 rounds + replan 1', 'unknown (no review dir)', '0 rounds', '1'],
   est: [
-    '1 steps · actual ÷ estimate 1.67 · 0% inside the range · 10 min over',
-    '1 steps · actual ÷ estimate 0.93 · 100% inside the range · 0 min over',
-    '1 steps · actual ÷ estimate 1 · 100% inside the range · 0 min over',
+    '1 step · actual ÷ estimate 1.67 · 0% inside the range · 10 min over',
+    '1 step · actual ÷ estimate 0.93 · 100% inside the range · 0 min over',
+    '1 step · actual ÷ estimate 1 · 100% inside the range · 0 min over',
     'actual not a number 1 · estimate not a number or range 1 · no estimate table 1 · no report 1',
   ],
   usage: ['10% of a week', '10%/day against an even 14.3%/day', '3 h', '2.5% over 2 lanes'],
@@ -259,12 +387,64 @@ export const EXPECT = {
   top: ['you', 'usage', 'heavy'],
 };
 
-// The same rows as files, in the board's own layout, for retro-read.test.ts. Returns the dirs it made.
+// The same rows as files, in the board's own layout (retro-read.ts → dirsFrom): events and samples in UTC-day files,
+// vm-pace, ctx and meter in local-day files of the process zone; one torn samples line. Returns the paths.
 export function writeFixture(root: string) {
-  const board = join(root, 'board');
-  const usage = join(root, 'usage');
-  const archive = join(root, 'archive');
-  void [board, usage, archive].map((d) => mkdirSync(d, { recursive: true }));
-  void writeFileSync;
-  return { board, usage, archive };
+  const notes = join(root, 'localNotes');
+  const board = join(notes, 'board');
+  const hist = join(board, 'history');
+  const usage = join(notes, 'usage');
+  const limits = join(root, 'limits.json');
+  for (const d of [
+    hist,
+    usage,
+    join(notes, 'archive', 'lane-a', 'review', 'ui'),
+    join(root, '.claude', 'worktrees', 'lane-c', 'localNotes', 'review'),
+  ])
+    mkdirSync(d, { recursive: true });
+  const utc = (t: number) => new Date(t).toISOString().slice(0, 10);
+  const local = (t: number) => {
+    const d = new Date(t);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  const byDay = (
+    dir: string,
+    prefix: string,
+    rows: Record<string, unknown>[],
+    day: (t: number) => string,
+    key = 't',
+    extra = '',
+  ) => {
+    const files = new Map<string, string>();
+    for (const r of rows) {
+      const f = join(dir, `${prefix}-${day(Date.parse(String(r[key])))}.jsonl`);
+      files.set(f, (files.get(f) ?? '') + JSON.stringify(r) + '\n');
+    }
+    for (const [f, text] of files)
+      writeFileSync(f, text + (f === [...files.keys()][0] ? extra : ''));
+  };
+  byDay(hist, 'samples', SAMPLES, utc, 't', '{"t":"torn\n');
+  byDay(hist, 'events', EVENTS, utc);
+  byDay(hist, 'vm-pace', PACE, local);
+  byDay(hist, 'ctx', CTX, local);
+  byDay(usage, 'meter', METER, local, 'ts');
+  writeFileSync(join(usage, 'phase-log.jsonl'), jsonl(PHASES));
+  writeFileSync(join(usage, 'estimates.jsonl'), jsonl(LEDGER));
+  writeFileSync(
+    join(board, 'queue.json'),
+    JSON.stringify({ v: 1, updatedAt: iso(U), asks: ASKS }, null, 2) + '\n',
+  );
+  writeFileSync(
+    limits,
+    JSON.stringify({ pace: { staleSec: 3600 }, watchers: { usage: { hardPct: 60 } } }) + '\n',
+  );
+  const a = join(notes, 'archive', 'lane-a');
+  for (const f of REVIEWS[0]!.files!.filter((f) => f !== 'ui'))
+    writeFileSync(join(a, 'review', f), 'x\n');
+  writeFileSync(join(a, 'report-lane-a.md'), REPORT_A);
+  writeFileSync(
+    join(root, '.claude', 'worktrees', 'lane-c', 'localNotes', 'report-lane-c.md'),
+    REPORTS[2]!.text!,
+  );
+  return { root, notes, board, usage, limits };
 }
