@@ -187,6 +187,9 @@ describe('createApiClient', () => {
       'fuel-body:r1:2026-01-05',
       'fuel-activity:2026-01-05:A1',
     ]);
+    // A browser's taps write a day the client never sends: the scenario records it and keeps the id.
+    expect(api.writes.recordFuelBody('2026-01-05')).toBe('fuel-body:r1:2026-01-05');
+    expect(ledger.entries.filter((e) => e.op === 'created')).toHaveLength(2);
     await api.writes.deleteActivity('fuel-activity:2026-01-05:A1');
     expect(JSON.parse(fetch.mock.lastCall![1].body as string)).toEqual({
       args: ['2026-01-05', 'A1'],

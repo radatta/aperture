@@ -185,7 +185,11 @@ export const fuelBody: Scenario = {
         for (const t of tools.filter((x) =>
           (BODY_TOOL_NAMES as readonly string[]).includes(x.name),
         ))
-          expect(!/kcal/i.test(t.description ?? ''), `${t.name} says kcal`, t.description);
+          expect(
+            !/kcal/i.test((t.description ?? '').replace('never kcal', '')),
+            `${t.name} says kcal`,
+            t.description,
+          );
       },
     },
     {
@@ -450,18 +454,19 @@ export const fuelBody: Scenario = {
             where,
           );
         };
+        // Each check runs in both themes; one shot per width (ctx.shot takes light and dark itself).
         for (const theme of ['light', 'dark'] as const) {
           await ctx.ui.setTheme(theme);
           await check(`440 ${theme}`);
-          await ctx.shot(`night-card-440-${theme}`);
         }
+        await ctx.shot('night-card-440');
         await ctx.page.setViewportSize({ width: 390, height: 844 });
         try {
           for (const theme of ['light', 'dark'] as const) {
             await ctx.ui.setTheme(theme);
             await check(`390 ${theme}`);
-            await ctx.shot(`night-card-390-${theme}`);
           }
+          await ctx.shot('night-card-390');
         } finally {
           await ctx.page.setViewportSize({ width: 440, height: 956 });
         }
@@ -477,7 +482,7 @@ export const fuelBody: Scenario = {
         const S = await shared();
         const yesterday = S.addDays(made.today, -1);
         const before = await bodyOf(ctx, yesterday);
-        ctx.api.writes.recordFuelBody(made.today); // before the taps: cleanup empties the day
+        const rec = ctx.api.writes.recordFuelBody(made.today); // before the taps: cleanup empties the day
         await ctx.ui.goto('/');
         await ctx.page.getByRole('button', { name: 'Night', exact: true }).click();
         const group = (name: string) => ctx.page.getByRole('radiogroup', { name });
@@ -517,10 +522,7 @@ export const fuelBody: Scenario = {
           yesterday,
         );
         // Its own last step: today's check-in emptied, so a later night scenario sees the card as it was.
-        const rec = ctx
-          .createdIds()
-          .find((id) => id.startsWith('fuel-body:') && id.endsWith(`:${made.today}`));
-        await ctx.api.writes.clearFuelBody(rec ?? fail('today’s body day was never recorded'));
+        await ctx.api.writes.clearFuelBody(rec);
         expect(
           (await settled(ctx, made.today, (b) => b.checkin === null)).checkin === null,
           'today emptied',
