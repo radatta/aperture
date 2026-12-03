@@ -80,6 +80,52 @@ describe('recorder', () => {
     expect(isCreateRequest('revokeScopedToken', JSON.stringify({ args: ['K1'] }))).toBe(false);
   });
 
+  // T54: only an answer's `created` ids are recorded, each kind-prefixed, an entry with its day — never the day
+  // view's entries, which hold rows the call didn't make.
+  it('records Fuel creates from `created` alone, kind-prefixed, an entry with its day', () => {
+    const view = { day: '2026-01-05', entries: [{ id: 'OLD' }, { id: 'E1' }] };
+    expect(idsFromCreateResponse('logFood', { view, created: ['E1'], warnings: [] })).toEqual([
+      'fuel-entry:2026-01-05:E1',
+    ]);
+    expect(idsFromCreateResponse('logFood', { view, created: [], warnings: [] })).toEqual([]);
+    expect(
+      idsFromCreateResponse('importFuel', {
+        created: {
+          foods: ['F1'],
+          targets: ['T1'],
+          entries: [
+            { day: '2026-01-05', id: 'E1' },
+            { day: '2026-01-06', id: 'E2' },
+          ],
+        },
+      }),
+    ).toEqual([
+      'fuel-food:F1',
+      'fuel-targets:T1',
+      'fuel-entry:2026-01-05:E1',
+      'fuel-entry:2026-01-06:E2',
+    ]);
+    // A dry run answers an empty list; an old flat list (a stale build) records nothing rather than guessing.
+    const none = { foods: [], targets: [], entries: [] };
+    expect(idsFromCreateResponse('importFuel', { created: none })).toEqual([]);
+    expect(idsFromCreateResponse('importFuel', { created: ['F1'] })).toEqual([]);
+    expect(
+      idsFromCreateResponse('setNutritionTargets', { targets: { id: 'T2' }, created: true }),
+    ).toEqual(['fuel-targets:T2']);
+    expect(
+      idsFromCreateResponse('setNutritionTargets', { targets: { id: 'T2' }, created: false }),
+    ).toEqual([]);
+    expect(idsFromCreateResponse('upsertFood', { food: { id: 'F2' }, created: true })).toEqual([
+      'fuel-food:F2',
+    ]);
+    expect(idsFromCreateResponse('upsertFood', { food: { id: 'F2' }, created: false })).toEqual([]);
+    expect(isCreateRequest('upsertFood', JSON.stringify({ args: [{ name: 'x' }] }))).toBe(true);
+    expect(isCreateRequest('upsertFood', JSON.stringify({ args: [{ id: 'F2', name: 'x' }] }))).toBe(
+      false,
+    );
+    expect(isCreateRequest('setFoodDay', '{}')).toBe(false); // recorded by the step, before the click
+  });
+
   it('ignores other methods and malformed bodies', () => {
     expect(idsFromCreateResponse('listTasks', [{ id: 'a' }])).toEqual([]);
     expect(idsFromCreateResponse('createTask', null)).toEqual([]);

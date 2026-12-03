@@ -23,11 +23,22 @@ import {
   ledgerKind,
 } from './core';
 
+// The BFF's token scopes (packages/shared/src/capture.ts TOKEN_SCOPES — scripts can't import shared).
+export const TOKEN_SCOPES = ['capture', 'health'] as const;
+export type TokenScope = (typeof TOKEN_SCOPES)[number];
+
 export function pushReads(c: Core) {
   const { call } = c;
   const reads = {
-    // The test user's live capture tokens, oldest first — `capture` is the only scope.
-    listScopedTokens: () => call<DevScopedToken[]>('listScopedTokens', ['capture']),
+    // The test user's live tokens of one scope (capture unless named), oldest first.
+    listScopedTokens: (scope: TokenScope = 'capture') =>
+      call<DevScopedToken[]>('listScopedTokens', [scope]),
+    // Every scope's, for the run's baseline, cleanup's read-back and the leftovers check: a token of a scope
+    // the sweep didn't list would read as gone and stay live.
+    listAllScopedTokens: async () =>
+      (
+        await Promise.all(TOKEN_SCOPES.map((s) => call<DevScopedToken[]>('listScopedTokens', [s])))
+      ).flat(),
     // Devices (never their endpoint or keys), the removed list, and the poller's health line.
     getPushStatus: () => call<DevPushStatus>('getPushStatus', []),
   };
@@ -40,7 +51,10 @@ export function pushWrites(c: Core) {
     // A capture token, ledgered like a place — intent, then the id the mint answered with (never the token,
     // whose plaintext comes back once and lives in the step's memory only). A refusal (the name rules, the
     // 5-token limit) resolves the intent as `refused` and throws with the BFF's error, for a step to read.
-    async mintScopedToken(name: string): Promise<{ token: string; info: DevScopedToken }> {
+    async mintScopedToken(
+      name: string,
+      scope: TokenScope = 'capture',
+    ): Promise<{ token: string; info: DevScopedToken }> {
       const url = `${targetOrigin()}/api/mintScopedToken`;
       assertDevOrigin(url);
       ledger.append({ run, op: 'intent', via: SCOPED_TOKEN_VIA, title: name });
@@ -48,7 +62,7 @@ export function pushWrites(c: Core) {
         fetch(url, {
           method: 'POST',
           headers: { 'content-type': 'application/json', [AUTH_HEADER]: `Bearer ${token()}` },
-          body: JSON.stringify({ args: ['capture', name] }),
+          body: JSON.stringify({ args: [scope, name] }),
         }),
       );
       if (status === 200) {

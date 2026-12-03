@@ -17,7 +17,16 @@ import {
   PUSH_SUB_VIA,
   REMINDER_TOGGLES_VIA,
   SCOPED_TOKEN_VIA,
+  FUEL_VIA,
+  fuelEntryId,
+  fuelFoodId,
+  fuelMetaId,
+  fuelProfileId,
+  fuelTargetsId,
   type ApiClient,
+  type DevFood,
+  type DevFuelDay,
+  type DevTargets,
   type DevCategory,
   type DevFinanceRule,
   type DevFinanceTransaction,
@@ -88,6 +97,8 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
     remindPlanned: true,
     nudgeMorning: true,
     nudgeNight: true,
+    nudgeFuelLog: true,
+    nudgeFuelProtein: true,
   };
   const tasks = new Map<string, DevTask>(
     (opts.existing ?? []).map((id) => [id, { id, title: id }]),
@@ -120,6 +131,34 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
   const placeToken = { active: false, revokes: 0 };
   const scopedTokens = new Map<string, DevScopedToken>(); // the test user's live capture tokens
   const scopedRevoked: string[] = [];
+  // Fuel: entries by `day:id`, foods and targets by id, each day's meta and the profile; `removed` is cleanup's
+  // calls, in order.
+  const fuel = {
+    entries: new Set<string>(),
+    foods: new Set<string>(),
+    targets: new Set<string>(),
+    notes: new Map<string, string>(),
+    allergens: [] as string[],
+    removed: [] as string[],
+  };
+  const unused = async (): Promise<never> => {
+    throw new Error('unused');
+  };
+  const fuelView = (day: string) => ({
+    day,
+    today: day,
+    entries: [...fuel.entries]
+      .filter((k) => k.startsWith(`${day}:`))
+      .map((k) => ({ id: k.slice(day.length + 1) }) as DevFuelDay['entries'][number]),
+    totals: { cal: 0, proteinG: 0, fatG: 0, carbsG: 0 },
+    target: null,
+    remaining: null,
+    status: 'none',
+    partial: { flag: null, effective: false },
+    note: fuel.notes.get(day) ?? '',
+    hunger: null,
+    steps: { count: null, target: null },
+  });
   // The fixture bank's rows and the run's rules: cleanup clears a bucket / a link / a mark, deletes a rule.
   const finance = {
     rows: new Map<string, DevFinanceTransaction>(),
@@ -138,6 +177,8 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
     remindPlanned: true,
     nudgeMorning: true,
     nudgeNight: true,
+    nudgeFuelLog: true,
+    nudgeFuelProtein: true,
   };
   const reminderWrites: unknown[] = [];
   const listeners: ((r: PwRequest) => void)[] = [];
@@ -402,6 +443,23 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
         readsToday: 0,
       }),
       listScopedTokens: async () => [...scopedTokens.values()],
+      listAllScopedTokens: async () => [...scopedTokens.values()],
+      getFuelDay: async (day) => fuelView(day),
+      listFuelDays: async () => [],
+      searchFoods: async () =>
+        [...fuel.foods].map(
+          (id) => ({ id, name: id, brand: null, isUsual: false, allergens: null }) as DevFood,
+        ),
+      listUsuals: async () => [],
+      getNutritionTargets: async () => ({
+        live: null,
+        versions: [...fuel.targets].map((id) => ({ id }) as DevTargets),
+      }),
+      getNutritionProfile: async () => ({
+        allergens: fuel.allergens,
+        allergenNotes: '',
+        dietNotes: '',
+      }),
       getPushStatus: async () => ({
         configured: true,
         vapidPublicKey: 'B',
@@ -597,6 +655,38 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
         scopedRevoked.push(id);
         scopedTokens.delete(id);
       },
+      // Fuel: cleanup's removals only — a scenario here puts rows in `fuel` and ledgers them by hand.
+      logFood: unused,
+      updateFoodEntry: unused,
+      upsertFood: unused,
+      setNutritionTargets: unused,
+      setFoodDay: unused,
+      setNutritionProfile: unused,
+      importFuel: unused,
+      stepsRaw: unused,
+      recordFuelDay: () => undefined,
+      recordFuelProfile: () => undefined,
+      deleteFoodEntry: async (id) => {
+        fuel.removed.push(id);
+        fuel.entries.delete(id.split(':').slice(1).join(':'));
+        return { view: fuelView(id.split(':')[1]!), created: [], warnings: [] };
+      },
+      deleteFood: async (id) => {
+        fuel.removed.push(id);
+        fuel.foods.delete(id.slice('fuel-food:'.length));
+      },
+      deleteNutritionTargets: async (id) => {
+        fuel.removed.push(id);
+        fuel.targets.delete(id.slice('fuel-targets:'.length));
+      },
+      clearFuelDay: async (id) => {
+        fuel.removed.push(id);
+        fuel.notes.delete(id.slice(id.lastIndexOf(':') + 1));
+      },
+      blankFuelProfile: async (id) => {
+        fuel.removed.push(id);
+        fuel.allergens = [];
+      },
       captureRaw: async () => {
         throw new Error('unused');
       },
@@ -732,6 +822,8 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
           remindPlanned: true,
           nudgeMorning: true,
           nudgeNight: true,
+          nudgeFuelLog: true,
+          nudgeFuelProtein: true,
         };
         reminderWrites.push(on);
         Object.assign(reminders, on);
@@ -795,6 +887,7 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
     placeToken,
     scopedTokens,
     scopedRevoked,
+    fuel,
     finance,
     pushDevices,
     pushRemoved,
@@ -1868,6 +1961,41 @@ describe('runPipeline', () => {
     expect(w.scopedTokens.has('ghost')).toBe(true);
   });
 
+  it('cleans every Fuel kind by its prefixed ledger id; an unrecorded entry is never touched', async () => {
+    const w = world();
+    const ledger = memLedger();
+    const sc = scenario(async (x) => {
+      const rec = (id: string) =>
+        ledger.append({ run: 'run1', op: 'created', id, via: FUEL_VIA.api });
+      x.fuel.entries.add('2026-01-05:E1');
+      x.fuel.entries.add('2026-01-05:THEIRS'); // the user's own: never recorded
+      x.fuel.foods.add('F1');
+      x.fuel.targets.add('T1');
+      x.fuel.notes.set('2026-01-05', 'synthetic');
+      x.fuel.allergens = ['allergen_x'];
+      rec(fuelEntryId('2026-01-05', 'E1'));
+      rec(fuelFoodId('F1'));
+      rec(fuelTargetsId('T1'));
+      rec(fuelMetaId('run1', '2026-01-05'));
+      rec(fuelProfileId('run1'));
+    })(w);
+    const r = await runPipeline(deps(w, [sc], ledger));
+    expect(w.fuel.removed.sort()).toEqual(
+      [
+        'fuel-entry:2026-01-05:E1',
+        'fuel-food:F1',
+        'fuel-meta:run1:2026-01-05',
+        'fuel-profile:run1',
+        'fuel-targets:T1',
+      ].sort(),
+    );
+    expect([...w.fuel.entries]).toEqual(['2026-01-05:THEIRS']);
+    expect([w.fuel.foods.size, w.fuel.targets.size, w.fuel.notes.size]).toEqual([0, 0, 0]);
+    expect(w.fuel.allergens).toEqual([]);
+    expect(w.deleted).toEqual([]); // never through the task methods
+    expect(r.status).toBe('PASS');
+  });
+
   it('removes a push device this run subscribed by its id; one the poller already dropped is "gone"', async () => {
     const w = world();
     const ledger = memLedger();
@@ -1909,6 +2037,8 @@ describe('runPipeline', () => {
         remindPlanned: true,
         nudgeMorning: true,
         nudgeNight: true,
+        nudgeFuelLog: true,
+        nudgeFuelProtein: true,
       },
       {
         remindTimed: true,
@@ -1916,6 +2046,8 @@ describe('runPipeline', () => {
         remindPlanned: true,
         nudgeMorning: true,
         nudgeNight: true,
+        nudgeFuelLog: true,
+        nudgeFuelProtein: true,
       },
     ]);
     expect(w.reminders).toEqual({
@@ -1924,6 +2056,8 @@ describe('runPipeline', () => {
       remindPlanned: true,
       nudgeMorning: true,
       nudgeNight: true,
+      nudgeFuelLog: true,
+      nudgeFuelProtein: true,
     });
     expect(r.created.map((c) => [c.id, c.final])).toEqual([['reminder-toggles:run1', 'deleted']]);
     expect(r.status).toBe('PASS');

@@ -1,0 +1,264 @@
+// The dev check's BFF client (api.ts), fuel: days, entries, foods, targets, the profile, the importer and the
+// steps route (docs/areas/fuel). Every row a write makes is ledgered from the answer's `created` list — never
+// read back off a day view — under a kind-prefixed id (core.ts FUEL_VIA): an entry with its day, a food, a
+// targets version. A day's flags/note/steps and the profile have no id: `fuel-meta:<run>:<day>` and
+// `fuel-profile:<run>` are recorded before the first write that touches them, and cleanup blanks them.
+import { AUTH_HEADER, assertDevOrigin, targetOrigin } from '../config';
+import { pendingIds } from '../ledger';
+import {
+  bffError,
+  FUEL_VIA,
+  fuelEntryId,
+  fuelFoodId,
+  fuelMetaId,
+  fuelProfileId,
+  fuelRowOf,
+  fuelTargetsId,
+  type Core,
+} from './core';
+
+// The fields the scenario and cleanup read — the server's shapes are packages/shared/src/fuel/types.ts.
+export interface DevFoodEntry {
+  id: string;
+  day: string;
+  name: string;
+  amountText: string;
+  fractionEaten: number;
+  cal: number;
+  proteinG: number;
+  fatG: number;
+  carbsG: number;
+  loggedBy: string;
+  deletedAt?: number | null;
+}
+export interface DevMacros {
+  cal: number;
+  proteinG: number;
+  fatG: number;
+  carbsG: number;
+}
+export interface DevFuelDay {
+  day: string;
+  today: string;
+  entries: DevFoodEntry[];
+  totals: DevMacros;
+  target: (DevMacros & { id: string }) | null;
+  remaining: DevMacros | null;
+  status: string;
+  partial: { flag: boolean | null; effective: boolean };
+  note: string;
+  hunger: number | null;
+  steps: { count: number | null; target: number | null };
+}
+export interface DevFuelWarning {
+  kind: string;
+  text: string;
+}
+export interface DevFuelWrite {
+  view: DevFuelDay;
+  created: string[];
+  warnings: DevFuelWarning[];
+}
+export interface DevFood {
+  id: string;
+  name: string;
+  brand: string | null;
+  isUsual: boolean;
+  allergens: string[] | null;
+}
+export interface DevTargets {
+  id: string;
+  effectiveFrom: string;
+  cal: number;
+  proteinG: number;
+  fatG: number;
+  carbsG: number;
+  steps: number | null;
+}
+export interface DevNutritionProfile {
+  allergens: string[];
+  allergenNotes: string;
+  dietNotes: string;
+}
+export interface DevFuelImportResult {
+  foods: { created: number; updated: number; unchanged: number };
+  entries: { created: number; unchanged: number; deletedEarlier: number };
+  days: { written: number; unchanged: number };
+  targets: { created: number; unchanged: number };
+  created: { foods: string[]; targets: string[]; entries: { day: string; id: string }[] };
+  warnings: DevFuelWarning[];
+}
+export const BLANK_FUEL_PROFILE = { allergens: [], allergenNotes: '', dietNotes: '' } as const;
+export const BLANK_FUEL_DAY = { partial: null, note: '', hunger: null, steps: null } as const;
+
+// The ledger ids one answer's `created` names — the recorder (UI) and the API/MCP wrappers share these.
+export const ledgerIdsOfWrite = (r: { view: { day: string }; created: string[] }): string[] =>
+  r.created.map((id) => fuelEntryId(r.view.day, id));
+export const ledgerIdsOfImport = (r: Pick<DevFuelImportResult, 'created'>): string[] => [
+  ...r.created.foods.map(fuelFoodId),
+  ...r.created.targets.map(fuelTargetsId),
+  ...r.created.entries.map((e) => fuelEntryId(e.day, e.id)),
+];
+
+export function fuelReads(c: Core) {
+  const { call } = c;
+  const reads = {
+    getFuelDay: (day: string) => call<DevFuelDay>('getFuelDay', [{ day }]),
+    listFuelDays: (from: string, to: string) =>
+      call<{ day: string; status: string; partial: boolean }[]>('listFuelDays', [{ from, to }]),
+    searchFoods: (query: string, limit?: number) =>
+      call<DevFood[]>('searchFoods', [{ query, ...(limit ? { limit } : {}) }]),
+    listUsuals: () => call<DevFood[]>('listUsuals', []),
+    getNutritionTargets: () =>
+      call<{ live: DevTargets | null; versions: DevTargets[] }>('getNutritionTargets', []),
+    getNutritionProfile: () => call<DevNutritionProfile>('getNutritionProfile', []),
+  };
+  return reads;
+}
+
+export function fuelWrites(c: Core) {
+  const { fetch, token, ledger, run, backoff, call, assertLedger } = c;
+  const created = (ids: string[], title: string) => {
+    for (const id of ids)
+      if (!ledger.has(id)) ledger.append({ run, op: 'created', id, via: FUEL_VIA.api, title });
+  };
+  // An intent, the call, then the ids its answer names; a 4xx (refused before any write) resolves the intent, a
+  // 5xx leaves it open — a possible leak the report names.
+  async function making<T>(title: string, send: () => Promise<T>, ids: (r: T) => string[]) {
+    ledger.append({ run, op: 'intent', via: FUEL_VIA.api, title });
+    let r: T;
+    try {
+      r = await send();
+    } catch (err) {
+      if (/HTTP 4\d\d/.test(String(err)))
+        ledger.append({ run, op: 'refused', via: FUEL_VIA.api, title });
+      throw err;
+    }
+    const made = ids(r);
+    created(made, title);
+    if (!made.length) ledger.append({ run, op: 'refused', via: FUEL_VIA.api, title }); // nothing new to clean
+    return r;
+  }
+  const recordOnce = (id: string, title: string) => {
+    if (!pendingIds(ledger.read()).includes(id))
+      ledger.append({ run, op: 'created', id, via: FUEL_VIA.api, title });
+  };
+
+  const writes = {
+    logFood: (input: { day: string; items: Record<string, unknown>[] }) =>
+      making(
+        `fuel log ${input.day}`,
+        () => call<DevFuelWrite>('logFood', [input]),
+        ledgerIdsOfWrite,
+      ),
+    updateFoodEntry: async (ledgerId: string, patch: Record<string, unknown>) => {
+      assertLedger(ledgerId, 'fuelEntry');
+      const { day, id } = fuelRowOf(ledgerId);
+      return call<DevFuelWrite>('updateFoodEntry', [day, id, patch]);
+    },
+    deleteFoodEntry: async (ledgerId: string) => {
+      assertLedger(ledgerId, 'fuelEntry');
+      const { day, id } = fuelRowOf(ledgerId);
+      return call<DevFuelWrite>('deleteFoodEntry', [day, id]);
+    },
+    upsertFood: (input: Record<string, unknown> & { name: string }) => {
+      if ('id' in input) throw new Error('upsertFood here only makes foods; an edit names no id');
+      return making(
+        `fuel food`,
+        () =>
+          call<{ food: DevFood; created: boolean; warnings: DevFuelWarning[] }>('upsertFood', [
+            input,
+          ]),
+        (r) => (r.created ? [fuelFoodId(r.food.id)] : []),
+      );
+    },
+    deleteFood: async (ledgerId: string) => {
+      assertLedger(ledgerId, 'fuelFood');
+      await call<null>('deleteFood', [fuelRowOf(ledgerId).id]);
+    },
+    setNutritionTargets: (input: Record<string, unknown> & { effectiveFrom: string }) =>
+      making(
+        `fuel targets ${input.effectiveFrom}`,
+        () =>
+          call<{ targets: DevTargets; created: boolean }>('setNutritionTargets', [
+            { ...input, id: undefined },
+          ]),
+        (r) => (r.created ? [fuelTargetsId(r.targets.id)] : []),
+      ),
+    deleteNutritionTargets: async (ledgerId: string) => {
+      assertLedger(ledgerId, 'fuelTargets');
+      await call<null>('deleteNutritionTargets', [fuelRowOf(ledgerId).id]);
+    },
+    // A day's flags, note or steps — recorded first (the browser's own writes too: a step calls this before the
+    // click), cleared by clearFuelDay.
+    recordFuelDay: (day: string) => recordOnce(fuelMetaId(run, day), `fuel day ${day}`),
+    setFoodDay: async (day: string, patch: Record<string, unknown>) => {
+      writes.recordFuelDay(day);
+      return call<DevFuelWrite>('setFoodDay', [day, patch]);
+    },
+    clearFuelDay: async (ledgerId: string) => {
+      assertLedger(ledgerId, 'fuelMeta');
+      await call<DevFuelWrite>('setFoodDay', [fuelRowOf(ledgerId).day, BLANK_FUEL_DAY]);
+    },
+    recordFuelProfile: () => recordOnce(fuelProfileId(run), 'fuel profile'),
+    setNutritionProfile: async (input: Record<string, unknown>) => {
+      writes.recordFuelProfile();
+      return call<DevNutritionProfile>('setNutritionProfile', [input]);
+    },
+    blankFuelProfile: async (ledgerId: string) => {
+      assertLedger(ledgerId, 'fuelProfile');
+      await call<DevNutritionProfile>('setNutritionProfile', [BLANK_FUEL_PROFILE]);
+    },
+    // One chunk; a dry run writes nothing and records nothing. Every day a chunk's days or entries touch is
+    // recorded first: a seed sets day flags and notes, which have no id.
+    importFuel: async (chunk: Record<string, unknown> & { dryRun?: boolean }) => {
+      if (chunk.dryRun) return call<DevFuelImportResult>('importFuel', [chunk]);
+      const days = new Set<string>([
+        ...((chunk.days as { day: string }[] | undefined) ?? []).map((d) => d.day),
+      ]);
+      for (const d of days) writes.recordFuelDay(d);
+      if (chunk.profile) writes.recordFuelProfile();
+      return making(
+        'fuel import',
+        () => call<DevFuelImportResult>('importFuel', [chunk]),
+        ledgerIdsOfImport,
+      );
+    },
+    // The steps Shortcut's route, raw (docs/areas/fuel/steps-shortcut.md): POST /api/steps with `bearer` — a
+    // health token, 'jwt' for the test user's session (refused), or none — and `body` as JSON (a string goes as
+    // sent). The day a body names is recorded first: a post that lands raises its steps, cleared by clearFuelDay.
+    async stepsRaw(
+      bearer: string | null,
+      body: string | object,
+      opts: { method?: 'POST' | 'GET' } = {},
+    ): Promise<{ status: number; body: unknown }> {
+      const url = `${targetOrigin()}/api/steps`;
+      assertDevOrigin(url);
+      const date = typeof body === 'object' ? (body as { date?: unknown }).date : undefined;
+      if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) writes.recordFuelDay(date);
+      const method = opts.method ?? 'POST';
+      const send = () => {
+        const headers: Record<string, string> = {};
+        if (method !== 'GET') headers['content-type'] = 'application/json';
+        if (bearer !== null) headers[AUTH_HEADER] = `Bearer ${bearer === 'jwt' ? token() : bearer}`;
+        return fetch(url, {
+          method,
+          headers,
+          ...(method === 'GET'
+            ? {}
+            : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
+          redirect: 'error',
+        });
+      };
+      const { status, text } = await backoff(send, (s, t) => s === 429 && !bffError(t));
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text) as unknown;
+      } catch {
+        parsed = text.slice(0, 200);
+      }
+      return { status, body: parsed };
+    },
+  };
+  return writes;
+}

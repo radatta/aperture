@@ -7,6 +7,7 @@ import {
   REMINDER_KEYS,
   coachSlotOf,
   financeRowOf,
+  fuelRowOf,
   ledgerKind,
   type ApiClient,
 } from './api';
@@ -375,7 +376,7 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
     baseline = new Set((await api.reads.listTasks()).map((t) => t.id));
     placeBaseline = new Set((await api.reads.listPlaces()).map((p) => p.id));
     categoryBaseline = new Set((await api.reads.listCategories()).map((c) => c.id));
-    tokenBaseline = new Set((await api.reads.listScopedTokens()).map((t) => t.id));
+    tokenBaseline = new Set((await api.reads.listAllScopedTokens()).map((t) => t.id));
     // After the sweep (whose writes use the checked app session), before any step: the MCP token is the
     // test user's — WRONG_USER otherwise — before a step can write through it.
     const opened = browser;
@@ -739,7 +740,30 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
         return REMINDER_KEYS.some((k) => st[k] === false);
       }
       case 'scopedToken':
-        return (await client.reads.listScopedTokens()).some((t) => t.id === id);
+        return (await client.reads.listAllScopedTokens()).some((t) => t.id === id);
+      // Fuel (api/core.ts FUEL_VIA): an entry while its day lists it live; a food while the library lists it (the
+      // test user's library holds only runs' foods, well under one page); targets while a live version; a day's
+      // meta while any flag, note, hunger or steps is set; the profile while anything is set.
+      case 'fuelEntry': {
+        const { day, id: entry } = fuelRowOf(id);
+        return (await client.reads.getFuelDay(day)).entries.some((e) => e.id === entry);
+      }
+      case 'fuelFood':
+        return (await client.reads.searchFoods('', 50)).some((f) => f.id === fuelRowOf(id).id);
+      case 'fuelTargets':
+        return (await client.reads.getNutritionTargets()).versions.some(
+          (t) => t.id === fuelRowOf(id).id,
+        );
+      case 'fuelMeta': {
+        const v = await client.reads.getFuelDay(fuelRowOf(id).day);
+        return (
+          v.partial.flag !== null || v.note !== '' || v.hunger !== null || v.steps.count !== null
+        );
+      }
+      case 'fuelProfile': {
+        const p = await client.reads.getNutritionProfile();
+        return p.allergens.length > 0 || p.allergenNotes !== '' || p.dietNotes !== '';
+      }
       case 'task':
         return (await client.reads.getTask(id)) !== null;
     }
@@ -817,6 +841,21 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
         return true;
       case 'scopedToken':
         await client.writes.revokeScopedToken(id);
+        return true;
+      case 'fuelEntry':
+        await client.writes.deleteFoodEntry(id);
+        return true;
+      case 'fuelFood':
+        await client.writes.deleteFood(id);
+        return true;
+      case 'fuelTargets':
+        await client.writes.deleteNutritionTargets(id);
+        return true;
+      case 'fuelMeta':
+        await client.writes.clearFuelDay(id);
+        return true;
+      case 'fuelProfile':
+        await client.writes.blankFuelProfile(id);
         return true;
       case 'task':
         return safeDelete(client, id);
@@ -982,9 +1021,9 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
     const cats = (await api.reads.listCategories()).map((c) => c.id).filter((id) => !known.has(id));
     r.unrecorded.push(...cats.filter((id) => !categoryBaseline || categoryBaseline.has(id)));
     if (categoryBaseline) r.appeared.push(...cats.filter((id) => !categoryBaseline!.has(id)));
-    // And capture tokens (Settings › Capture's Make token): one minted by a path the recorder missed would stay
-    // live, opening the capture route, until someone revoked it by hand.
-    const toks = (await api.reads.listScopedTokens())
+    // And scoped tokens, every scope (Settings › Capture's and › Fuel's Make token): one minted by a path the
+    // recorder missed would stay live, opening its route, until someone revoked it by hand.
+    const toks = (await api.reads.listAllScopedTokens())
       .map((t) => t.id)
       .filter((id) => !known.has(id));
     r.unrecorded.push(...toks.filter((id) => !tokenBaseline || tokenBaseline.has(id)));
