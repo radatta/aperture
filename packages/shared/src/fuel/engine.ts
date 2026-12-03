@@ -34,7 +34,7 @@ import {
   searchFoodList,
 } from './foods';
 import { matchFood, parseFoodText } from './parse';
-import { BodyEngine } from './bodyEngine';
+import { BodyEngine, liveBody } from './bodyEngine';
 import type { BodyRows, BodyStore } from './bodyEngine';
 import type {
   ActivityInput,
@@ -86,6 +86,8 @@ export interface FuelStore extends BodyStore {
   // `consistent`: a strongly consistent read — every read in a write request, so a CAS retry and the view a
   // write answers both see the write.
   dayRows(day: string, consistent?: boolean): Promise<FuelDayRows>;
+  // A day's food and body rows from one read of the day collection (the day view).
+  dayWithBody(day: string, consistent?: boolean): Promise<{ rows: FuelDayRows; body: BodyRows }>;
   rangeRows(from: string, to: string, consistent?: boolean): Promise<FuelDayRows[]>; // only days with a row
   foods(consistent?: boolean): Promise<Food[]>; // tombstones included
   targets(consistent?: boolean): Promise<NutritionTargets[]>; // tombstones included
@@ -102,7 +104,7 @@ export interface FuelStore extends BodyStore {
   putTargetsIfAbsent(t: NutritionTargets): Promise<boolean>;
   replaceTargets(t: NutritionTargets, expectedUpdatedAt: number): Promise<boolean>;
   putProfile(p: NutritionProfile): Promise<void>;
-  all(): Promise<FoodExport>;
+  all(): Promise<FoodExport & BodyExport>; // one read of the day collection; body tombstones included
 }
 
 // The food rows as the store holds them; the export adds the body rows (FuelExport).
@@ -305,9 +307,8 @@ export class FuelEngine {
     const today = await this.today();
     const day = input.day ?? today;
     checkDay(day);
-    const [rows, body, targets] = await Promise.all([
-      this.store.dayRows(day, this.strong),
-      this.store.bodyRows(day, this.strong),
+    const [{ rows, body }, targets] = await Promise.all([
+      this.store.dayWithBody(day, this.strong),
       this.store.targets(this.strong),
     ]);
     return this.compose(rows, body, targets, today, !!input.stats);
@@ -411,9 +412,9 @@ export class FuelEngine {
   }
 
   async exportAll(): Promise<FuelExport> {
-    const [x, body] = await Promise.all([this.store.all(), this.body.exportBody()]);
+    const x = await this.store.all();
     return {
-      ...body,
+      ...liveBody(x),
       foods: live(x.foods),
       foodEntries: live(x.foodEntries),
       foodDays: x.foodDays.filter(metaSet),

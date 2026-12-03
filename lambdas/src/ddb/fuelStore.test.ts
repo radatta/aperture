@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CasBusyError } from './casRetry';
 import { ConditionFailedError, InMemoryDoc } from './DocClient';
 import { DynamoFuelStore } from './fuelStore';
+import { pk, sk } from './keys';
 import { liveWrites } from './writes';
 import type { Writes } from './writes';
 
@@ -106,13 +107,16 @@ describe('DynamoFuelStore — body rows beside the food rows', () => {
     expect(await s.replaceCheckin(d1, C(d1, 1), null)).toBe(true);
     expect(await s.putActivityIfAbsent(A(d1, 'A1', 1))).toBe(true);
     expect(await s.putActivityIfAbsent(A(d1, 'A1', 1))).toBe(false); // put-if-absent
+    expect(await s.putActivityIfAbsent(A(d1, 'A0', 2))).toBe(true);
+    // A suffix neither port knows is skipped by both.
+    await doc.put({ PK: pk('u1'), SK: `${sk.fuelDay(d1)}x`, day: d1 });
     expect(await s.replaceWeighIn(d2, W(d2, 73, 1, 1), null)).toBe(true); // a cleared day
 
     expect(await s.bodyRows(d1)).toEqual({
       day: d1,
       weighIn: W(d1, 74, 1),
       checkin: C(d1, 1),
-      activities: [A(d1, 'A1', 1)],
+      activities: [A(d1, 'A0', 2), A(d1, 'A1', 1)], // in key order
     });
     expect(await s.bodyRows('2026-01-07')).toEqual({
       day: '2026-01-07',
@@ -134,19 +138,40 @@ describe('DynamoFuelStore — body rows beside the food rows', () => {
       [d2, 1],
     ]);
     expect((await s.weighIns(d2, d2)).map((w) => w.day)).toEqual([d2]);
+    expect((await s.weighIns(d1, d1)).map((w) => w.day)).toEqual([d1]); // the upper bound holds
+    // The day view reads the day once, and parses both halves from it.
+    const before = doc.queries.length;
+    const both = await s.dayWithBody(d1);
+    expect(doc.queries.length - before).toBe(1);
+    expect(both).toEqual({ rows: await s.dayRows(d1), body: await s.bodyRows(d1) });
     expect(await s.weighIns('2026-01-07', '2026-01-09')).toEqual([]);
     const x = await s.bodyAll();
     expect(x.weighIns.map((w) => w.day)).toEqual([d1, d2]);
-    expect(x.bodyActivities.map((a) => a.id)).toEqual(['A1']);
+    expect(x.bodyActivities.map((a) => a.id)).toEqual(['A0', 'A1']);
     expect(x.bodyCheckins.map((c) => c.day)).toEqual([d1]);
-    expect(Object.keys(await s.all()).sort()).toEqual([
+    // The export reads the day collection once for both halves.
+    const q = doc.queries.length;
+    const all = await s.all();
+    expect(doc.queries.filter((x, i) => i >= q && x.prefix === sk.fuelDaysPrefix())).toHaveLength(
+      1,
+    );
+    expect(Object.keys(all).sort()).toEqual([
+      'bodyActivities',
+      'bodyCheckins',
       'foodDays',
       'foodEntries',
       'foods',
       'nutritionProfile',
       'nutritionTargets',
       'stepsDays',
+      'weighIns',
     ]);
+    expect({
+      weighIns: all.weighIns,
+      bodyActivities: all.bodyActivities,
+      bodyCheckins: all.bodyCheckins,
+    }).toEqual(x);
+    expect(all.foodDays.map((m) => m.day)).toEqual([d1]);
   });
 
   it('a stale updatedAt loses each compare-and-set, and the row keeps the winner', async () => {

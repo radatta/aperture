@@ -209,6 +209,34 @@ describe('createApiClient', () => {
     ]);
   });
 
+  it('Fuel body: a client-minted activity id is recorded before the call; edits and reads send their args', async () => {
+    const ledger = memLedger();
+    const view = { view: { day: '2026-01-05' }, created: [], warnings: [] };
+    const fetch = vi.fn<FetchLike>(async (url) => {
+      const m = url.split('/').pop()!;
+      if (m === 'logActivity') return reply(503, { error: 'lost' }); // the answer never arrives
+      return reply(200, m === 'listWeights' ? { points: [] } : view);
+    });
+    const api = createApiClient({ fetch, token: () => 't', ledger, run: 'r1' });
+    await expect(
+      api.writes.logActivity({ id: 'A1', day: '2026-01-05', kind: 'walk', minutes: 30 }),
+    ).rejects.toThrow();
+    expect(ledger.entries.filter((e) => e.op === 'created').map((e) => e.id)).toEqual([
+      'fuel-activity:2026-01-05:A1',
+    ]);
+    const args = () => JSON.parse(fetch.mock.lastCall![1].body as string).args as unknown[];
+    await api.writes.updateActivity('fuel-activity:2026-01-05:A1', { minutes: 45 });
+    expect([fetch.mock.lastCall![0].split('/').pop(), args()]).toEqual([
+      'updateActivity',
+      ['2026-01-05', 'A1', { minutes: 45 }],
+    ]);
+    await api.reads.listWeights('2026-01-01', '2026-01-09');
+    expect([fetch.mock.lastCall![0].split('/').pop(), args()]).toEqual([
+      'listWeights',
+      [{ from: '2026-01-01', to: '2026-01-09' }],
+    ]);
+  });
+
   it('exposes exactly the declared reads and writes', () => {
     const api = createApiClient({
       fetch: vi.fn(),

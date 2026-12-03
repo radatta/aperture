@@ -29,6 +29,7 @@ import {
   type DevActivity,
   type DevFood,
   type DevFuelDay,
+  type DevCheckin,
   type DevWeighIn,
   type DevTargets,
   type DevCategory,
@@ -143,8 +144,10 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
     targets: new Set<string>(),
     notes: new Map<string, string>(),
     allergens: [] as string[],
+    activityNote: '',
     activities: new Set<string>(), // `day:id`
-    weighed: new Set<string>(), // days with a weigh-in (or a check-in: one body row a day here)
+    weighed: new Set<string>(), // days with a weigh-in
+    checkedIn: new Set<string>(), // days with a check-in
     removed: [] as string[],
   };
   const unused = async (): Promise<never> => {
@@ -168,7 +171,7 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
       weighIn: fuel.weighed.has(day)
         ? { day, kg: 74, context: '', deletedAt: null }
         : (null as DevWeighIn | null),
-      checkin: null,
+      checkin: fuel.checkedIn.has(day) ? ({ day, energy: 3 } as DevCheckin) : null,
       activities: [...fuel.activities]
         .filter((k) => k.startsWith(`${day}:`))
         .map((k) => ({ id: k.slice(day.length + 1) }) as DevActivity),
@@ -474,6 +477,7 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
         allergens: fuel.allergens,
         allergenNotes: '',
         dietNotes: '',
+        activityNote: fuel.activityNote,
       }),
       listWeights: unused,
       getPushStatus: async () => ({
@@ -694,7 +698,9 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
       },
       clearFuelBody: async (id) => {
         fuel.removed.push(id);
-        fuel.weighed.delete(id.slice(id.lastIndexOf(':') + 1));
+        const day = id.slice(id.lastIndexOf(':') + 1);
+        fuel.weighed.delete(day);
+        fuel.checkedIn.delete(day);
       },
       deleteFoodEntry: async (id) => {
         fuel.removed.push(id);
@@ -716,6 +722,7 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
       blankFuelProfile: async (id) => {
         fuel.removed.push(id);
         fuel.allergens = [];
+        fuel.activityNote = '';
       },
       captureRaw: async () => {
         throw new Error('unused');
@@ -2033,6 +2040,25 @@ describe('runPipeline', () => {
     expect([...w.fuel.activities]).toEqual(['2026-01-05:THEIRS_A']);
     expect([...w.fuel.weighed]).toEqual(['2026-01-07']);
     expect(w.deleted).toEqual([]); // never through the task methods
+    expect(r.status).toBe('PASS');
+  });
+
+  // Each read-back clause on its own: a profile dirty only by its activity note, a day whose only body row is a
+  // check-in. A read-back that missed either would report the row gone and leave it on the test user.
+  it('cleans a profile dirty only by its activity note, and a day holding only a check-in', async () => {
+    const w = world();
+    const ledger = memLedger();
+    const sc = scenario(async (x) => {
+      const rec = (id: string) =>
+        ledger.append({ run: 'run1', op: 'created', id, via: FUEL_VIA.api });
+      x.fuel.activityNote = 'synthetic note';
+      x.fuel.checkedIn.add('2026-01-06');
+      rec(fuelBodyId('run1', '2026-01-06'));
+      rec(fuelProfileId('run1'));
+    })(w);
+    const r = await runPipeline(deps(w, [sc], ledger));
+    expect(w.fuel.removed.sort()).toEqual(['fuel-body:run1:2026-01-06', 'fuel-profile:run1']);
+    expect([w.fuel.activityNote, w.fuel.checkedIn.size]).toEqual(['', 0]);
     expect(r.status).toBe('PASS');
   });
 
