@@ -1,6 +1,6 @@
 // Fuel's body rows on dev (docs/areas/fuel/body.md): the night check-in on Home's Fuel card, weigh-ins and
 // activities through the API and the test user's Claude. Two ledger kinds (api/core.ts): an activity from the
-// answer's `created` (`fuel-activity:<day>:<id>`, deleted by id), and a day's check-in and weigh-in
+// answer's `created`, or before the call for a client-sent id (`fuel-activity:<day>:<id>`, deleted by id), and a day's check-in and weigh-in
 // (`fuel-body:<run>:<day>`, recorded before the first write that touches the day, the browser's taps included,
 // and emptied at cleanup). The profile's activity note is the existing `fuel-profile:<run>`. Every number is
 // synthetic: weights in the 70s, round minutes, a note carrying the run's nonce.

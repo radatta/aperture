@@ -115,14 +115,15 @@ function NightFuel({ view }: { view: FuelDayView }) {
     hhmm: hhmmOfEpoch(now),
     dayStartHour: settings?.dayStartHour ?? 4,
   });
-  // An answer unmounts the ask and the button pressed: focus moves on to the check-in — unless the user
-  // already moved it somewhere else while the save was in flight.
+  // An answer unmounts the ask: focus anywhere in it moves on to the check-in. Focus the user already moved
+  // out of the ask while the save was in flight stays where they put it.
+  const askRef = useRef<HTMLDivElement>(null);
   const checkinRef = useRef<HTMLDivElement>(null);
   const answer = async (partial: boolean) => {
-    const pressed = document.activeElement;
     await setDay.mutateAsync({ partial });
     const at = document.activeElement;
-    if (at === pressed || at === document.body || !at?.isConnected) checkinRef.current?.focus();
+    if (!at || at === document.body || !at.isConnected || askRef.current?.contains(at))
+      checkinRef.current?.focus();
   };
   return (
     <div className="mt-2 flex flex-col gap-3">
@@ -132,7 +133,11 @@ function NightFuel({ view }: { view: FuelDayView }) {
           <StatusPill status={view.status} />
         </div>
       )}
-      {ask && <PartialAsk onAnswer={answer} />}
+      {ask && (
+        <div ref={askRef}>
+          <PartialAsk onAnswer={answer} />
+        </div>
+      )}
       <div ref={checkinRef} tabIndex={-1} className="outline-none">
         <CheckinForm checkin={bodyOf(view).checkin} onPatch={(p) => setCheckin.mutateAsync(p)} />
       </div>

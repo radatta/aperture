@@ -3,7 +3,7 @@
 // read back off a day view — under a kind-prefixed id (core.ts FUEL_VIA): an entry with its day, a food, a
 // targets version. A day's flags/note/steps and the profile have no id: `fuel-meta:<run>:<day>` and
 // `fuel-profile:<run>` are recorded before the first write that touches them, and cleanup blanks them. The body
-// rows likewise: an activity from `created` (`fuel-activity:<day>:<id>`), a day's check-in and weigh-in
+// rows likewise: an activity from `created` (`fuel-activity:<day>:<id>`; one whose id the client sends is recorded before the call), a day's check-in and weigh-in
 // recorded first (`fuel-body:<run>:<day>`) and emptied at cleanup.
 import { AUTH_HEADER, assertDevOrigin, targetOrigin } from '../config';
 import { pendingIds } from '../ledger';
@@ -292,7 +292,7 @@ export function fuelWrites(c: Core) {
       await call<DevNutritionProfile>('setNutritionProfile', [BLANK_FUEL_PROFILE]);
     },
     // The body rows (docs/areas/fuel/body.md). A day's check-in and weigh-in are recorded first and emptied at
-    // cleanup; an activity is ledgered from the answer's `created`. Every write names its day: an omitted one is
+    // cleanup; an activity is ledgered from the answer's `created`, or before the call when the client sends its id. Every write names its day: an omitted one is
     // the server's today, which the recorded id couldn't name.
     recordFuelBody: (day: string) => recordOnce(fuelBodyId(run, day), `fuel body ${day}`),
     setCheckin: async (day: string, patch: Record<string, unknown>) => {
