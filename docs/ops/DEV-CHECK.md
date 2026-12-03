@@ -426,7 +426,7 @@ the answer, deleted), and, with no id of their own, a slot change (`coach-slot:<
 floor (`coach-floor:<run>:<day>`, turned off) and the focus override (`coach-focus:<run>`, cleared) — each recorded
 before its call; a past day's slot change or floor reads as gone. Fuel's seven kinds are told apart by id prefix, not `via`
 (`ledgerKind`): an entry (`fuel-entry:<day>:<id>`), a food (`fuel-food:<id>`) and a targets version
-(`fuel-targets:<id>`) and a body activity (`fuel-activity:<day>:<id>`), each from its answer's `created` and deleted; and, with no id of their own, a day's flag,
+(`fuel-targets:<id>`) and a body activity (`fuel-activity:<day>:<id>`), each from its answer's `created` and deleted (an activity whose id the client sends is recorded before the call); and, with no id of their own, a day's flag,
 note and steps (`fuel-meta:<run>:<day>`), a day's check-in and weigh-in (`fuel-body:<run>:<day>`) and the profile (`fuel-profile:<run>`), recorded before the first write
 and blanked at cleanup — an overwrite, not a delete, so dev's TTL never removes those rows (a few a run;
 negligible). The one exception: a cleared weigh-in is a `deletedAt` tombstone, which dev stamps and TTL removes;

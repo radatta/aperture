@@ -145,13 +145,12 @@ describe('DynamoFuelStore — body rows beside the food rows', () => {
     expect(doc.queries.length - before).toBe(1);
     expect(both).toEqual({ rows: await s.dayRows(d1), body: await s.bodyRows(d1) });
     expect(await s.weighIns('2026-01-07', '2026-01-09')).toEqual([]);
-    const x = await s.bodyAll();
-    expect(x.weighIns.map((w) => w.day)).toEqual([d1, d2]);
-    expect(x.bodyActivities.map((a) => a.id)).toEqual(['A0', 'A1']);
-    expect(x.bodyCheckins.map((c) => c.day)).toEqual([d1]);
     // The export reads the day collection once for both halves.
     const q = doc.queries.length;
     const all = await s.all();
+    expect(all.weighIns.map((w) => w.day)).toEqual([d1, d2]);
+    expect(all.bodyActivities.map((a) => a.id)).toEqual(['A0', 'A1']);
+    expect(all.bodyCheckins.map((c) => c.day)).toEqual([d1]);
     expect(doc.queries.filter((x, i) => i >= q && x.prefix === sk.fuelDaysPrefix())).toHaveLength(
       1,
     );
@@ -166,11 +165,6 @@ describe('DynamoFuelStore — body rows beside the food rows', () => {
       'stepsDays',
       'weighIns',
     ]);
-    expect({
-      weighIns: all.weighIns,
-      bodyActivities: all.bodyActivities,
-      bodyCheckins: all.bodyCheckins,
-    }).toEqual(x);
     expect(all.foodDays.map((m) => m.day)).toEqual([d1]);
   });
 

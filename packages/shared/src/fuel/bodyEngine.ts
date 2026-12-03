@@ -58,7 +58,6 @@ export interface BodyStore {
   replaceWeighIn(day: string, next: WeighIn, expectedUpdatedAt: number | null): Promise<boolean>;
   putActivityIfAbsent(a: Activity): Promise<boolean>;
   replaceActivity(a: Activity, expectedUpdatedAt: number): Promise<boolean>;
-  bodyAll(): Promise<BodyExport>;
 }
 
 export interface BodyDeps<V> {
@@ -74,7 +73,8 @@ export interface BodyDeps<V> {
   activityNote(): Promise<string>; // the profile's note: what movement the user is cleared for
 }
 
-// The export's body rows: no weigh-in tombstone, deleted activity or emptied check-in.
+// The export's body rows (FuelStore.all reads them with the food rows): no weigh-in tombstone, deleted
+// activity or emptied check-in.
 export const liveBody = (x: BodyExport): BodyExport => ({
   weighIns: liveWeighIns(x.weighIns),
   bodyActivities: x.bodyActivities.filter((a) => a.deletedAt == null),
@@ -130,10 +130,6 @@ export class BodyEngine<V> {
       from,
       to,
     );
-  }
-
-  async exportBody(): Promise<BodyExport> {
-    return liveBody(await this.d.store.bodyAll());
   }
 
   // --- check-in --------------------------------------------------------------

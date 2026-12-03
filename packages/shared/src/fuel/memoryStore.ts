@@ -64,9 +64,6 @@ export class MemoryFuelStore implements FuelStore {
   replaceActivity(a: Activity, expectedUpdatedAt: number) {
     return this.body.replaceActivity(a, expectedUpdatedAt);
   }
-  bodyAll() {
-    return this.body.bodyAll();
-  }
 
   private rows(day: string): FuelDayRows {
     const t = this.t();

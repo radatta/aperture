@@ -3,17 +3,15 @@ import { USER_TIME_ZONE } from '../dates';
 import { createUlid } from '../ulid';
 import { bodyContract } from './bodyContract';
 import type { BodyApi } from './bodyContract';
-import { BodyEngine } from './bodyEngine';
+import { BodyEngine, liveBody } from './bodyEngine';
 import { emptyBodyTables, MemoryBodyStore } from './bodyMemoryStore';
 import type { BodyDayView } from './bodyTypes';
 
-// The body contract on the engine alone, before it is wired into FuelEngine and the two clients
-// (contractTests.ts runs the same suite on the stub and the Lambda once it is).
+// The body contract on the engine alone (contractTests.ts runs the same suite on the stub and the Lambda).
 describe('body engine — contract on the memory store', () => {
   let clock = 0;
   let api: BodyApi;
   let tables = emptyBodyTables();
-  let eng: BodyEngine<{ day: string; body: BodyDayView }>;
   beforeEach(() => {
     clock = 1_700_000_000_000;
     tables = emptyBodyTables();
@@ -38,7 +36,6 @@ describe('body engine — contract on the memory store', () => {
       view,
       activityNote: async () => note,
     });
-    eng = engine;
     api = {
       getFuelDay: async (input = {}) => view(input.day!),
       setNutritionProfile: async (p) => {
@@ -76,7 +73,7 @@ describe('body engine — contract on the memory store', () => {
     expect(tables.weighIns).toEqual([
       expect.objectContaining({ kg: 74, deletedAt: expect.any(Number) }),
     ]);
-    expect(await eng.exportBody()).toEqual({ weighIns: [], bodyActivities: [], bodyCheckins: [] });
+    expect(liveBody(tables)).toEqual({ weighIns: [], bodyActivities: [], bodyCheckins: [] });
     // A new weigh-in on the cleared day revives the row and replaces nothing.
     const back = await api.setWeighIn('2026-08-20', { kg: 75 });
     expect(back.replaced).toBeNull();

@@ -246,6 +246,22 @@ describe('fuel MCP tools (T27)', () => {
     expect(days).toEqual([]);
   });
 
+  // The engine's read sites, not only the store's methods: a day view and the export each read the day
+  // collection once, food and body rows together.
+  it('a day view and the export each Query the day collection once', async () => {
+    await setup.setWeighIn('2026-08-20', { kg: 74 });
+    const fuelDayQueries = (from: number) =>
+      doc.queries.slice(from).filter((q) => q.prefix.startsWith('fuel#d#')).length;
+    let n = doc.queries.length;
+    const v = await setup.getFuelDay({ day: '2026-08-20' });
+    expect(v.body?.weighIn?.kg).toBe(74);
+    expect(fuelDayQueries(n)).toBe(1);
+    n = doc.queries.length;
+    const x = await setup.exportData();
+    expect(x.weighIns.map((w) => w.kg)).toEqual([74]);
+    expect(fuelDayQueries(n)).toBe(1);
+  });
+
   it('bad arguments are param errors before any write', async () => {
     await expect(call('log_food', { items: [] })).rejects.toBeInstanceOf(RpcParamError);
     await expect(call('log_food', { items: [{ name: 'x' }], when: 'now' })).rejects.toThrow(
