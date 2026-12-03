@@ -41,8 +41,23 @@ const SOCKET_NAMES = ['socket.socket', 'fsockopen', 'system.net.sockets', 'ruby 
 const QUAD = /(?:^|\s)[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?:\s|$)/u;
 const HOSTPORT = /[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+:[0-9]{1,5}/u;
 const DEVNET = re(`/dev/(?:tcp|udp)/[^ \\t\\n\\r\\f\\v"';|&<>()]`);
-const NC = re(`${TOK}nc${NSP}*\\s[^;|&\\n]*-e`);
 const NCTOK = re(`${TOK}nc${NSP}*\\s`);
+const NCTOK_G = re(`${TOK}nc${NSP}*\\s`, 'gu');
+const NC_STOP = /[;|&\n]/g;
+// `nc\S*\s[^;|&\n]*-e`: each nc token's window runs to the next separator, and a token inside a window already
+// read adds nothing, so each stretch is read once (linear, never a backtrack from every nc token).
+function ncExec(s: string): boolean {
+  let done = -1;
+  for (const m of s.matchAll(NCTOK_G)) {
+    const end = m.index + m[0].length;
+    if (end <= done) continue;
+    NC_STOP.lastIndex = end;
+    const stop = NC_STOP.exec(s)?.index ?? s.length;
+    for (let i = end; i < stop - 1; i++) if (s[i] === '-' && s[i + 1] === 'e') return true;
+    done = stop;
+  }
+  return false;
+}
 const GLUED_E = /[\p{L}\p{N}]-e/u;
 const NODE = re(`${TOK}node (?:-e|-p|--eval|--print)`);
 const NODE_MODULE = /child_process/; // a regex literal: no quoted module name in this file
@@ -155,7 +170,7 @@ export function coiDeny(command: string): string | undefined {
     .replaceAll('/dev/udp/127.0.0.1/', '');
   if (DEVNET.test(t)) return 'a network device path';
   const s = lc.replaceAll('\\\n', ' ');
-  if (NC.test(s) || (NCTOK.test(s) && GLUED_E.test(s))) return 'netcat exec';
+  if (ncExec(s) || (NCTOK.test(s) && GLUED_E.test(s))) return 'netcat exec';
   if (NODE.test(lc) && NODE_MODULE.test(lc) && lc.includes('net')) return 'node exec';
   if (lc.includes('/curl') || lc.includes('/wget')) return 'a slash before curl or wget';
   const load = searchLoad(command);
@@ -164,10 +179,13 @@ export function coiDeny(command: string): string | undefined {
 
 // ---- gh-safety-guard.sh ----
 
-// The guards' [[:space:]] under C.UTF-8 is ASCII whitespace: JS \s also takes U+00A0 and friends, which would end
-// an option value early and miss a verb the guard sees.
-const S = String.raw`[ \t\n\r\f\v]`;
-const ARG = String.raw`(?:[^ \t\n\r\f\v"']+|"[^"]*"|'[^']*')`;
+// [[:space:]] as glibc reads it under C.UTF-8: ASCII whitespace and the Unicode spaces, never the no-break ones
+// (U+00A0, U+2007, U+202F), which JS \s takes: those would end an option value early and miss a verb the guard sees.
+const SPACE = String.raw` \t\n\r\f\v\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000`;
+const S = `[${SPACE}]`;
+// One shell word as precommit-guard's WORD reads it: unquoted characters, backslash escapes and quoted strings, glued.
+// Each alternative starts on a different character, so the sticky greedy match is the one end a space can follow.
+const ARG = String.raw`(?:[^${SPACE}'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+`;
 // One git global option, tried sticky at an offset just past its whitespace; the last is any dash word, as
 // precommit-guard's GITOPTS takes one.
 const OPTS = [
@@ -240,25 +258,30 @@ const BOT_PUSH = /(?:bot|cli\.ts)\s+push\b/;
 const TARGET = /[\s:/+"'](?:main|master|dev)(?:[^A-Za-z0-9_./-]|$)/;
 const BOT_FORCE = /\s(?:-f|--force|--force-with-lease)\b/;
 // `s` on every `.*`: grep's . crosses \r, U+2028 and U+2029 inside a line, JS's doesn't without it
-const PR_MERGE = /\bgh\s+pr\s+(?:merge|review)\b|\bgh\s+api\b.*pulls\/[0-9]+\/(?:merge|reviews)\b/s;
+const PR_CMD = /\bgh\s+pr\s+(?:merge|review)\b/;
 const SECRETS = /(?:^|[^A-Za-z0-9_])\.secret/iu;
 const LS_ONLY = /^[ \t\n\r\f\v]*(?:ls|stat)[ \t\n\r\f\v][^;&|<>`$()\n]*$/;
 const FORCE = /(?:-f\b|--force\b|--force-with-lease\b|\+[^ \t\n\r\f\v])/y;
 const DELETE = /(?:--delete\b|-d\b|:[^ \t\n\r\f\v])/y;
 const ALL = /--(?:all|mirror|branches)\b/y;
-// `\bgit\s.*X` as one forward search from the first `git `: never a backtrack from every git word
-const GIT_SP = /\bgit\s/;
-const afterGit = (line: string, x: RegExp) => {
-  const g = GIT_SP.exec(line);
-  if (!g) return false;
-  x.lastIndex = g.index + 3;
+// `A.*X` (grep's . crosses \r, U+2028 and U+2029 in a line) as one forward search from A's first match: never a
+// backtrack from every A. X carries `g` so the search starts there.
+const after = (line: string, a: RegExp, x: RegExp) => {
+  const m = a.exec(line);
+  if (!m) return false;
+  x.lastIndex = m.index + m[0].length;
   return x.test(line);
 };
+const GIT_SP = /\bgit\s/;
 const GIT_DIR = /--(?:git-dir|work-tree)\b/g;
-// gh-safety cds into a -C dir to read its branch, and denies when it can't: only `.` is sure to be enterable
-const DASH_C = /(?<=\s)-C\s+(?!\.(?:\s|$))/g;
+// gh-safety cds into a -C dir to read its branch, and denies when it can't: only `.` is sure to be enterable. Its
+// grep finds a -C anywhere in the push text, an option value's included.
+const DASH_C = /-C\s+(?!\.(?:\s|$))/g;
+const GH_API = /\bgh\s+api\b/;
+const PR_API = /pulls\/[0-9]+\/(?:merge|reviews)\b/g;
 const GH_AUTH = /\bgh\s+auth\s+(?:login|refresh|token|setup-git)\b/;
-const RAW_API = /(?:curl|wget)\s.*api\.github\.com/s;
+const HTTP_TOOL = /(?:curl|wget)\s/;
+const GH_HOST = /api\.github\.com/g;
 
 // The class of a deny gh-safety-guard.sh gives on this command's text alone, else undefined.
 export function ghSafetyDeny(command: string): string | undefined {
@@ -274,7 +297,7 @@ export function ghSafetyDeny(command: string): string | undefined {
     if (BOT_PUSH.test(args) && TARGET.test(args)) return 'a bot push to a deploy branch';
     if (BOT_FORCE.test(args)) return 'a bot force flag';
   }
-  if (any(PR_MERGE)) return 'a PR merge or review';
+  if (any(PR_CMD) || lines.some((l) => after(l, GH_API, PR_API))) return 'a PR merge or review';
   if (any(SECRETS) && !LS_ONLY.test(command)) return 'the secrets dir';
   const pushes = lines.map((l) => [l, verbEnds(l, VERB.push)] as const).filter(([, e]) => e.length);
   const tail = (x: RegExp) => pushes.some(([l, e]) => afterPush(l, e, x));
@@ -282,12 +305,13 @@ export function ghSafetyDeny(command: string): string | undefined {
   if (tail(DELETE)) return 'a push delete';
   if (tail(ALL)) return 'an every-branch push';
   if (pushes.length) {
-    if (lines.some((l) => afterGit(l, GIT_DIR))) return 'a push behind --git-dir or --work-tree';
+    if (lines.some((l) => after(l, GIT_SP, GIT_DIR)))
+      return 'a push behind --git-dir or --work-tree';
     if (any(TARGET)) return 'a push to a deploy branch';
-    if (pushes.some(([l]) => afterGit(l, DASH_C))) return 'a push behind git -C';
+    if (pushes.some(([l]) => after(l, GIT_SP, DASH_C))) return 'a push behind git -C';
   }
   if (any(GH_AUTH)) return 'a gh auth verb';
-  if (any(RAW_API)) return 'raw HTTP to the GitHub API';
+  if (lines.some((l) => after(l, HTTP_TOOL, GH_HOST))) return 'raw HTTP to the GitHub API';
   return undefined;
 }
 

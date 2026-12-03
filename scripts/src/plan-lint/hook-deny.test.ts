@@ -11,9 +11,11 @@ const hooks = join(root, '.claude/hooks');
 
 type Case = { expect: string; cmd: string; reason?: string; branch?: string; at: string };
 
-// run-fixtures.py's one placeholder; any other {NAME} fails loudly, never compares an unexpanded command.
+// run-fixtures.py's placeholders these files use; ID_NAME gets a synthetic word, since only the commit gate's shape
+// is compared. Any other {NAME} fails loudly, never compares an unexpanded command.
 const PLACEHOLDERS: Record<string, string> = {
   PAD_200K: Array(16000).fill('padding line').join('\n'),
+  ID_NAME: 'Someone',
 };
 
 function load(name: string): Case[] {
@@ -92,12 +94,17 @@ describe('hookDeny', () => {
     expect(ghSafetyDeny('git -C docs push origin x')).toBe('a push behind git -C');
     expect(ghSafetyDeny('git -C . push origin x')).toBeUndefined();
     expect(ghSafetyDeny('git -C docs status')).toBeUndefined();
+    // the guard's grep finds a -C inside an option value too
+    expect(ghSafetyDeny('git -c x=a-C push y')).toBe('a push behind git -C');
   });
 
   it('reads whitespace and . as the guards do under C.UTF-8', () => {
     // U+00A0 is no [[:space:]] for glibc: the -C value runs on through it, and the force flag is still seen
     const force = ['--', 'force'].join('');
     expect(ghSafetyDeny(`git -C a\u00a0b push ${force} origin x`)).toBe('a force push');
+    // glibc's [[:space:]] takes U+2000, U+3000 and U+2028: a verb past one is still seen
+    expect(ghSafetyDeny(`git\u2000push ${force} origin x`)).toBe('a force push');
+    expect(precommitDeny(`git\u3000${['com', 'mit'].join('')}`)).toBe('a git commit shape');
     // grep's . crosses U+2028 inside a line
     expect(ghSafetyDeny('curl x\u2028api.github.com/r')).toBe('raw HTTP to the GitHub API');
     expect(ghSafetyDeny('gh api x\u2028pulls/1/merge')).toBe('a PR merge or review');
@@ -116,6 +123,10 @@ describe('hookDeny', () => {
     const pushes = Array(4000).fill('git push x').join(' ');
     expect(ghSafetyDeny(pushes)).toBeUndefined();
     expect(ghSafetyDeny(`${pushes} ${['--', 'force'].join('')}`)).toBe('a force push');
+    // and the `A.*X` arms search forward once, from the first A
+    expect(ghSafetyDeny(Array(4000).fill('gh api x').join(' '))).toBeUndefined();
+    expect(ghSafetyDeny(Array(4000).fill('curl x').join(' '))).toBeUndefined();
+    expect(coiDeny(Array(4000).fill('nc x').join(' '))).toBeUndefined();
     expect(performance.now() - t).toBeLessThan(1000);
   });
 });
@@ -124,10 +135,35 @@ describe('hookDeny', () => {
 // refuses whatever its gate admits.
 describe('precommitDeny', () => {
   const verb = ['com', 'mit'].join('');
+
+  // The gate transcribed from precommit-guard.sh (WORD, GITOPTS, then [[:space:]]+commit, grep per line of FLAT) as
+  // an oracle: a fixture command's few hundred bytes keep its backtracking cheap.
+  const SP = String.raw`[ \t\n\r\f\v\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]`;
+  const WORD = String.raw`(?:[^ \t\n\r\f\v\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+`;
+  const OPT = String.raw`(?:-[Cc]|--git-dir|--work-tree|--namespace|--config-env)`;
+  const GATE = new RegExp(`git(?:${SP}+(?:${OPT}${SP}+${WORD}|-${WORD}))*${SP}+${verb}`, 'u');
+  const admits = (cmd: string) =>
+    cmd
+      .replaceAll('\\\n', ' ')
+      .split('\n')
+      .some((l) => GATE.test(l));
+
+  it('refuses exactly what the gate admits, on the guard’s own fixtures', () => {
+    const all = load('precommit-fixtures.jsonl');
+    const wrong = all.filter((c) => !!precommitDeny(c.cmd) !== admits(c.cmd)).map((c) => c.at);
+    expect(wrong).toEqual([]);
+    expect(all.filter((c) => admits(c.cmd)).length).toBeGreaterThanOrEqual(80);
+  });
+
   it.each([
     `git grep -n -e 'git ${verb}' -e 'HOME=' -- docs`,
     `git -C x ${verb}`,
     `git -c 'user.name=A B' --no-pager ${verb}`,
+    `git -c user.name="A B" ${verb}`,
+    `git -c user.name=A\\ B ${verb}`,
+    `git -c "a\\"b c" ${verb}`,
+    `git -c"a b" ${verb}`,
+    `git -c 'a b'c ${verb}`,
     `legit ${verb}s`,
     `git -C x \\\n${verb}`,
   ])('admits case %#, as the gate does', (cmd) =>
