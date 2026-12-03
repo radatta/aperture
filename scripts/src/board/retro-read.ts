@@ -14,6 +14,7 @@ import {
 import { dirname, join, resolve } from 'node:path';
 import { boardDir } from '../bot/lock-cache.ts';
 import { OPEN_WAIT_MS } from '../bot/lock-events.ts';
+import { TTL_MS } from '../bot/lock.ts';
 import { paceLimitsOf } from '../lane/pace.ts';
 import { isVoid, parseLedger, type EstRow } from '../usage/ledger.ts';
 import { parseMeter, type MeterRow } from '../usage/meter.ts';
@@ -154,6 +155,7 @@ export function collect(dirs: Dirs, w: Win, gh: Gh | null): Inputs {
     ctx: series(hist, 'ctx', w, skipped),
     paceLimits: paceLimitsOf(limits),
     openWaitMs: OPEN_WAIT_MS,
+    lockTtlMs: TTL_MS,
     hardPct: typeof hard === 'number' && hard > 0 ? hard : 60,
     phases: parsePhaseLog(read(join(dirs.usage, 'phase-log.jsonl')) ?? ''),
     asks: q.data ? (q.data.asks ?? []) : null,
@@ -190,7 +192,11 @@ export function runRetro(flags: Record<string, string>, now: Date, board: string
     writeFileSync(tmp, r.report);
     renameSync(tmp, path);
   } catch (e) {
-    rmSync(tmp, { force: true });
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+      // the write's own error is the one to report
+    }
     throw e;
   }
   return r.summary.join('\n');

@@ -110,6 +110,7 @@ export type Inputs = {
   ctx: unknown[];
   paceLimits: PaceLimits;
   openWaitMs: number; // bot/lock-events.ts OPEN_WAIT_MS: a wait with no row this long is abandoned
+  lockTtlMs: number; // bot/lock.ts TTL_MS: a hold with no release row reads busy this long, then unreleased
   hardPct: number;
   phases: PhaseLogRow[];
   asks: Ask[] | null; // null: queue.json missing or unreadable
@@ -393,109 +394,209 @@ export function pace(i: Inputs): Section {
   return s;
 }
 
-// M5: dev slots. busy = the union of holds; idle split by who could have used it.
-export function devSlots(i: Inputs): Section {
-  const s = sec('dev', 'Dev slots (events, kind devlock; phase log)');
-  const ev = (i.events as Record<string, unknown>[])
+// M5: dev slots. Waits: every devlock row is a span of its branch's waiting, unioned per branch, so no sequence of
+// rows counts one span twice. The spans mirror bot/lock-events.ts's own rule (a wait stays open OPEN_WAIT_MS past its
+// last row, judged for a wait-end as of its own `lock wait`'s start); retro-read.test.ts pins them to the writer.
+export type Wait = { iv: Iv; taken: boolean };
+type Span = { a: number; b: number; taken: boolean };
+const devRows = (i: Inputs) =>
+  (i.events as Record<string, unknown>[])
     .filter((e) => e?.kind === 'devlock' && Number.isFinite(time(e.t)))
-    .sort((a, b) => time(a.t) - time(b.t));
-  const holds = new Map<string, Iv[]>();
-  const waits: Iv[] = [];
-  const openHolds: Iv[] = [];
-  const openWaits: Iv[] = [];
-  // a wait still open: the first wait-start of a branch with no take after it; wait-end rows keep it alive
-  const pending = new Map<string, { from: number; last: number }>();
-  const close = (b: string, end = i.w.until) => {
-    const p = pending.get(b)!;
-    openWaits.push([p.from, Math.min(p.last + i.openWaitMs, end)]);
-    pending.delete(b);
-  };
-  ev.forEach((e, k) => {
+    .sort((a, b) => time(a.t) - time(b.t)); // stable: rows of one second keep their file order
+const holdStart = (e: Record<string, unknown>) =>
+  Number.isFinite(time(e.takenAt)) ? time(e.takenAt) : time(e.t);
+const holdKey = (e: Record<string, unknown>, start: number) =>
+  `${String(e.slot)}\t${String(e.branch)}\t${start}`;
+
+export function waitsOf(rows: Record<string, unknown>[], openWaitMs: number): Map<string, Wait[]> {
+  const by = new Map<string, Span[]>();
+  const seen = new Set<string>();
+  for (const e of rows) {
     const t = time(e.t);
     const br = String(e.branch);
-    if (e.action === 'wait-start' || e.action === 'wait-end') {
-      const p = pending.get(br);
-      if (p && t - p.last > i.openWaitMs) close(br); // abandoned before this row
-      const q = pending.get(br);
-      if (q) q.last = t;
-      else if (e.action === 'wait-start') pending.set(br, { from: t, last: t });
-      return;
+    const l = by.get(br) ?? [];
+    by.set(br, l);
+    if (e.action === 'wait-start') l.push({ a: t, b: t + openWaitMs, taken: false });
+    else if (e.action === 'wait-end')
+      l.push({ a: num(e.waitedSec) ? t - e.waitedSec * 1000 : t, b: t + openWaitMs, taken: false });
+    else if (e.action === 'acquired' && typeof e.slot === 'string') {
+      const end = holdStart(e);
+      const k = holdKey(e, end);
+      if (seen.has(k)) continue; // a repeat of a hold's row acts once
+      seen.add(k);
+      // the branch's untaken spans still open at the hold's start end there; one begun at or after it is dropped
+      for (let j = l.length - 1; j >= 0; j--) {
+        const x = l[j]!;
+        if (x.taken) continue;
+        if (x.a >= end) l.splice(j, 1);
+        else if (end <= x.b) Object.assign(x, { b: end, taken: true });
+      }
+      const wf = time(e.waitFrom);
+      const from = Number.isFinite(wf)
+        ? wf
+        : num(e.waitSec) && e.waitSec > 0
+          ? t - e.waitSec * 1000
+          : NaN;
+      if (from < end) l.push({ a: from, b: end, taken: true });
     }
-    if (e.action !== 'acquired' || typeof e.slot !== 'string') return;
-    // a take's waitFrom/waitSec already spans its open wait (lock-events.ts reads the start back the same way)
-    if (pending.has(br) && !(num(e.waitSec) && e.waitSec > 0)) close(br, t);
-    pending.delete(br);
-    const slot = e.slot;
-    const from = time(e.takenAt) || t;
-    if (!Number.isFinite(from)) return;
-    const wf = time(e.waitFrom);
-    if (Number.isFinite(wf) && wf < from) waits.push([wf, from]);
-    else if (num(e.waitSec) && e.waitSec > 0) waits.push([from - e.waitSec * 1000, from]);
-    // its own release (the same branch, before it takes the slot again), else the slot's next take by anyone (renew
-    // keeps takenAt and logs nothing, so a hold can outlive one TTL; a take means it was released or lapsed by
-    // then), else the window's end
-    const later = ev.slice(k + 1).filter((x) => x.slot === slot);
-    const own = later.find(
-      (x) => x.branch === br && (x.action === 'released' || x.action === 'acquired'),
+  }
+  const out = new Map<string, Wait[]>();
+  for (const [br, l] of by) {
+    const m: Wait[] = [];
+    for (const x of [...l].sort((p, q) => p.a - q.a)) {
+      const last = m.at(-1);
+      if (last && x.a <= last.iv[1]) {
+        last.iv[1] = Math.max(last.iv[1], x.b); // touching spans merge: the writer's `<=`
+        last.taken ||= x.taken;
+      } else m.push({ iv: [x.a, x.b], taken: x.taken });
+    }
+    if (m.length) out.set(br, m);
+  }
+  return out;
+}
+
+// Holds: a key (slot, branch, start). Released → busy for heldSec. No release row → busy for one lock TTL, then
+// `unreleased` to the slot's next hold, else the window's end: renew logs nothing, so held or lapsed is unknown.
+export type SlotTimes = {
+  busy: number;
+  unreleased: number;
+  waiting: number;
+  active: number;
+  none: number;
+};
+export type DevTimes = {
+  slots: Record<'dev' | 'devb', SlotTimes>;
+  waitedMs: number;
+  waits: number;
+  untaken: number;
+  open: number;
+  seen: boolean;
+};
+export function devTimes(i: Inputs): DevTimes {
+  const rows = devRows(i);
+  type Hold = { slot: string; branch: string; start: number; rel: Record<string, unknown> | null };
+  const holds = new Map<string, Hold>();
+  const ensure = (e: Record<string, unknown>, start: number) => {
+    const k = holdKey(e, start);
+    if (!holds.has(k))
+      holds.set(k, { slot: String(e.slot), branch: String(e.branch), start, rel: null });
+    return holds.get(k)!;
+  };
+  for (const e of rows) {
+    if (typeof e.slot !== 'string') continue;
+    if (e.action === 'acquired') ensure(e, holdStart(e));
+    else if (e.action === 'released') {
+      const h = Number.isFinite(time(e.takenAt))
+        ? ensure(e, time(e.takenAt))
+        : [...holds.values()]
+            .filter((x) => x.slot === e.slot && x.branch === e.branch && x.start <= time(e.t))
+            .sort((a, b) => b.start - a.start)[0]; // an older bot's row: the holder last seen, the branch's latest
+      if (h && !h.rel) h.rel = e;
+    }
+  }
+  const busy = new Map<string, Iv[]>();
+  const unrel = new Map<string, Iv[]>();
+  const openHolds: Iv[] = [];
+  const all = [...holds.values()];
+  for (const h of all) {
+    const add = (m: Map<string, Iv[]>, iv: Iv) => m.set(h.slot, [...(m.get(h.slot) ?? []), iv]);
+    if (h.rel) {
+      const to = num(h.rel.heldSec) ? h.start + h.rel.heldSec * 1000 : time(h.rel.t);
+      add(busy, [h.start, Math.max(h.start, to)]);
+      continue;
+    }
+    const next = Math.min(
+      ...all.filter((x) => x.slot === h.slot && x.start > h.start).map((x) => x.start),
     );
-    let to: number;
-    if (own?.action === 'released') to = num(own.heldSec) ? from + own.heldSec * 1000 : time(own.t);
-    else {
-      const next = later.find((x) => x.action === 'acquired');
-      to = next ? time(next.takenAt) || time(next.t) : i.w.until;
-      openHolds.push([from, Math.max(from, to)]);
-    }
-    holds.set(slot, [...(holds.get(slot) ?? []), [from, Math.max(from, to)]]);
-  });
-  for (const b of [...pending.keys()]) close(b);
-  const all = [...waits, ...openWaits];
-  const waitU = union(clip(all, i.w));
+    const end = Math.max(h.start, Number.isFinite(next) ? next : i.w.until);
+    const b = Math.min(h.start + i.lockTtlMs, end);
+    add(busy, [h.start, b]);
+    if (end > b) add(unrel, [b, end]);
+    openHolds.push([h.start, end]);
+  }
+  const ws = waitsOf(rows, i.openWaitMs);
+  const merged = [...ws.values()].flat();
+  const touching = merged.filter((x) => clip([x.iv], i.w).length);
+  const waitU = union(
+    clip(
+      merged.map((x) => x.iv),
+      i.w,
+    ),
+  );
   const active = union(
     clip(
       phaseSpans(i, ['local', 'dev']).flatMap((x) => x.ivs),
       i.w,
     ),
   );
-  const span = i.w.until - i.w.since;
-  for (const slot of ['dev', 'devb']) {
-    const busy = union(clip(holds.get(slot) ?? [], i.w));
-    const idle = complement(busy, i.w);
-    const idleWait = total(intersect(idle, waitU));
-    const idleActive = total(intersect(complement(waitU, i.w), intersect(idle, active)));
-    const b = total(busy);
+  const notWait = complement(waitU, i.w);
+  const slot = (s: string): SlotTimes => {
+    const b = union(clip(busy.get(s) ?? [], i.w));
+    const u = intersect(union(clip(unrel.get(s) ?? [], i.w)), complement(b, i.w));
+    const idle = complement([...b, ...u], i.w);
+    return {
+      busy: total(b),
+      unreleased: total(u),
+      waiting: total(intersect(idle, waitU)),
+      active: total(intersect(intersect(idle, notWait), active)),
+      none: total(intersect(intersect(idle, notWait), complement(active, i.w))),
+    };
+  };
+  return {
+    slots: { dev: slot('dev'), devb: slot('devb') },
+    waitedMs: [...ws.values()].reduce(
+      (n, l) =>
+        n +
+        total(
+          clip(
+            l.map((x) => x.iv),
+            i.w,
+          ),
+        ),
+      0,
+    ),
+    waits: touching.length,
+    untaken: touching.filter((x) => !x.taken).length,
+    open: clip(openHolds, i.w).length,
+    seen:
+      rows.some((e) => inWin(time(e.t), i.w)) ||
+      touching.length > 0 ||
+      clip([...busy.values(), ...unrel.values()].flat(), i.w).length > 0,
+  };
+}
+
+export function devSlots(i: Inputs): Section {
+  const s = sec('dev', 'Dev slots (events, kind devlock; phase log)');
+  const d = devTimes(i);
+  for (const slot of ['dev', 'devb'] as const) {
+    const x = d.slots[slot];
     s.rows.push([
       slot,
-      `busy ${hrs(b)} h · idle, a lane waiting ${hrs(idleWait)} h · idle, a lane in local/dev ${hrs(idleActive)} h · idle, none ${hrs(span - b - idleWait - idleActive)} h`,
-      'holds unioned; waits from acquired and open wait-start rows',
+      `busy ${hrs(x.busy)} h · unreleased ${hrs(x.unreleased)} h · idle, a lane waiting ${hrs(x.waiting)} h · idle, a lane in local/dev ${hrs(x.active)} h · idle, none ${hrs(x.none)} h`,
+      'holds by key; waits unioned per branch',
     ]);
   }
-  const touching = (l: Iv[]) => clip(l, i.w).length;
-  const nOpen = touching(openHolds);
-  if (nOpen)
+  if (d.open)
     s.rows.push([
       'holds with no release row',
-      `${nOpen} (each counted to the next take of its slot, else the window's end)`,
+      `${d.open} (busy for one lock TTL, ${Math.round(i.lockTtlMs / 60e3)} min, then unreleased to the slot's next take, else the window's end)`,
       'devlock acquired',
     ]);
-  const waited = total(clip(all, i.w));
-  const n = touching(all);
-  const nOpenW = touching(openWaits);
-  const what = `${hrs(waited)} lane-h over ${plural(n, 'wait')}${nOpenW ? ` (${nOpenW} with no take)` : ''}`;
+  const what = `${hrs(d.waitedMs)} lane-h over ${plural(d.waits, 'wait')}`;
+  const note = d.untaken ? `${d.untaken} with no take` : '';
   s.rows.push([
     'lanes waiting for a slot',
-    what,
-    'acquired waitFrom/waitSec; wait-start, wait-end',
+    `${what}${note ? ` (${note})` : ''}`,
+    'wait-start, wait-end, acquired waitFrom/waitSec',
   ]);
-  if (waited > 0)
+  if (d.waitedMs > 0)
     s.candidates.push({
       key: 'dev',
-      hours: waited / H,
+      hours: d.waitedMs / H,
       unit: 'lane-h',
-      text: `dev-slot waits ${hrs(waited)} lane-h over ${plural(n, 'wait')} (devlock events${nOpenW ? `, ${nOpenW} with no take` : ''})`,
+      text: `dev-slot waits ${what} (devlock events${note ? `, ${note}` : ''})`,
     });
-  const seen =
-    ev.some((e) => inWin(time(e.t), i.w)) || touching([...all, ...[...holds.values()].flat()]);
-  if (!seen) s.unknown = 'no devlock events touch the window';
+  if (!d.seen) s.unknown = 'no devlock events touch the window';
   return s;
 }
 export const complement = (ivs: Iv[], w: Win): Iv[] => {
@@ -653,6 +754,34 @@ export function reviews(i: Inputs): Section {
 }
 
 // M8: estimate vs actual per phase, from each lane's report table.
+// One unit rule for the estimate and the actual cell: minutes (bare, or min/minutes with any words after), hours ×60
+// (`2 h 15 min` = 135), or a reason. A count, a per-unit form, a sum or a clock time is never minutes.
+const QTY = /^(?:[~≈]\s*|about\s+)?(\d+(?:\.\d+)?)(?:\s*[–-]\s*(\d+(?:\.\d+)?))?\s*\??\s*/;
+const UNIT = /^(minutes?|mins?|m|hours?|hrs?|h)(?![A-Za-z0-9])\s*/;
+const HMIN = /^(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|m)(?![A-Za-z0-9])/;
+export type Duration = { lo: number; hi: number };
+export function duration(cell: string): Duration | string {
+  const c = cell.replace(/\*/g, '').trim();
+  const q = QTY.exec(c);
+  if (!q) return 'no number';
+  let rest = c.slice(q[0].length);
+  if (/^:\d/.test(rest)) return 'a clock time';
+  const lo = Number(q[1]);
+  const hi = q[2] === undefined ? lo : Number(q[2]);
+  if (hi < lo) return 'not minutes or hours';
+  const u = UNIT.exec(rest);
+  if (u) rest = rest.slice(u[0].length).replace(/^\?\s*/, '');
+  if (/^(?:each\b|per\b|an?\s|\/)/.test(rest)) return 'per-unit';
+  if (rest.startsWith('+')) return 'a sum';
+  if (!u)
+    return rest === '' || /^(?:[(;]|,(?!\d))/.test(rest) ? { lo, hi } : 'not minutes or hours';
+  if (!u[1]!.startsWith('h')) return { lo, hi };
+  const m = HMIN.exec(rest);
+  if (!m && /^\d/.test(rest)) return 'not minutes or hours';
+  const add = m ? Number(m[1]) : 0;
+  return { lo: lo * 60 + add, hi: hi * 60 + add };
+}
+
 export type StepRow = { step: string; phase: string; lo: number; hi: number; actual: number };
 export function parseReportTable(text: string): {
   rows: StepRow[];
@@ -688,29 +817,28 @@ export function parseReportTable(text: string): {
   for (const l of lines.slice(h + 2)) {
     if (!l.trim().startsWith('|')) break;
     const c = cells(l);
-    const est = /^~?(\d+(?:\.\d+)?)(?:\s*[–-]\s*(\d+(?:\.\d+)?))?\??(?:\s|$)/.exec(c[ei] ?? '');
-    // minutes: "45", "45 min", "45 (…)", "45, …", "45 incl. …"; never a count ("4 runs, 3–7 min each")
-    const act = /^~?(\d+(?:\.\d+)?)(?:\s*(?:min|m)\b)?(?=\s*(?:$|[(,;]|on\b|by\b|incl))/.exec(
-      c[ai] ?? '',
-    );
-    if (!est) {
-      skip('estimate not a number or range');
-      continue;
-    }
-    if (!act) {
-      skip('actual not a number');
-      continue;
-    }
-    const lo = Number(est[1]);
-    const hi = est[2] === undefined ? lo : Number(est[2]);
     const step = c[si] ?? '';
+    if (/^total\b/i.test(step.replace(/\*/g, '').trim())) {
+      skip('a total row'); // it double-counts its own steps
+      continue;
+    }
+    const est = duration(c[ei] ?? '');
+    const act = duration(c[ai] ?? '');
+    if (typeof est === 'string') {
+      skip(`estimate: ${est}`);
+      continue;
+    }
+    if (typeof act === 'string') {
+      skip(`actual: ${act}`);
+      continue;
+    }
     const named = pi >= 0 ? phaseOf(c[pi] ?? '') : 'other';
     rows.push({
       step,
       phase: named === 'other' ? phaseOf(step) : named,
-      lo,
-      hi,
-      actual: Number(act[1]),
+      lo: est.lo,
+      hi: est.hi,
+      actual: (act.lo + act.hi) / 2, // an actual range reads as its midpoint
     });
   }
   return { rows, skipped };
@@ -861,6 +989,7 @@ export const NOT_MEASURED = [
   'step plans cleared at `lanes end` (only report tables are read)',
   'CPU per job (job events carry wall time and peak cores, not CPU seconds)',
   'tests run on GitHub by `gate:fast --remote`',
+  'whether a hold with no release row was renewed or had lapsed after one lock TTL (renew logs nothing): it reads unreleased',
   'PRs still open at the end of the window (gh is read for merged PRs only)',
 ];
 
@@ -882,8 +1011,8 @@ export function retro(i: Inputs, reportPath: string, now = i.w.until): Retro {
     u,
     context(i),
   ];
-  const top = sections
-    .flatMap((s) => s.candidates)
+  const measured = sections.flatMap((s) => s.candidates);
+  const top = measured
     .filter((c) => c.hours >= MIN_RANK_H)
     .sort((a, b) => b.hours - a.hours || ORDER.indexOf(a.key) - ORDER.indexOf(b.key))
     .slice(0, 3);
@@ -894,7 +1023,11 @@ export function retro(i: Inputs, reportPath: string, now = i.w.until): Retro {
     `${head} · samples ${Math.round(c.coverage * 100)}% covered · ${reportPath}`,
     ...(top.length
       ? top.map((t, k) => `#${k + 1} ${t.text}`)
-      : ['no constraint measured above zero']),
+      : [
+          measured.length
+            ? `no constraint at or over ${MIN_RANK_H} h (${measured.length} measured under it)`
+            : 'no constraint measured above zero',
+        ]),
     `CPU ${c.coreH} core-h${c.top ? `, top ${c.top}` : ''}`,
     ...(u.line ? [u.line] : []),
     ...(unknown.length ? [`unknown: ${unknown.join('; ')}`] : []),
@@ -902,7 +1035,12 @@ export function retro(i: Inputs, reportPath: string, now = i.w.until): Retro {
   ].slice(0, 8);
   const md: string[] = [`# Retro`, '', head, '', '## Top constraints', ''];
   if (top.length) top.forEach((t, k) => md.push(`${k + 1}. ${t.text}`));
-  else md.push('None measured above zero.');
+  else
+    md.push(
+      measured.length
+        ? `None at or over ${MIN_RANK_H} h (${measured.length} measured under it).`
+        : 'None measured above zero.',
+    );
   md.push(
     '',
     'Hours are wall-h (clock time the box was so) or lane-h (summed over lanes, so they can exceed the window).',

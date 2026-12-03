@@ -14,8 +14,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { budgetReport } from './budget-report.ts';
 import { parseLimits, staleness } from './limits.ts';
 import { GH_JSON, S, U, fixtureInputs, writeFixture } from './retro-fixture.ts';
+import { LockHeld, type Holder } from '../bot/lock.ts';
+import { OPEN_WAIT_MS, lockLog, openWait } from '../bot/lock-events.ts';
 import { collect, dirsFrom, ghArgs, GH_LIMIT, runRetro, type Gh } from './retro-read.ts';
-import { dayNames, retro } from './retro.ts';
+import { dayNames, devSlots, retro, waitsOf } from './retro.ts';
 import { rollup, type JobEvent, type Sample } from './rollup.ts';
 import { compactJob } from './tower/history.ts';
 
@@ -77,19 +79,30 @@ describe('T12 the files', () => {
       else process.env.TZ = old;
     }
   });
+  // T32: lane-b has an older archive of the same name; while its live notes dir exists (empty) nothing falls back
   it('a live lane is read from its worktree only, never an archive of the same name', () => {
-    // lane-c is live with an empty review/ dir; give it an older archive that must not be read
-    const arch = join(fx.notes, 'archive', 'lane-c');
+    const arch = join(fx.notes, 'archive', 'lane-b');
     mkdirSync(join(arch, 'review'), { recursive: true });
     writeFileSync(join(arch, 'review', 'round-1.md'), 'old');
-    writeFileSync(join(arch, 'report-lane-c.md'), 'old');
-    const i = collect(dirsFrom(fx.board), { since: S, until: U }, okGh);
-    expect(i.reviews.find((r) => r.lane === 'lane-c')).toEqual({
-      lane: 'lane-c',
-      files: [],
-      from: 'live',
+    writeFileSync(join(arch, 'report-lane-b.md'), 'old');
+    const live = join(root, '.claude', 'worktrees', 'lane-b', 'localNotes');
+    mkdirSync(live, { recursive: true });
+    const read = () => collect(dirsFrom(fx.board), { since: S, until: U }, okGh);
+    let i = read();
+    expect(i.reviews.find((r) => r.lane === 'lane-b')).toEqual({
+      lane: 'lane-b',
+      files: null,
+      from: null,
     });
-    expect(i.reports.find((r) => r.lane === 'lane-c')!.text).not.toBe('old');
+    expect(i.reports.find((r) => r.lane === 'lane-b')!.text).toBeNull();
+    rmSync(join(root, '.claude', 'worktrees', 'lane-b'), { recursive: true });
+    i = read();
+    expect(i.reviews.find((r) => r.lane === 'lane-b')).toEqual({
+      lane: 'lane-b',
+      files: ['round-1.md'],
+      from: 'archive',
+    });
+    expect(i.reports.find((r) => r.lane === 'lane-b')!.text).toBe('old');
   });
   it('no queue.json → asks unknown', () => {
     rmSync(join(fx.board, 'queue.json'));
@@ -124,6 +137,153 @@ describe('T13 read-only', () => {
     mkdirSync(join(fx.notes, 'retro', 'retro-2026-01-11.md', 'x'), { recursive: true });
     expect(() => runRetro(flags, new Date(U), fx.board, okGh)).toThrow();
     expect(readdirSync(join(fx.notes, 'retro')).filter((f) => f.includes('.tmp-'))).toEqual([]);
+  });
+  // T33: the tmp path is a non-empty dir, so the write fails and so would the cleanup: the write's error is thrown
+  it("a failed write throws the write's own error, not the cleanup's", () => {
+    for (const d of ['2026-01-10', '2026-01-11'])
+      mkdirSync(join(fx.notes, 'retro', `retro-${d}.md.tmp-${process.pid}`, 'x'), {
+        recursive: true,
+      });
+    let err: unknown;
+    try {
+      runRetro(flags, new Date(U), fx.board, okGh);
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toMatchObject({ code: 'EISDIR', syscall: 'open' });
+  });
+});
+
+// T23–T25: the bot's own writer (lockLog) writes the rows; the reader's waits must be the writer's.
+describe('T23 the dev-lock writer and the reader agree', () => {
+  const MIN = 60e3;
+  const T0 = Date.parse('2026-03-02T00:30:00Z'); // scripts stay inside one UTC day: the writer reads two
+  const SHA = 'a'.repeat(40);
+  const held = (branch: string, ms: number): Holder => ({
+    branch,
+    sha: SHA,
+    takenAt: new Date(ms).toISOString(),
+    expiresAt: new Date(ms + 45 * MIN).toISOString(),
+  });
+  const other = held('other', T0 - 10 * MIN);
+  const reads = [{ slot: 'dev' as const, cur: { holder: other, tagSha: 't' } }];
+  const writer = () => {
+    const dir = join(root, 'w', 'board');
+    rmSync(join(root, 'w'), { recursive: true, force: true });
+    mkdirSync(join(dir, 'sessions'), { recursive: true });
+    let t = T0;
+    const rows = () =>
+      readdirSync(join(dir, 'history'))
+        .sort()
+        .flatMap((f) =>
+          readFileSync(join(dir, 'history', f), 'utf8')
+            .split('\n')
+            .filter(Boolean)
+            .map((l) => JSON.parse(l) as Record<string, unknown>),
+        );
+    return { dir, rows, at: (ms: number) => void (t = ms), log: lockLog(dir, () => t) };
+  };
+  const waiting = (dir: string) =>
+    devSlots(
+      collect(dirsFrom(dir), { since: T0 - 60 * MIN, until: T0 + 24 * 60 * MIN }, null),
+    ).rows.find((r) => r[0] === 'lanes waiting for a slot')?.[1];
+
+  it("a lock wait started late inside an open wait keeps it whole (lock-events.test.ts's shape)", () => {
+    const { dir, at, log } = writer();
+    log.refused('mine', new LockHeld(other, 'dev'), []);
+    at(T0 + 10 * MIN);
+    log.blocked('mine', reads, [], ['dev'], T0 + 10 * MIN);
+    at(T0 + 65 * MIN);
+    log.waitEnd('mine', { outcome: 'gave-up', slot: 'dev' }, ['dev'], T0 + 10 * MIN);
+    at(T0 + 70 * MIN);
+    log.blocked('mine', reads, [], ['dev'], T0 + 70 * MIN);
+    at(T0 + 100 * MIN);
+    log.waitEnd('mine', { outcome: 'free', slot: 'dev' }, ['dev'], T0 + 70 * MIN);
+    at(T0 + 101 * MIN);
+    log.changed(held('mine', T0 + 101 * MIN), 'dev');
+    expect(waiting(dir)).toBe('1.7 lane-h over 1 wait'); // [0, 101] min
+  });
+  it('T24 abandonment and the 60-minute edge, as the writer judges them', () => {
+    // (a) a refusal 60 min 1 s after the first starts a new wait; the take closes only that one
+    let w = writer();
+    w.log.refused('mine', new LockHeld(other, 'dev'), []);
+    w.at(T0 + OPEN_WAIT_MS + 1000);
+    w.log.refused('mine', new LockHeld(other, 'dev'), []);
+    w.at(T0 + 66 * MIN);
+    w.log.changed(held('mine', T0 + 66 * MIN), 'dev');
+    expect(w.rows().filter((r) => r.action === 'wait-start')).toHaveLength(2);
+    expect(waiting(w.dir)).toBe('1.1 lane-h over 2 waits (1 with no take)'); // 60 + 5:59 min
+    // (b) a lock wait started exactly 60 min after the refusal is the same wait: [0, 130] min
+    w = writer();
+    w.log.refused('mine', new LockHeld(other, 'dev'), []);
+    w.at(T0 + 60 * MIN);
+    w.log.blocked('mine', reads, [], ['dev'], T0 + 60 * MIN);
+    w.at(T0 + 70 * MIN);
+    w.log.waitEnd('mine', { outcome: 'gave-up', slot: 'dev' }, ['dev'], T0 + 60 * MIN);
+    expect(w.rows().map((r) => r.action)).toEqual(['wait-start', 'wait-end']);
+    expect(waiting(w.dir)).toBe('2.2 lane-h over 1 wait (1 with no take)');
+    // (c) started 1 s later it is a new wait: [0, 60] + [60:01, 130:01]
+    w = writer();
+    w.log.refused('mine', new LockHeld(other, 'dev'), []);
+    w.at(T0 + 60 * MIN + 1000);
+    w.log.blocked('mine', reads, [], ['dev'], T0 + 60 * MIN + 1000);
+    w.at(T0 + 70 * MIN + 1000);
+    w.log.waitEnd('mine', { outcome: 'gave-up', slot: 'dev' }, ['dev'], T0 + 60 * MIN + 1000);
+    expect(w.rows().map((r) => r.action)).toEqual(['wait-start', 'wait-start', 'wait-end']);
+    expect(waiting(w.dir)).toBe('2.2 lane-h over 2 waits (2 with no take)');
+  });
+  it('T25 30 seeded scripts: one reader wait per wait-start, taken exactly with waitFrom, open exactly as openWait', () => {
+    const GAPS = [1, 5, 20, 59, 60, 61, 90];
+    for (let seed = 1; seed <= 30; seed++) {
+      let x = seed;
+      const r = () => ((x = (x * 1103515245 + 12345) % 2 ** 31), x / 2 ** 31);
+      const pick = <T>(xs: T[]) => xs[Math.floor(r() * xs.length)]!;
+      const w = writer();
+      let now = T0;
+      const go = (ms: number) => w.at((now += ms));
+      for (let k = 0; k < 8; k++) {
+        const br = pick(['a', 'b']);
+        const slot = br === 'a' ? ('dev' as const) : ('devb' as const);
+        go(pick(GAPS) * MIN);
+        const step = pick(['refused', 'wait', 'take']);
+        if (step === 'refused') w.log.refused(br, new LockHeld(other, slot), []);
+        else if (step === 'wait') {
+          const started = now;
+          if (r() < 0.5) go(90e3); // a slow first read
+          w.log.blocked(br, [{ slot, cur: { holder: other, tagSha: 't' } }], [], [slot], started);
+          go(Math.ceil(r() * 55) * MIN);
+          w.log.waitEnd(br, { outcome: 'gave-up', slot }, [slot], started);
+        } else {
+          w.log.changed(held(br, now), slot);
+          go(pick(GAPS) * MIN);
+          w.log.changed(null, slot);
+        }
+      }
+      const rows = w.rows();
+      const ws = waitsOf(rows, OPEN_WAIT_MS);
+      for (const br of ['a', 'b']) {
+        const mine = rows.filter((e) => e.branch === br);
+        const got = ws.get(br) ?? [];
+        expect(got.length, `seed ${seed} ${br}: waits`).toBe(
+          mine.filter((e) => e.action === 'wait-start').length,
+        );
+        expect(got.filter((g) => g.taken).length, `seed ${seed} ${br}: taken`).toBe(
+          mine.filter((e) => e.action === 'acquired' && e.waitFrom).length,
+        );
+      }
+      for (let n = 1; n <= rows.length; n++) {
+        const pre = rows.slice(0, n);
+        const last = Date.parse(pre.at(-1)!.t as string);
+        const pw = waitsOf(pre, OPEN_WAIT_MS);
+        for (const br of ['a', 'b'])
+          for (const at of [last, last + OPEN_WAIT_MS, last + OPEN_WAIT_MS + 1000]) {
+            const open = (pw.get(br) ?? []).some((g) => !g.taken && g.iv[0] <= at && at <= g.iv[1]);
+            expect(open, `seed ${seed} ${br} prefix ${n} at +${(at - last) / 1000}s`).toBe(
+              openWait(pre as never, br, at) !== null,
+            );
+          }
+      }
+    }
   });
 });
 
@@ -192,7 +352,7 @@ describe('T15 the CLI end to end', () => {
     expect(lines.slice(1, 4)).toEqual([
       '#1 waiting on the maintainer 7 lane-h (phase log pr + blocked)',
       '#2 usage at or over the hard line 3 wall-h (meter)',
-      '#3 dev-slot waits 2.5 lane-h over 3 waits (devlock events, 1 with no take)',
+      '#3 dev-slot waits 2.7 lane-h over 3 waits (devlock events, 1 with no take)',
     ]);
     // the run's clock is today, past the window: due 48 h after it
     const due = Date.parse(/"retroDueAt": "([^"]+)"/.exec(lines.at(-1)!)![1]!);
@@ -210,6 +370,16 @@ describe('T15 the CLI end to end', () => {
 });
 
 describe('T17 the cold path', () => {
+  // T35: retro.ts stays pure: its value imports are exactly these, none from the bot
+  it('retro.ts imports nothing with I/O and nothing from the bot', () => {
+    const src = readFileSync(resolve(import.meta.dirname, 'retro.ts'), 'utf8');
+    const from = src
+      .split('\n')
+      .filter((l) => /^import (?!type )/.test(l))
+      .map((l) => /from '([^']+)'/.exec(l)![1]);
+    expect(from.sort()).toEqual(['../lane/pace.ts', '../usage/meter.ts', './rollup.ts']);
+    expect(src).not.toMatch(/from '\.\.\/bot\//);
+  });
   it('the board CLI imports no retro module statically', () => {
     const src = readFileSync(CLI, 'utf8');
     const statics = src.split('\n').filter((l) => /^import (?!type )/.test(l));

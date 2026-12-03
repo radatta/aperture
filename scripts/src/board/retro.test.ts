@@ -17,6 +17,11 @@ import {
   rounds,
   union,
   usage,
+  clip,
+  devTimes,
+  duration,
+  total,
+  waitsOf,
   type Inputs,
   type Section,
   MIN_RANK_H,
@@ -179,11 +184,10 @@ describe('T5 dev slots', () => {
   it('holds are unioned, an unreleased hold stops at one TTL, waits from acquired.waitSec', () => {
     expect(nums(s)).toEqual(EXPECT.dev);
   });
-  it('the four buckets of each slot add up to the window', () => {
-    for (const slot of ['dev', 'devb']) {
-      const parts = row(s, slot)!.split(' · ').map(hours);
-      expect(Math.abs(parts.reduce((a, b) => a + b, 0) - 24)).toBeLessThanOrEqual(0.2);
-    }
+  it('the five buckets of each slot partition the window exactly', () => {
+    const d = devTimes(i);
+    for (const x of Object.values(d.slots))
+      expect(x.busy + x.unreleased + x.waiting + x.active + x.none).toBe(U - S);
   });
   it('overlapping holds are never summed past the window', () => {
     const many = Array.from({ length: 5 }, (_, k) => [
@@ -208,7 +212,7 @@ describe('T5 dev slots', () => {
       },
     ]).flat();
     expect(row(devSlots({ ...i, events: many }), 'dev')).toMatch(
-      /^busy 24 h · idle, a lane waiting 0 h/,
+      /^busy 24 h · unreleased 0 h · idle, a lane waiting 0 h/,
     );
   });
 });
@@ -234,17 +238,106 @@ describe('T5b dev-lock edges', () => {
   const rel = (hr: number, branch: string) =>
     ev(hr, { action: 'released', branch, slot: 'dev', heldSec: 3600 });
   const dev = (events: unknown[]) => devSlots({ ...i, phases: [], events });
-  it('a renewed hold with no release runs to the next take of its slot, not one TTL', () => {
-    const s = dev([take(1, 'a'), take(5, 'b'), rel(6, 'b')]);
-    expect(row(s, 'dev')).toMatch(/^busy 5 h /);
-    expect(row(s, 'no release')).toMatch(/^1 /);
+  // T28: a hold with no release row is busy one lock TTL (45 min), then unreleased to the slot's next take
+  it('a hold with no release: busy one TTL, then unreleased to the next take of its slot', () => {
+    const s = dev([take(1, 'a'), take(5, 'b'), rel(6, 'b')]); // [1, 1.75] + [5, 6]; unreleased [1.75, 5]
+    expect(row(s, 'dev')).toMatch(/^busy 1\.8 h · unreleased 3\.3 h /);
+    expect(row(s, 'no release')).toMatch(/^1 \(busy for one lock TTL, 45 min,/);
   });
-  it('a hold still open at the end of the window runs to the window end', () => {
-    expect(row(dev([take(20, 'a')]), 'dev')).toMatch(/^busy 4 h /);
+  it('a hold still open at the end of the window: busy one TTL, unreleased to the window end', () => {
+    expect(row(dev([take(20, 'a')]), 'dev')).toMatch(/^busy 0\.8 h · unreleased 3\.3 h /);
   });
   it('the same branch taking the slot again with no release: the first hold ends at that take', () => {
-    const s = dev([take(1, 'a'), take(3, 'a'), rel(4, 'a')]);
-    expect(row(s, 'dev')).toMatch(/^busy 3 h /);
+    const s = dev([take(1, 'a'), take(3, 'a'), rel(4, 'a')]); // [1, 1.75] + [3, 4]; unreleased [1.75, 3]
+    expect(row(s, 'dev')).toMatch(/^busy 1\.8 h · unreleased 1\.3 h /);
+  });
+  it('a next take inside the TTL ends busy there; a lapsed release is busy for its heldSec', () => {
+    // a busy [1, 1.5] (b's take ends it), b busy [1.5, 2.5]
+    expect(row(dev([take(1, 'a'), take(1.5, 'b'), rel(2, 'b')]), 'dev')).toMatch(
+      /^busy 1\.5 h · unreleased 0 h /,
+    );
+    const lapsed = ev(4, {
+      action: 'released',
+      branch: 'a',
+      slot: 'dev',
+      heldSec: 2700,
+      lapsed: true,
+    });
+    expect(row(dev([take(1, 'a'), lapsed]), 'dev')).toMatch(/^busy 0\.8 h · unreleased 0 h /);
+  });
+  it("a released row carrying another hold's takenAt never ends this hold", () => {
+    const other = ev(3, {
+      action: 'released',
+      branch: 'a',
+      slot: 'dev',
+      takenAt: new Date(S + 0.5 * H).toISOString(),
+      heldSec: 1800,
+    });
+    // a's hold at 2 stays release-less: busy [2, 2.75] + the other hold [0.5, 1]; unreleased [2.75, 24]
+    expect(row(dev([take(2, 'a'), other]), 'dev')).toMatch(/^busy 1\.3 h · unreleased 21\.3 h /);
+  });
+  // T21: round 2's chain. The lock wait from 1:11 (wait-end at 2:06, waitedSec 3300) is open as of its own start,
+  // so the writer keeps one wait from 1 to the take at 2:18; old code read 2.3 lane-h over 2.
+  it("a wait-end is judged by its own lock wait's start: one wait, counted once", () => {
+    const s = dev([
+      ev(1, { action: 'wait-start', branch: 'a' }),
+      ev(2.1, { action: 'wait-end', branch: 'a', slot: 'dev', waitedSec: 3300 }),
+      take(2.3, 'a', { waitSec: 4680, waitFrom: new Date(S + H).toISOString() }),
+    ]);
+    expect(row(s, 'waiting for a slot')).toBe('1.3 lane-h over 1 wait');
+  });
+  // T27: take edges
+  it('a take with no claim inside an open wait still takes it', () => {
+    const s = dev([ev(1, { action: 'wait-start', branch: 'a' }), take(1.5, 'a')]);
+    expect(row(s, 'waiting for a slot')).toBe('0.5 lane-h over 1 wait');
+  });
+  it('a late acquired row acts at its takenAt: waits begun after the hold started are dropped', () => {
+    const late = { ...take(2, 'a'), t: new Date(S + 3 * H).toISOString() };
+    const s = dev([
+      ev(1, { action: 'wait-start', branch: 'a' }),
+      ev(2.5, { action: 'wait-end', branch: 'a', slot: 'dev', waitedSec: 60 }),
+      late,
+    ]);
+    expect(row(s, 'waiting for a slot')).toBe('1 lane-h over 1 wait');
+  });
+  it("waitSec with no waitFrom is anchored at the row's own time, where the writer measured it", () => {
+    const late = { ...take(3, 'a', { waitSec: 9000 }), t: new Date(S + 3.5 * H).toISOString() };
+    expect(row(dev([late]), 'waiting for a slot')).toBe('2 lane-h over 1 wait'); // [1, 3]
+  });
+  it('an orphan wait-end counts from its own start; one with no waitedSec from its row', () => {
+    expect(
+      row(
+        dev([ev(5, { action: 'wait-end', branch: 'a', slot: 'dev', waitedSec: 1800 })]),
+        'waiting',
+      ),
+    ).toBe('1.5 lane-h over 1 wait (1 with no take)');
+    expect(row(dev([ev(5, { action: 'wait-end', branch: 'a', slot: 'dev' })]), 'waiting')).toBe(
+      '1 lane-h over 1 wait (1 with no take)',
+    );
+  });
+  it('two racing wait-start rows are one wait; a wait-start and a take in one instant are none', () => {
+    const s = dev([
+      ev(1, { action: 'wait-start', branch: 'a' }),
+      ev(1 + 1 / 60, { action: 'wait-start', branch: 'a' }),
+      take(2, 'a', { waitSec: 3540, waitFrom: new Date(S + H + 60e3).toISOString() }),
+    ]);
+    expect(row(s, 'waiting for a slot')).toBe('1 lane-h over 1 wait');
+    expect(row(dev([ev(3, { action: 'wait-start', branch: 'a' }), take(3, 'a')]), 'waiting')).toBe(
+      '0 lane-h over 0 waits',
+    );
+  });
+  it("a late repeat of an old hold's acquired row leaves a newer open wait alone", () => {
+    const repeat = { ...take(1, 'a'), t: new Date(S + 5.5 * H).toISOString() };
+    const s = dev([take(1, 'a'), ev(5, { action: 'wait-start', branch: 'a' }), repeat]);
+    expect(row(s, 'waiting for a slot')).toBe('1 lane-h over 1 wait (1 with no take)');
+  });
+  it('two branches waiting at once: lane-hours add, the slot row counts the time once', () => {
+    const s = dev([
+      ev(1, { action: 'wait-start', branch: 'a' }),
+      ev(1, { action: 'wait-start', branch: 'b' }),
+    ]);
+    expect(row(s, 'waiting for a slot')).toBe('2 lane-h over 2 waits (2 with no take)');
+    expect(row(s, 'dev')).toMatch(/idle, a lane waiting 1 h /);
   });
   it('an open wait counts to one OPEN_WAIT_MS past its last row; a wait-end keeps it alive', () => {
     const s = dev([
@@ -281,6 +374,78 @@ describe('T5b dev-lock edges', () => {
     expect(row(s, 'waiting for a slot')).toBe('0 lane-h over 0 waits');
     expect(s.unknown).toMatch(/no devlock events touch/);
     expect(row(s, 'no release')).toBeUndefined();
+  });
+});
+
+// T26: seeded arbitrary devlock rows. Repeating every row changes no number; each slot's five buckets partition
+// the window exactly; no branch waits longer than the window.
+describe('T26 dev-lock rows, seeded', () => {
+  const rand = (seed: number) => () => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+    return seed / 2 ** 31;
+  };
+  const gen = (seed: number) => {
+    const r = rand(seed);
+    const pick = <T>(xs: T[]) => xs[Math.floor(r() * xs.length)]!;
+    return Array.from({ length: 30 }, () => {
+      const t = S - 2 * H + Math.floor(r() * 28 * 3600) * 1000; // whole seconds, padding days included
+      const branch = pick(['a', 'b', 'c']);
+      const slot = pick(['dev', 'devb']);
+      const at = new Date(t - Math.floor(r() * 3) * 600e3).toISOString();
+      const x: Record<string, unknown> = {
+        v: 1,
+        t: new Date(t).toISOString(),
+        kind: 'devlock',
+        branch,
+      };
+      switch (pick(['wait-start', 'wait-end', 'acquired', 'released'])) {
+        case 'wait-start':
+          return { ...x, action: 'wait-start' };
+        case 'wait-end':
+          return { ...x, action: 'wait-end', slot, waitedSec: Math.floor(r() * 3300) };
+        case 'acquired':
+          return r() < 0.5
+            ? { ...x, action: 'acquired', slot, takenAt: at, waitSec: Math.floor(r() * 5000) }
+            : {
+                ...x,
+                action: 'acquired',
+                slot,
+                takenAt: at,
+                waitSec: 900,
+                waitFrom: new Date(t - 900e3).toISOString(),
+              };
+        default:
+          return {
+            ...x,
+            action: 'released',
+            slot,
+            takenAt: r() < 0.7 ? at : null,
+            heldSec: r() < 0.8 ? Math.floor(r() * 3600) : null,
+          };
+      }
+    });
+  };
+  const i = { ...fixtureInputs(), phases: [] };
+  it('50 seeds: repeats change nothing, buckets partition, no branch over the window', () => {
+    for (let seed = 1; seed <= 50; seed++) {
+      const rows = gen(seed);
+      const d = devTimes({ ...i, events: rows });
+      expect(devTimes({ ...i, events: rows.flatMap((x) => [x, x]) }), `seed ${seed}`).toEqual(d);
+      for (const x of Object.values(d.slots))
+        expect(x.busy + x.unreleased + x.waiting + x.active + x.none, `seed ${seed}`).toBe(U - S);
+      const sorted = [...rows].sort(
+        (a, b) => Date.parse(a.t as string) - Date.parse(b.t as string),
+      );
+      for (const ws of waitsOf(sorted, i.openWaitMs).values())
+        expect(
+          total(
+            clip(
+              ws.map((x) => x.iv),
+              i.w,
+            ),
+          ),
+        ).toBeLessThanOrEqual(U - S);
+    }
   });
 });
 
@@ -340,10 +505,10 @@ describe('T8 report tables', () => {
   });
   it('a range keeps both ends; an actual with trailing words parses; an unparsed actual is never 0', () => {
     const t = parseReportTable(
-      '| Step | Estimate (min) | Actual (min) |\n|---|---|---|\n| Build | ~60–90 | 75 incl. fixes |\n| Gate | 10 | ? |\n',
+      '| Step | Estimate (min) | Actual (min) |\n|---|---|---|\n| Build | ~60–90 | 75 min incl. fixes |\n| Gate | 10 | ? |\n',
     );
     expect(t.rows).toEqual([{ step: 'Build', phase: 'build', lo: 60, hi: 90, actual: 75 }]);
-    expect(t.skipped).toEqual({ 'actual not a number': 1 });
+    expect(t.skipped).toEqual({ 'actual: no number': 1 });
   });
   it('no table', () => {
     expect(parseReportTable('# nothing').skipped).toEqual({ 'no estimate table': 1 });
@@ -356,7 +521,64 @@ describe('T8 report tables', () => {
       ['Gate', 12],
       ['Plan', 25],
     ]);
-    expect(t.skipped).toEqual({ 'actual not a number': 2 });
+    expect(t.skipped).toEqual({ 'actual: not minutes or hours': 2 });
+  });
+  // T29: one rule for both cells; each cell is run through the estimate column and the actual column alike
+  it.each([
+    ['45', [45, 45]],
+    ['~45', [45, 45]],
+    ['45 min incl. fixes', [45, 45]],
+    ['30 minutes total', [30, 30]],
+    ['about 20 min (two passes)', [20, 20]],
+    ['25, two passes', [25, 25]],
+    ['20–40', [20, 40]],
+    ['**20-40**', [20, 40]],
+    ['1–2 h', [60, 120]],
+    ['2 h 15 min', [135, 135]],
+    ['1.5 h', [90, 90]],
+    ['3 min each', 'per-unit'],
+    ['8 min/run', 'per-unit'],
+    ['5 a run', 'per-unit'],
+    ['10 + 5', 'a sum'],
+    ['75 incl. fixes', 'not minutes or hours'],
+    ['4 runs, 3–7 min', 'not minutes or hours'],
+    ['2 planned', 'not minutes or hours'],
+    ['27 QU', 'not minutes or hours'],
+    ['5M tokens', 'not minutes or hours'],
+    ['1,200', 'not minutes or hours'],
+    ['45 s', 'not minutes or hours'],
+    ['2 h 5', 'not minutes or hours'],
+    ['40–20', 'not minutes or hours'],
+    ['12:05–12:40', 'a clock time'],
+    ['–', 'no number'],
+    ['', 'no number'],
+  ] as const)('the cell %j reads %j in both columns', (cell, want) => {
+    const d = duration(cell);
+    expect(typeof d === 'string' ? d : [d.lo, d.hi]).toEqual(want);
+    const t = parseReportTable(
+      `| Step | Estimate | Actual |\n|---|---|---|\n| Build | ${cell} | 10 |\n| Gate | 10 | ${cell} |\n`,
+    );
+    if (typeof want === 'string')
+      expect(t.skipped).toEqual({ [`estimate: ${want}`]: 1, [`actual: ${want}`]: 1 });
+    else
+      expect(t.rows.map((r) => [r.lo, r.hi, r.actual])).toEqual([
+        [want[0], want[1], 10],
+        [10, 10, (want[0] + want[1]) / 2],
+      ]);
+  });
+  // T30: every body row is read or counted; a total row never reads as a step
+  it("rows read plus rows skipped is the body; the estimate's reason wins; a Total row is skipped", () => {
+    const t = parseReportTable(
+      '| Step | Estimate | Actual |\n|---|---|---|\n| Plan | x | y |\n| **Total** | 60 | 70 |\n| Build | 10 | 12 |\n| Gate | 2 runs | 5 |\n',
+    );
+    expect(t.rows.map((r) => r.step)).toEqual(['Build']);
+    expect(t.skipped).toEqual({
+      'estimate: no number': 1,
+      'a total row': 1,
+      'estimate: not minutes or hours': 1,
+    });
+    const body = 4;
+    expect(t.rows.length + Object.values(t.skipped).reduce((a, b) => a + b, 0)).toBe(body);
   });
   it('a phase column wins; without one a PR step naming gate:ci is pr', () => {
     expect(phaseOf('8 ready, scan, push, gate:ci, open-pr')).toBe('pr');
@@ -395,7 +617,7 @@ describe('T10 the summary', () => {
     expect(r.summary.slice(1, 4)).toEqual([
       '#1 waiting on the maintainer 3 lane-h (PR open → merged, gh)',
       '#2 usage at or over the hard line 3 wall-h (meter)',
-      '#3 dev-slot waits 2.5 lane-h over 3 waits (devlock events, 1 with no take)',
+      '#3 dev-slot waits 2.7 lane-h over 3 waits (devlock events, 1 with no take)',
     ]);
     expect(r.summary.slice(4, 6)).toEqual([
       'CPU 1.4 core-h, top claude 55%',
@@ -439,7 +661,9 @@ describe('T10 the summary', () => {
     });
     const r = retro(only([0.04]), '/x');
     expect(r.top).toEqual([]);
-    expect(r.summary[1]).toBe('no constraint measured above zero');
+    // T31: measured but all under the line is not "none above zero"
+    expect(r.summary[1]).toBe(`no constraint at or over ${MIN_RANK_H} h (1 measured under it)`);
+    expect(r.report).toContain(`None at or over ${MIN_RANK_H} h (1 measured under it).`);
     expect(retro(only([0.06]), '/x').top.map((t) => t.key)).toEqual(['heavy']);
   });
   it('none above zero says so, and an unknown section gets its line', () => {
