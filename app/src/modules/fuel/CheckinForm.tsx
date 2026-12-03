@@ -1,5 +1,10 @@
 import { useId, useRef, useState } from 'react';
-import { BODY_LIMITS, CHECKIN_FIELDS, SLEEP_CHIPS } from '@aperture/shared/fuel-body';
+import {
+  BODY_LIMITS,
+  CHECKIN_FIELDS,
+  SLEEP_CHIPS,
+  STOMACH_FEELS,
+} from '@aperture/shared/fuel-body';
 import type {
   BodyCheckin,
   CheckinField,
@@ -17,10 +22,11 @@ const scale = (lo: number, hi: number): ScaleOption<number>[] =>
   Array.from({ length: hi - lo + 1 }, (_, i) => ({ value: lo + i, label: String(lo + i) }));
 const ONE_TO_FIVE = scale(1, 5);
 const ZERO_TO_TEN = scale(0, 10);
-const STOMACH: ScaleOption<StomachFeel>[] = [
-  { value: 'ok', label: 'OK' },
-  { value: 'off', label: 'Off' },
-];
+const STOMACH_LABEL: Record<StomachFeel, string> = { ok: 'OK', off: 'Off' };
+const STOMACH: ScaleOption<StomachFeel>[] = STOMACH_FEELS.map((v) => ({
+  value: v,
+  label: STOMACH_LABEL[v],
+}));
 type SleepChoice = number | 'other';
 const SLEEP: ScaleOption<SleepChoice>[] = [
   ...SLEEP_CHIPS.map((h) => ({ value: h, label: String(h) })),
@@ -101,18 +107,18 @@ export function CheckinForm({
   ) as Record<CheckinField, unknown>;
   const val = <K extends CheckinField>(k: K) =>
     (k in draft ? draft[k] : server[k]) as NonNullable<CheckinPatch[K]> | null;
-  const [note, setNote] = useState<string>(() => checkin?.note ?? '');
-  const [noteEdited, setNoteEdited] = useState(false);
+  // The note field shows the saved note (the draft over the server's row) until the user types; Save hands
+  // it back. So a note set elsewhere (Claude, another device) shows as soon as the row carries it.
+  const [editing, setEditing] = useState<string | null>(null);
+  const note = editing ?? val('note') ?? '';
   const unsaved = (k: CheckinField) => k in failed;
-  // Mounted before the day loaded (disabled, no row): when the row first arrives and nothing was touched,
-  // take its note and collapse state, so the note field never shows empty over a stored note.
-  const [seen, setSeen] = useState(checkin !== null);
-  if (!seen && checkin !== null) {
-    setSeen(true);
-    if (Object.keys(draft).length === 0 && !noteEdited) {
-      setNote(checkin.note);
-      setCollapsed(isComplete(checkin));
-    }
+  const headingId = useId();
+  // Mounted blind (disabled before the day loaded): the first row to arrive decides the collapse, as it
+  // would have at mount. Never later: a row arriving under a user mid-check-in leaves the form open.
+  const [blind, setBlind] = useState(disabled && checkin === null);
+  if (blind && checkin !== null) {
+    setBlind(false);
+    if (Object.keys(draft).length === 0) setCollapsed(isComplete(checkin));
   }
 
   if (collapsed && checkin)
@@ -146,8 +152,8 @@ export function CheckinForm({
   const failedNames = keysOf(failed);
 
   return (
-    <section aria-label="Check-in" className="flex flex-col gap-3">
-      <Text size="sm" weight="semibold">
+    <section aria-labelledby={headingId} className="flex flex-col gap-3">
+      <Text id={headingId} size="sm" weight="semibold">
         Check-in
       </Text>
       <ScaleRow
@@ -253,18 +259,18 @@ export function CheckinForm({
               value={note}
               disabled={disabled}
               maxLength={BODY_LIMITS.note}
-              onChange={(e) => {
-                setNote(e.target.value);
-                setNoteEdited(true);
-              }}
+              onChange={(e) => setEditing(e.target.value)}
             />
             <div className="flex items-center gap-2">
               <Button
                 variant="ghost"
                 size="sm"
                 className="min-h-11"
-                disabled={disabled || note.trim() === (val('note') ?? '')}
-                onClick={() => send({ note: note.trim() })}
+                disabled={disabled || editing === null || note.trim() === (val('note') ?? '')}
+                onClick={() => {
+                  send({ note: note.trim() });
+                  setEditing(null); // the field now shows the draft, which holds this note
+                }}
               >
                 Save note
               </Button>

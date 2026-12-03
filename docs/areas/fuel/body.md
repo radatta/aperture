@@ -53,8 +53,8 @@ Each row sits in the food day's collection, so one day read returns food and bod
     Flux, which is joined on read.
   - `minutes` is a whole number, 1–600.
   - Optional: `intensity` (`easy` or `moderate`), `steps`, `neckOk`, `startedAt` and `note`. `startedAt` must
-    fall on the row's day: that moment's app day or its calendar date. `loggedBy` is `app`, `mcp` or
-    `import`, on every body row.
+    fall on the row's day: that moment's app day or its calendar date. `loggedBy` (`app`, `mcp` or
+    `import`) is checked on weigh-ins and activities.
   - A server-minted repeat warns `duplicate`, naming the earlier id. A repeat is the same kind and minutes on
     the same day, within 120 s. It is still written.
   - A non-empty profile `activityNote` comes back as an `activity_note` warning.
