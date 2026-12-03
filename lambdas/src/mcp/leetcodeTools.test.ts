@@ -521,6 +521,82 @@ describe('get_sitting and list_sittings', () => {
     ]);
   });
 
+  it('get_sitting carries the code timeline beside an unchanged timeline', async () => {
+    const s = await reviewed();
+    t = T0 + 600_000;
+    const methods: string[] = [];
+    const dispatch = ctx.dispatch;
+    ctx = { ...ctx, dispatch: (m, a) => (methods.push(m), dispatch(m, a)) };
+    const out = await call('get_sitting', { id: s.id });
+    expect(methods).toEqual(['getSitting']);
+    expect(out.timeline.map((e: { kind: string }) => e.kind)).toEqual([
+      'codeChanged',
+      'judged',
+      'codeChanged',
+    ]);
+    expect(Object.keys(out)).toEqual([
+      'sitting',
+      'problem',
+      'timeline',
+      'code',
+      'codeTimeline',
+      'editing',
+      'review',
+      'trace',
+      'claudeNotes',
+      'note',
+    ]);
+    expect(out.codeTimeline).toEqual({
+      kept: true,
+      keptUntil: '2026-11-24T18:00:00.000Z', // Start + 24 h + 14 days
+      snapshots: 2,
+      bucketMin: 1,
+      firstCodeMinute: 3,
+      rows: [
+        { minute: 1, chars: 2, lines: 1, codeLines: 1, added: null, removed: null },
+        { minute: 3, chars: 2, lines: 1, codeLines: 1, added: 1, removed: 1 },
+      ],
+    });
+    methods.length = 0;
+    await call('get_sitting');
+    expect(methods).toEqual(['listSittings', 'getSitting']);
+  });
+
+  it('get_sitting past keptUntil says the snapshots are gone while rows remain', async () => {
+    const s = await reviewed();
+    const keptUntil = Date.parse('2026-11-24T18:00:00.000Z');
+    t = keptUntil - 1;
+    expect((await call('get_sitting')).codeTimeline).toMatchObject({ kept: true, snapshots: 2 });
+    t = keptUntil;
+    const out = await call('get_sitting');
+    expect(out.codeTimeline).toEqual({
+      kept: false,
+      keptUntil: '2026-11-24T18:00:00.000Z',
+      snapshots: 0,
+      bucketMin: 1,
+      firstCodeMinute: null,
+      rows: [],
+    });
+    // The rows are still stored (TTL deletes late); the judged timeline and the final code still answer.
+    expect((await repo.listSittingEvents(s.id)).filter((e) => e.type === 'snapshot')).toHaveLength(
+      2,
+    );
+    expect(out.timeline).toContainEqual(
+      expect.objectContaining({ kind: 'judged', type: 'submit' }),
+    );
+    expect(out.code.final).toBe('v2');
+    expect(out.note).toMatch(/codeTimeline\.keptUntil/);
+  });
+
+  it('get_sitting says what the code timeline holds and what is left once it expires', () => {
+    const d = TOOLS.find((x) => x.name === 'get_sitting')!.description;
+    expect(d).toMatch(/`codeTimeline`/);
+    expect(d).toMatch(/firstCodeMinute/);
+    expect(d).toMatch(/kept until `codeTimeline\.keptUntil`/);
+    expect(d).toMatch(/`rows` is empty/);
+    expect(d).not.toMatch(/\b(he|his|him)\b/i);
+  });
+
   it('get_sitting: nothing yet says so; a bad id is a param error; a foreign one is Not found', async () => {
     expect(await call('get_sitting')).toEqual({ sitting: null, note: 'No sittings yet.' });
     await expect(call('get_sitting', { id: 'x' })).rejects.toBeInstanceOf(RpcParamError);

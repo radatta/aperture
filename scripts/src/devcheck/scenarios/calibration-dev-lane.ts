@@ -396,15 +396,16 @@ export const calibrationDevLane: Scenario = {
           },
         ]);
         if ('refused' in r) throw new Error(`refused: ${r.refused}`);
+        // The MCP rows are id and outcome alone (F431): each closed task is read back through the API.
+        for (const x of r.rows)
+          if (Object.keys(x).join() !== 'id,outcome') throw new Error(`row ${JSON.stringify(x)}`);
         const notes = [
           [id('bfone'), 'Scoped on the board.\n\nShipped it.'],
           [id('bftwo'), 'Landed in two passes.'],
         ] as const;
         for (const [tid, want] of notes) {
-          const got = r.rows.find((x) => x.id === tid)?.task.notes;
           const read = (await ctx.api.reads.getTask(tid))?.notes;
-          if (got !== want || read !== want)
-            throw new Error(`${tid}: notes ${JSON.stringify(got)} / read ${JSON.stringify(read)}`);
+          if (read !== want) throw new Error(`${tid}: notes read ${JSON.stringify(read)}`);
         }
         const want = [
           [id('bfone'), addDays(to, -1), 10],
@@ -412,9 +413,9 @@ export const calibrationDevLane: Scenario = {
         ] as const;
         for (const [tid, day, lock] of want) {
           const row = r.rows.find((x) => x.id === tid);
-          const t = row?.task;
+          const t = await ctx.api.reads.getTask(tid);
           if (row?.outcome !== 'done' || t?.status !== 'done' || t.backfilled !== true)
-            throw new Error(`${tid} came back ${JSON.stringify(row)}`);
+            throw new Error(`${tid} came back ${JSON.stringify(row)}, read ${t?.status}`);
           if (t.estimateLockedMin !== lock) throw new Error(`${tid}: lock ${t.estimateLockedMin}`);
           if (laDay(new Date(t.completedAt!)) !== day)
             throw new Error(
@@ -657,6 +658,8 @@ export const calibrationDevLane: Scenario = {
         if ('refused' in r) throw new Error(`${BATCH} rows refused: ${r.refused}`);
         if (r.rows.length !== BATCH || r.rows.some((x) => x.outcome !== 'done'))
           throw new Error(`${BATCH} rows came back ${r.rows.length}, not all done`);
+        if (r.rows.some((x, i) => x.id !== bulk[i] || Object.keys(x).join() !== 'id,outcome'))
+          throw new Error(`${BATCH} rows: not id and outcome alone, in the order sent`);
         const notesOf = async (i: number) => (await ctx.api.reads.getTask(bulk[i]!))?.notes;
         for (const [i, want] of [
           [0, 'Kept as it was.'],

@@ -23,6 +23,7 @@ import type {
   SittingEvent,
   SittingVerdict,
 } from '@aperture/shared';
+import { codeTimelineOf } from './codeTimeline';
 import { slotOfSitting, todayOrNull } from './coachTools';
 import { RpcParamError } from './types';
 import type { Tool } from './types';
@@ -201,6 +202,7 @@ function sittingRead(d: SittingDetail, now: number) {
   const { sitting: s, live } = d;
   const f = live?.facts ?? null;
   const entries = timelineOf(s, d.events);
+  const ct = codeTimelineOf(s, d.events, now);
   // The newest TIMELINE_MAX judged entries and the markers between them.
   let judgedLeft = TIMELINE_MAX;
   const kept: typeof entries = [];
@@ -254,6 +256,7 @@ function sittingRead(d: SittingDetail, now: number) {
       version: live?.version ?? 0,
       lang: lcLangName(live?.lang) ?? s.lang,
     },
+    codeTimeline: { ...ct, keptUntil: iso(ct.keptUntil) },
     editing:
       f && f.edits > 0
         ? {
@@ -267,7 +270,7 @@ function sittingRead(d: SittingDetail, now: number) {
     claudeNotes: s.claudeNotes
       ? { text: s.claudeNotes.text, updatedAt: iso(s.claudeNotes.updatedAt) }
       : null,
-    note: 'Snapshots between submits are kept 14 days, so an older sitting may have no "codeChanged" markers. `review` is their own words; `claudeNotes` are yours (set_claude_notes), kept apart.',
+    note: 'Snapshots between submits are kept until `codeTimeline.keptUntil` (15 days after Start), so an older sitting has an empty code timeline and may have no "codeChanged" markers. `review` is their own words; `claudeNotes` are yours (set_claude_notes), kept apart.',
   };
 }
 
@@ -332,6 +335,8 @@ export const LEETCODE_TOOLS: Tool[] = [
       'Talk from this data, not from memory, and never paste their code back at them — point at a line, a name or a case.',
       '`closedBy: "idle"` means Aperture closed it after 45 minutes with no activity, at the last activity + 5 minutes (its rep left in progress).',
       '`minutes` leaves out the stretches LeetCode’s timer was paused; `pausedMin` says how much.',
+      '`codeTimeline` shows how the code grew without the code itself: one row per minute that had an autosave (`minute` on the timeline’s clock; `chars`, `lines`, `codeLines` = lines that are neither blank nor comment; `added`/`removed` = lines changed since the previous row, null on the first), `firstCodeMinute` = when the first new line of code appeared after the first autosave (null if never), and `bucketMin` above 1 when a long sitting was thinned to at most 120 rows (each row then the last autosave of its bucket). Use it to split a sitting into plan, code and debug time.',
+      'Autosaves are kept until `codeTimeline.keptUntil` (15 days after Start). After that `kept` is false, `snapshots` is 0, `rows` is empty and `firstCodeMinute` is null, while every Run and Submit with its case, the final code, the editing facts, the trace, the review and your notes stay.',
       'Read-only.',
     ].join(' '),
     inputSchema: {

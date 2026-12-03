@@ -158,16 +158,17 @@ export function tasksWrites(c: Core, reads: Reads) {
     },
     // backfill_tasks (docs/areas/calibration/dev-lane.md) over this run's tasks: every id a row names must be one
     // the ledger recorded, bar an id starting UNKNOWN_TASK_ID, which no row can have (sent to prove the refusal).
-    // Returns the rows, or the refusal's text — a param error or the tool's own — so a step can read either.
+    // Returns the rows (id and outcome only: the tool returns no task, so a step reads one back through the API),
+    // or the refusal's text — a param error or the tool's own — so a step can read either.
     async backfillTasks(
       rows: Record<string, unknown>[],
-    ): Promise<{ rows: { id: string; outcome: string; task: DevTask }[] } | { refused: string }> {
+    ): Promise<{ rows: { id: string; outcome: string }[] } | { refused: string }> {
       for (const r of rows)
         if (typeof r?.id === 'string' && !r.id.startsWith(UNKNOWN_TASK_ID)) assertLedgerTask(r.id);
       try {
         const r = await tool('backfill_tasks', { tasks: rows });
         if (r.isError) return { refused: r.text };
-        return { rows: JSON.parse(r.text) as { id: string; outcome: string; task: DevTask }[] };
+        return { rows: JSON.parse(r.text) as { id: string; outcome: string }[] };
       } catch (err) {
         if (err instanceof McpRpcError && err.code === PARAM_ERROR) return { refused: err.message };
         throw err;
@@ -196,7 +197,7 @@ export function tasksWrites(c: Core, reads: Reads) {
     // refused, as the pipeline's cleanup does. A task already gone answers Not found — returned, not thrown.
     async deleteTask(
       id: string,
-    ): Promise<{ deleted: string; parts: string[] } | { notFound: true }> {
+    ): Promise<{ deleted: string; title: string | null; parts: string[] } | { notFound: true }> {
       assertLedgerTask(id);
       const unknownParts = (await reads.listTasks()).filter(
         (t) => t.parentId === id && !ledger.has(t.id),
@@ -209,8 +210,8 @@ export function tasksWrites(c: Core, reads: Reads) {
       const r = await tool('delete_task', { id });
       if (r.isError && /^Not found/.test(r.text)) return { notFound: true };
       if (r.isError) throw new Error(`mcp delete_task: ${r.text}`);
-      const out = JSON.parse(r.text) as { deleted: string; parts?: string[] };
-      return { deleted: out.deleted, parts: out.parts ?? [] };
+      const out = JSON.parse(r.text) as { deleted: string; title?: string; parts?: string[] };
+      return { deleted: out.deleted, title: out.title ?? null, parts: out.parts ?? [] };
     },
     // create_series: intent, then the server's id (the series counts from the user's today, server-side). A
     // param error (-32602) is raised before any dispatch, so it resolves the intent as `refused`; any other

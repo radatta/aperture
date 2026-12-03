@@ -36,7 +36,7 @@ All rules live in one file, `packages/shared/src/parts.ts`, which both `ApiClien
 **D4. The cascade.**
 
 - **Cancelling a parent** cancels its open parts first, each through the normal cancel path (so their blocks go), then the parent. Done parts stay as history.
-- **Permanently deleting a parent** deletes every part the same way, after a confirmation that names the count ("Delete “P2” and its 3 parts?"). MCP `delete_task` returns the part ids.
+- **Permanently deleting a parent** deletes every part the same way, after a confirmation that names the count ("Delete “P2” and its 3 parts?"). MCP `delete_task` returns the parent's title and the part ids.
 - **Acting on one part** never touches the parent or its siblings. A dropped part leaves the parent's sum and its count (`1/2`).
 
 **D5. Calibration: every part is a point, and so is the done parent.**

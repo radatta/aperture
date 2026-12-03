@@ -461,8 +461,21 @@ describe('createMcpClient', () => {
   });
 
   it('deletes a recorded task and returns what the server deleted; Not found comes back as notFound', async () => {
-    const fetch = server({ list_tasks: json([]), delete_task: json({ deleted: 'T1' }) });
-    expect(await client(fetch).writes.deleteTask('T1')).toEqual({ deleted: 'T1', parts: [] });
+    const fetch = server({
+      list_tasks: json([]),
+      delete_task: json({ deleted: 'T1', title: 'a' }),
+    });
+    expect(await client(fetch).writes.deleteTask('T1')).toEqual({
+      deleted: 'T1',
+      title: 'a',
+      parts: [],
+    });
+    const old = server({ list_tasks: json([]), delete_task: json({ deleted: 'T1' }) }); // a server before the title
+    expect(await client(old).writes.deleteTask('T1')).toEqual({
+      deleted: 'T1',
+      title: null,
+      parts: [],
+    });
     const gone = server({ list_tasks: json([]), delete_task: result('Not found: T1', true) });
     expect(await client(gone).writes.deleteTask('T1')).toEqual({ notFound: true });
   });

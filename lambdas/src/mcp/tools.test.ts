@@ -242,7 +242,11 @@ describe('mcp tools — tasks', () => {
         durationMin: 30,
       }),
     ).rejects.toThrow(PARENT_NO_EVENT_ERROR);
-    expect(await call('delete_task', { id: p.id })).toEqual({ deleted: p.id, parts: [x.id] });
+    expect(await call('delete_task', { id: p.id })).toEqual({
+      deleted: p.id,
+      title: p.title,
+      parts: [x.id],
+    });
     expect(((await call('list_tasks')) as Task[]).some((t) => t.id === x.id)).toBe(false);
   });
 
@@ -479,7 +483,7 @@ describe('mcp tools — tasks', () => {
       contentType: 'text/plain',
       size: 5,
     })) as { attachmentId: string };
-    expect(await call('delete_task', { id: t.id })).toEqual({ deleted: t.id });
+    expect(await call('delete_task', { id: t.id })).toEqual({ deleted: t.id, title: 'gone' });
     expect(objects.deleted).toEqual([`u/local/${t.id}/${up.attachmentId}`]);
     expect((await call('list_tasks')) as Task[]).toHaveLength(0);
     expect(await setup.listPlansForDay('2026-09-22')).toHaveLength(0);
@@ -493,6 +497,33 @@ describe('mcp tools — tasks', () => {
     await new Repo(doc, liveWrites(doc), 'local').putTask({ ...t, seriesId: 'series-1' });
     await expect(call('delete_task', { id: t.id })).rejects.toThrow(/Recurring occurrence/);
     expect((await call('list_tasks')) as Task[]).toHaveLength(1);
+  });
+
+  it('delete_task answers the title from the read it already makes', async () => {
+    const { call, dispatched } = makeEnv();
+    const t = (await call('create_task', { title: 'the right one' })) as Task;
+    dispatched.length = 0;
+    expect(await call('delete_task', { id: t.id })).toEqual({
+      deleted: t.id,
+      title: 'the right one',
+    });
+    expect(dispatched.map((d) => d.method)).toEqual(['getTask', 'listTasks', 'deleteTask']);
+    const d = TOOLS.find((x) => x.name === 'delete_task')!.description;
+    expect(d).toMatch(/title \(as last read\)/);
+    expect(d).toMatch(/\{ deleted, title, parts\? \}/);
+  });
+
+  it('delete_task on a task of another user answers Not found and names no title', async () => {
+    const { call, doc } = makeEnv();
+    const other = new BackendClient(new Repo(doc, liveWrites(doc), 'someone-else'), {
+      userId: 'someone-else',
+      now: () => 1_700_000_000_000,
+    });
+    const theirs = await other.createTask({ title: 'their private title' });
+    const err = await call('delete_task', { id: theirs.id }).catch((e: Error) => e);
+    expect(String(err)).toMatch(/Not found/);
+    expect(String(err)).not.toMatch(/private/);
+    expect((await other.getTask(theirs.id))?.title).toBe('their private title');
   });
 });
 
@@ -1030,7 +1061,7 @@ describe('mcp tools — due times', () => {
 });
 
 describe('mcp tools — backfill_tasks and the backfilled mark', () => {
-  type Row = { id: string; outcome: string; task: Task };
+  type Row = { id: string; outcome: string };
   const row = (id: string, over: Record<string, unknown> = {}) => ({
     id,
     actualMin: 40,
@@ -1044,12 +1075,17 @@ describe('mcp tools — backfill_tasks and the backfilled mark', () => {
     const b = await setup.createTask({ title: 'b' });
     const batch = [row(a.id), row(b.id, { estimateMin: 20 })];
     const out = (await call('backfill_tasks', { tasks: batch })) as Row[];
-    expect(out.map((r) => [r.outcome, r.task.status, r.task.backfilled])).toEqual([
-      ['done', 'done', true],
-      ['done', 'done', true],
+    expect(out).toEqual([
+      { id: a.id, outcome: 'done' },
+      { id: b.id, outcome: 'done' },
     ]);
+    for (const id of [a.id, b.id])
+      expect(await setup.getTask(id)).toMatchObject({ status: 'done', backfilled: true });
     const again = (await call('backfill_tasks', { tasks: batch })) as Row[];
-    expect(again.map((r) => r.outcome)).toEqual(['skipped', 'skipped']);
+    expect(again).toEqual([
+      { id: a.id, outcome: 'skipped' },
+      { id: b.id, outcome: 'skipped' },
+    ]);
     const points = await setup.getCalibration({ from: '2023-11-10', to: '2023-11-10' });
     expect(points.map((p) => [p.taskId, p.backfilled])).toEqual([
       [a.id, true],
@@ -1074,11 +1110,33 @@ describe('mcp tools — backfill_tasks and the backfilled mark', () => {
         row(c.id, { note: null }),
       ],
     })) as Row[];
-    expect(out.map((r) => r.task.notes)).toEqual([
-      'Scoped it.\n\nShipped it.',
-      'Kept.',
-      'Kept too.',
-    ]);
+    expect(out.map((r) => r.outcome)).toEqual(['done', 'done', 'done']);
+    const notes = await Promise.all([a, b, c].map(async (t) => (await setup.getTask(t.id))?.notes));
+    expect(notes).toEqual(['Scoped it.\n\nShipped it.', 'Kept.', 'Kept too.']);
+  });
+
+  it('backfill_tasks answers 100 rows of long notes in under 6,000 characters', async () => {
+    const { call, setup } = makeEnv();
+    const ids: string[] = [];
+    for (let i = 0; i < 100; i++)
+      ids.push(
+        (await setup.createTask({ title: `ticket ${i}`, estimateMin: 30, notes: 'n'.repeat(5000) }))
+          .id,
+      );
+    const out = (await call('backfill_tasks', { tasks: ids.map((id) => row(id)) })) as Row[];
+    expect(out.map((r) => r.id)).toEqual(ids);
+    for (const r of out) expect(Object.keys(r)).toEqual(['id', 'outcome']);
+    expect(JSON.stringify(out).length).toBeLessThan(6000);
+  });
+
+  it('the answer-shape descriptions say what each tool returns', () => {
+    const d = (name: string) => TOOLS.find((t) => t.name === name)!.description;
+    expect(d('backfill_tasks')).toMatch(/Returns \[\{ id, outcome \}\] in the order sent/);
+    expect(d('backfill_tasks')).toMatch(/tasks themselves are not returned/);
+    expect(d('backfill_tasks')).not.toMatch(/outcome: done \| skipped, task/);
+    expect(d('delete_task')).toMatch(/deleted task’s title/);
+    for (const n of ['backfill_tasks', 'delete_task', 'get_sitting'])
+      expect(d(n)).not.toMatch(/\b(he|his|him)\b/i);
   });
 
   it('refuses bad arguments as param errors before any dispatch', async () => {

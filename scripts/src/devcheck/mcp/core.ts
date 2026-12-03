@@ -227,6 +227,22 @@ export interface DevDayView {
   leetcode: unknown[];
 }
 
+// get_sitting's code timeline (lambdas/src/mcp/codeTimeline.ts): how the code grew, without the code.
+export interface DevCodeTimeline {
+  kept: boolean;
+  keptUntil: string;
+  snapshots: number;
+  bucketMin: number;
+  firstCodeMinute: number | null;
+  rows: {
+    minute: number;
+    chars: number;
+    lines: number;
+    codeLines: number;
+    added: number | null;
+    removed: number | null;
+  }[];
+}
 // What get_sitting and list_sittings answer (PR C) — the fields the scenario reads.
 export interface DevSittingRead {
   sitting: {
@@ -254,6 +270,7 @@ export interface DevSittingRead {
       }
   )[];
   code?: { final: string | null; version: number; lang: string | null };
+  codeTimeline?: DevCodeTimeline; // mcp-answers
   review?: { insight: string | null; tags: string[]; test?: boolean } | null;
   trace?: string | null; // coach-fixes: the trace comment before the first judged event (traced / none)
   claudeNotes?: { text: string; updatedAt: string } | null;

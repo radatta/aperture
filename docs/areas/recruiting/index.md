@@ -281,7 +281,17 @@ talk-through after a sitting and for prep planning. `get_sitting` carries the pr
 (`problemStatementText`, ≤ 3 KB) and the companies that asked it lately (`problemCompanies`), the timeline
 (`timelineOf`: every judged Run and Submit with verdict and case, each case field ≤ 300 chars, the newest 30, and
 `codeChanged` markers counting the snapshots between them — snapshots expire with the raw bulk, so an older
-sitting has none), the final code in full, editing facts and the review. `list_sittings` rows are heads only:
+sitting has none), the final code in full, editing facts and the review.
+
+Its `codeTimeline` (`codeTimelineOf`) is how the code grew, never the code: one row per minute with a snapshot, on the
+timeline's clock (pauses out), each the minute's last snapshot — `chars`, `lines`, `codeLines` (neither blank, nor
+comment, and holding a letter or digit), `added`/`removed` (trimmed lines as a multiset, so a re-indent or a moved
+line is neither; null on the first row) — and `firstCodeMinute`, the first snapshot after the first to hold a new
+non-comment line (the first is the baseline: the starter or restored code). Comment is language-blind: `#` and `//`
+lines, and `"""`, `'''` or `/*` blocks to their close, or to the end while still open. Past 120 minutes the rows
+thin to `bucketMin`-minute buckets (at most 120 rows, each a bucket's last snapshot). It is empty (`kept: false`,
+no rows, `firstCodeMinute` null) from `keptUntil` on — Start + 15 days, when the raw bulk expires (_Storage and
+expiry_ below) — even where TTL hasn't deleted every row yet, since a part-deleted list would read as whole. `list_sittings` rows are heads only:
 day, problem, status, minutes, outcome, prep target, `reviewed` and the user's tags; at most 100, `more` when cut.
 
 ### Storage and expiry
@@ -493,6 +503,7 @@ storage — a different risk class from a JWT. A device token sent to any other 
 | `lambdas/src/auth/verify.ts`                             | `resolveDeviceUserId`                                                                                                                                                                                                                                    |
 | `lambdas/src/backend.ts`                                 | the sitting methods, the rep's end hooks, `pullLiveSitting`                                                                                                                                                                                              |
 | `lambdas/src/mcp/leetcodeTools.ts`                       | `live_sitting` — _Claude watches live_; `get_sitting`, `list_sittings` — _Reading a sitting back_                                                                                                                                                        |
+| `lambdas/src/mcp/codeTimeline.ts`                        | `get_sitting`'s code timeline — _Reading a sitting back_                                                                                                                                                                                                 |
 | `lambdas/src/ddb/keys.ts`, `repo.ts`                     | `lcsit#` / `lcs#<id>#…` / `lcq#` keys; `lc#` holds the legacy rows, read-only (no writer)                                                                                                                                                                |
 | `cdk/src/lib/data-stack.ts`                              | TTL on `expiresAt` (both stages)                                                                                                                                                                                                                         |
 | `packages/shared/src/coach.ts`, `neetcode150.ts`         | the LeetCode coach's engine and catalog — [coach.md](coach.md) (its own files table)                                                                                                                                                                     |
