@@ -1,7 +1,21 @@
 #!/usr/bin/env python3
 """Verify the guard hooks against their fixture files.
 
-Run:  python3 .claude/hooks/testdata/run-fixtures.py
+Run:  python3 .claude/hooks/testdata/run-fixtures.py [--profile mac | --bash PATH] [--report FILE] [--time N]
+
+  (no flags)      this host as it is: hooks start under /bin/bash, their shebang. In the container that is the
+                  container run; on a Mac it is the real-Mac run (container-only suites then check their skip).
+  --profile mac   the emulated Mac, in the container (.claude/hooks/README.md → Testing): bash 3.2.57 from
+                  testdata/bash32.sh, a PATH without flock, timeout or setsid, `uname` saying Darwin, a non-container
+                  hostname, wrappers that refuse GNU-only date, find, stat and grep flags, and no cgroup.
+  --bash PATH     start hooks under PATH instead of /bin/bash (nothing else changes).
+  --report FILE   also write the output to FILE, headed by the host, each tool's path and version and
+                  `claude --version`.
+  --time N        no suites: each guard's benign payload N times, median and p90 in ms.
+
+A guard has three results: allow (exit 0, silent or context JSON), deny (exit 0, permissionDecision JSON) and
+guard-error (exit 2: the guard couldn't decide, so Claude Code blocks the call). Any other exit is an error no fixture
+may expect.
 
 Suites:
   coi-reverse-shell-guard.sh  <- reverse-shell-fixtures.jsonl
@@ -17,6 +31,11 @@ Suites:
                                  case on stdin, its prompt and reply through the environment)
   board-heartbeat.sh idle     <- handoff-fixtures.jsonl  (the self-compact hand-off against a temp main repo and a
                                  stub self-compact.sh: which copy runs, and that it never fails or delays Stop)
+  main-branch-guard.sh        <- main-branch-fixtures.jsonl  (Write/Edit payloads; {REPO} expands to the case's repo)
+  every guard                 <- guard-error-fixtures.jsonl  (each case names its "hook": faults that must block)
+
+Off the container (a Mac, or --profile mac) the container-only suites (both COI guards, board-heavy) check their skip
+instead: every case must pass silently. The board hand-off and hub self-check suites run only in the container.
 
 WHY THIS EXISTS AS A FILE-DRIVEN RUNNER, and not as an inline shell loop:
 COI's monitor matches its reverse-shell patterns against every process's argv.
@@ -27,7 +46,7 @@ the third kill on 2026-09-07 happened: a test harness for this very hook.
 So the fixtures live in a file, are read into this process's memory, and reach the
 hook over STDIN. No flagged string ever appears in any process's argv:
   argv here          -> ["python3", "<this file>"]
-  argv of the hook   -> ["bash", "<hook path>"]
+  argv of the hook   -> ["/bin/bash", "<hook path>"]
 Both are clean. Keep it that way — do not "simplify" this into a shell one-liner.
 
 The commit and gh-safety guards run git (branch check, staged-diff scan), so their fixtures get a
@@ -56,20 +75,46 @@ Every throwaway repo is configured as the maintainer's GitHub login with its nor
 block), and the hook never inherits this process's GIT_AUTHOR_*/GIT_COMMITTER_*. A repo-suite case may set "identity"
 ({"name", "email"} overriding that config), "head_author" ({"name", "email"}: a first commit by that author, for
 --amend), "env" (extra environment for the hook, e.g. GIT_COMMITTER_EMAIL) and "ids_patch" (merged into the copied
-identifiers.json; null deletes a key, e.g. maintainer.github, to prove the hook fails open).
+identifiers.json; null deletes a key, e.g. maintainer.github, to prove the hook denies when it can't check).
+Any suite's case may also set "hide" (tool names taken off the hook's PATH, e.g. node), "stub" ({name: script}: a
+tool on the hook's PATH replaced by that script), "raw" (the hook's stdin as given, instead of a payload), "lone"
+(run a copy of the hook alone in a temp dir, its sourced helpers missing), "signal" (sent once a stub has written
+the file named in $HOOK_FIXTURE_MARK, so the hook is known to be past its header), "close_stderr" and "bash32" (start
+it under bash 3.2: the helper's build, or /bin/bash on a Mac). In a stub, {REAL:<tool>} is that tool's own path, for
+a stub that fails one subcommand and runs the real tool otherwise. "fsize0" starts the hook unable to write any file
+(a full disk, for its here-strings' temp files). A "guard-error" case passes only with
+`guard-error: <hook>` on stderr (a parse error exits 2 too), except under "close_stderr".
 """
 
+from __future__ import annotations
+
+import argparse
 import fcntl
 import json
 import os
 import pathlib
+import re
 import shutil
+import resource
+import signal
+import statistics
 import subprocess
 import sys
 import tempfile
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
+DARWIN = sys.platform == "darwin"
+HOOK_SHELL = "/bin/bash"  # every hook's shebang; --bash and --profile mac change it
+PROFILE = ""  # "mac": the emulated Mac (main → mac_profile)
+# Off the COI container (a Mac, or any host not named coi-*): container-only suites check their skip, and the suites
+# that need the board are left out. --profile mac sets it too.
+OFF_CONTAINER = DARWIN or not os.uname().nodename.startswith("coi-")
+FARM_ROOT = ""  # per-run temp dir for PATH farms (hide / stub / the Mac profile)
+# The guards: deny-by-default header, `"onFailure": "block"` on every PreToolUse registration.
+GUARDS = ("precommit-guard.sh", "gh-safety-guard.sh", "secrets-read-guard.sh", "main-branch-guard.sh",
+          "mcp-dev-ledger.sh", "coi-reverse-shell-guard.sh", "coi-grep-guard.sh")
+CONTAINER_ONLY = ("coi-reverse-shell-guard.sh", "coi-grep-guard.sh", "board-heavy-guard.sh")
 PLACEHOLDERS = {"{FAKE_AWS_KEY}": "AKIA" + "IOSFODNN7EXAMPLE", "{PAD_200K}": "\n".join(["padding line"] * 16000)}
 REPO_ROOT = HERE.parent.parent.parent
 _IDS = json.loads((REPO_ROOT / "identifiers.json").read_text(encoding="utf-8"))
@@ -101,6 +146,7 @@ REGISTERED = {
     "gh-safety-guard.sh": ("Bash", "Monitor"),
     "board-heavy-guard.sh": ("Bash",),
     "secrets-read-guard.sh": ("Read", "Grep", "Glob"),
+    "main-branch-guard.sh": ("Write", "Edit"),
 }
 
 # PostToolUse registrations, checked the same way.
@@ -133,31 +179,116 @@ SUITES = [
     ("mcp-dev-ledger.sh", "mcp-ledger-fixtures.jsonl", "mcp__aperture-dev__delete_task", True),
     ("board-heavy-guard.sh", "board-heavy-fixtures.jsonl", "Bash", False, "board"),
     ("secrets-read-guard.sh", "secrets-read-fixtures.jsonl", "Read", False),
+    ("main-branch-guard.sh", "main-branch-fixtures.jsonl", "Write", True),
+    (None, "guard-error-fixtures.jsonl", "Bash", False),  # each case names its "hook" (and "repo")
 ]
+
+
+def bash32() -> str:
+    """bash 3.2: the Mac's own /bin/bash, else the helper's cached build (built on first use)."""
+    global B32
+    if DARWIN:
+        return "/bin/bash"
+    if not B32:  # once, before --profile mac's uname shim would make the helper refuse
+        r = subprocess.run([str(HERE / "bash32.sh")], stdout=subprocess.PIPE, text=True)  # its stderr: progress, errors
+        if r.returncode != 0:
+            sys.exit(f"bash 3.2 unavailable: testdata/bash32.sh exited {r.returncode} (its output is above)")
+        B32 = r.stdout.strip()
+    return B32
+
+
+B32 = ""
+
+
+def farm(hide: tuple = (), stubs: dict | None = None, base: str | None = None) -> str:
+    """A PATH of one dir: a link to every tool on `base` (default this process's PATH, first one wins) except
+    `hide`, and `stubs` ({name: script text}) written in. Cached per argument set for the run."""
+    key = json.dumps([sorted(hide), sorted((stubs or {}).items()), base])
+    cache = FARMS.get(key)
+    if cache:
+        return cache
+    d = tempfile.mkdtemp(prefix="farm-", dir=FARM_ROOT)
+    for src in (base or os.environ["PATH"]).split(":"):
+        if not os.path.isdir(src):
+            continue
+        for name in os.listdir(src):
+            p = os.path.join(src, name)
+            if name in hide or os.path.lexists(os.path.join(d, name)) or not os.access(p, os.X_OK) or os.path.isdir(p):
+                continue
+            os.symlink(p, os.path.join(d, name))
+    for name, text in (stubs or {}).items():
+        p = pathlib.Path(d) / name
+        if p.is_symlink():
+            p.unlink()
+        p.write_text(text, encoding="utf-8")
+        os.chmod(p, 0o755)
+    FARMS[key] = d
+    return d
+
+
+FARMS: dict[str, str] = {}
 
 
 def decision_for(
     hook: pathlib.Path, tool: str, tool_input: dict, cwd: str | None, extra: dict | None = None,
-    env: dict | None = None,
+    env: dict | None = None, case: dict | None = None,
 ) -> tuple[str, str]:
     """Run the hook with a PreToolUse payload (plus `extra` keys, and `env` for the process); return its
-    permission decision and reason."""
+    permission decision and reason. `case` adds the fault keys (hide, stub, raw, lone, signal, close_stderr, bash32)."""
+    case = case or {}
     payload = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": tool_input, **(extra or {})}
     if cwd:
         payload["cwd"] = cwd
+    env = dict(env if env is not None else os.environ)
+    if case.get("hide") or case.get("stub"):
+        real = lambda m: shutil.which(m.group(1), path=env.get("PATH")) or "/nonexistent/" + m.group(1)
+        stubs = {k: re.sub(r"\{REAL:([\w.-]+)\}", real, v) for k, v in (case.get("stub") or {}).items()}
+        env["PATH"] = farm(tuple(case.get("hide", ())), stubs, env.get("PATH"))
+    mark = ""
+    if case.get("signal"):  # a stub writes this file once the hook reaches it: past the header, so the trap is set
+        mark = os.path.join(tempfile.mkdtemp(prefix="mark-", dir=FARM_ROOT), "reached")
+        env["HOOK_FIXTURE_MARK"] = mark
+    if case.get("lone"):  # the hook by itself: _hook-common.sh and _coi-patterns.sh are missing
+        lone = pathlib.Path(tempfile.mkdtemp(prefix="lone-", dir=FARM_ROOT)) / hook.name
+        shutil.copy2(hook, lone)
+        hook = lone
+    shell = bash32() if case.get("bash32") else HOOK_SHELL
+    stdin = case["raw"] if "raw" in case else json.dumps(payload)
     try:  # a hook that hangs fails its case instead of the run (Claude Code would time it out and run the tool)
-        proc = subprocess.run(
-            ["bash", str(hook)],
-            input=json.dumps(payload),
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=30,
+        proc = subprocess.Popen(
+            [shell, str(hook)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL if case.get("close_stderr") else subprocess.PIPE, text=True, env=env,
+            # a closed fd 2, not /dev/null: the trap's own message must not turn exit 2 into 1
+            preexec_fn=(lambda: os.close(2)) if case.get("close_stderr") else full_disk if case.get("fsize0") else None,
         )
+        if case.get("signal"):
+            proc.stdin.write(stdin)
+            proc.stdin.flush()
+            if "cat" not in case.get("stub", {}):  # else the hook waits in `INPUT=$(cat)` and no later stub is reached
+                proc.stdin.close()
+                proc.stdin = None
+            end = time.time() + 15
+            while not os.path.exists(mark) and time.time() < end and proc.poll() is None:
+                time.sleep(0.02)
+            if not os.path.exists(mark):  # else the row would pass on any guard-error, not the signal's
+                proc.kill()
+                proc.communicate()
+                return "ERROR(the stub that writes $HOOK_FIXTURE_MARK was never reached)", ""
+            proc.send_signal(getattr(signal, "SIG" + case["signal"]))
+            out, err = proc.communicate(timeout=30)
+        else:
+            out, err = proc.communicate(stdin, timeout=30)
     except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
         return "ERROR(timeout 30 s)", ""
+    except BrokenPipeError:
+        out, err = proc.communicate(timeout=30)
+    proc = subprocess.CompletedProcess(proc.args, proc.returncode, out, err or "")
+    if proc.returncode == 2:  # the header's exit: Claude Code blocks the call and shows stderr
+        return "guard-error", proc.stderr.strip()
     if proc.returncode != 0:
-        return f"ERROR(rc={proc.returncode}): {proc.stderr.strip()[:120]}", ""
+        return f"ERROR(rc={proc.returncode}): {home_safe(proc.stderr.strip())[:120]}", ""
     out = proc.stdout.strip()
     if not out:
         return "allow", ""  # silent pass-through
@@ -170,8 +301,19 @@ def decision_for(
         return f"ERROR(unparsable): {exc}", ""
 
 
+def home_safe(text: str) -> str:
+    """Hook stderr names absolute paths; a report is pasted, so the home folder becomes ~."""
+    return text.replace(str(pathlib.Path.home()), "~")
+
+
+def full_disk() -> None:
+    """A write past 0 bytes fails (EFBIG) instead of killing the hook (SIGXFSZ ignored, as a full disk's ENOSPC)."""
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+
+
 def make_repo(root: str, branch: str, identity: dict | None = None) -> str:
-    repo = tempfile.mkdtemp(dir=root)
+    repo = os.path.realpath(tempfile.mkdtemp(dir=root))
     subprocess.run(["git", "init", "-q", "-b", branch, repo], check=True)
     for key, value in {**IDENTITY, **(identity or {})}.items():
         subprocess.run(["git", "-C", repo, "config", f"user.{key}", expand_ids(value)], check=True)
@@ -214,8 +356,12 @@ def claude_ancestor() -> str:
 
 
 def own_start() -> str:
-    """This process's start time (field 22 of /proc/self/stat), as sb_alive compares it."""
-    return pathlib.Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19]
+    """This process's start time (field 22 of /proc/self/stat), as sb_alive compares it; "0" without /proc (a Mac,
+    where the board suites only check their skip)."""
+    try:
+        return pathlib.Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19]
+    except OSError:
+        return "0"
 
 
 def board_env(case: dict, root: str) -> dict:
@@ -232,6 +378,8 @@ def board_env(case: dict, root: str) -> dict:
         **case.get("cgroup", {}),
     }
     for name, value in files.items():
+        if OFF_CONTAINER:  # no cgroup: what a Mac has
+            break
         if value is not None:  # null = the file is absent (e.g. no memory.stat: not in the container)
             (cg / name).write_text(value, encoding="utf-8")
     limits = json.loads((HERE.parents[2] / "scripts/board/limits.json").read_text(encoding="utf-8"))
@@ -282,7 +430,7 @@ SECRET_DIRS = {
 
 def run_case(hook: pathlib.Path, tool: str, case: dict, root: str | None, scratch: str, board: bool = False) -> tuple[str, str]:
     tool = case.get("tool", tool)
-    tool_input = case["input"] if "input" in case else {"command": expand_ids(case["cmd"])}
+    tool_input = case["input"] if "input" in case else {"command": expand_ids(case.get("cmd", ""))}
     raw = json.dumps(tool_input)
     cwd = case.get("cwd")
     if any(p in raw + (cwd or "") for p in [*SECRET_DIRS, "{LINK_PARENT}"]):
@@ -304,17 +452,33 @@ def run_case(hook: pathlib.Path, tool: str, case: dict, root: str | None, scratc
         tool_input = json.loads(raw)
     if "{PAD_200K}" in raw:  # a field past the 64 KiB pipe buffer (the SIGPIPE fail-open)
         tool_input = json.loads(raw.replace("{PAD_200K}", json.dumps(PLACEHOLDERS["{PAD_200K}"])[1:-1]))
+    if cwd == "{GONE}":  # a session cwd that no longer exists
+        cwd = tempfile.mkdtemp(dir=scratch)
+        os.rmdir(cwd)
     if board:
-        return decision_for(hook, tool, tool_input, None, case.get("payload"), env=board_env(case, root))
+        return decision_for(hook, tool, tool_input, None, case.get("payload"), env=board_env(case, root), case=case)
     if root is None:
         if hook.name == "secrets-read-guard.sh":
-            # A hostile launch environment: no UTF-8 locale (the hook must set its own for the case-fold cases) and
-            # extglob forced on (the hook must switch it off for the extglob case).
+            # A hostile launch environment: extglob forced on (the hook must switch it off for the extglob case), and a
+            # plain C locale unless the case sets one (the hook pins LC_ALL=C itself; a UTF-8 case proves the pin).
             env = {k: v for k, v in os.environ.items() if not k.startswith("LC_") and k != "LANG"}
-            env.update(LANG="C", BASHOPTS="extglob")
-            return decision_for(hook, tool, tool_input, cwd, case.get("payload"), env=env)
-        return decision_for(hook, tool, tool_input, cwd, case.get("payload"))
+            env.update(LANG="C", BASHOPTS="extglob", **case.get("env", {}))
+            return decision_for(hook, tool, tool_input, cwd, case.get("payload"), env=env, case=case)
+        return decision_for(hook, tool, tool_input, cwd, case.get("payload"), env=hook_env(case.get("env")), case=case)
     repo = make_repo(root, case.get("branch", "fixture-branch"), case.get("identity"))
+    if "{REPO_LINK}" in json.dumps(tool_input):  # the same repo, spelled through a symlink
+        link = tempfile.mktemp(prefix="link-", dir=root)
+        os.symlink(repo, link)
+        tool_input = json.loads(json.dumps(tool_input).replace("{REPO_LINK}", link))
+    if "{REPO}/linkout/" in json.dumps(tool_input):  # a link inside the repo to a dir outside it
+        os.symlink(tempfile.mkdtemp(prefix="out-", dir=root), os.path.join(repo, "linkout"))
+    if "{REPO}" in json.dumps(tool_input):
+        tool_input = json.loads(json.dumps(tool_input).replace("{REPO}", repo))
+    if case.get("detach"):
+        subprocess.run(["git", "-C", repo, "commit", "-q", "--allow-empty", "-m", "base"], check=True, env=hook_env(None))
+        subprocess.run(["git", "-C", repo, "checkout", "-q", "--detach"], check=True)
+    if case.get("break_head"):  # a repo whose HEAD git can't read
+        pathlib.Path(repo, ".git", "HEAD").write_text("garbage\n", encoding="utf-8")
     if "head_author" in case:
         who = case["head_author"]
         author = {"GIT_AUTHOR_NAME": expand_ids(who["name"]), "GIT_AUTHOR_EMAIL": expand_ids(who["email"])}
@@ -327,7 +491,8 @@ def run_case(hook: pathlib.Path, tool: str, case: dict, root: str | None, scratc
         src = pathlib.Path(repo) / "scripts" / "src"
         src.mkdir(parents=True)
         for name in ("identifiers.ts", "identifiers-scan.ts", "mac-root.ts", "commit-identity.ts"):
-            shutil.copy2(REPO_ROOT / "scripts" / "src" / name, src / name)
+            if name not in case.get("ids_drop", ()):
+                shutil.copy2(REPO_ROOT / "scripts" / "src" / name, src / name)
         # A synthetic Mac root, so the projects-folder rule exists here ({ID_FOLDER}); excluded, not committed.
         local = pathlib.Path(repo) / ".local"
         local.mkdir()
@@ -336,6 +501,8 @@ def run_case(hook: pathlib.Path, tool: str, case: dict, root: str | None, scratc
             f.write(".local/\n")
         if case.get("stage_ids"):
             subprocess.run(["git", "-C", repo, "add", "identifiers.json"], check=True)
+        if case.get("ids_rm"):  # tracked, then gone from the working tree
+            (pathlib.Path(repo) / "identifiers.json").unlink()
     if "stage" in case:
         content = expand_ids(case["stage"])
         for key, value in PLACEHOLDERS.items():
@@ -364,7 +531,8 @@ def run_case(hook: pathlib.Path, tool: str, case: dict, root: str | None, scratc
         for name in (hook.name, "_hook-common.sh"):
             shutil.copy2(hook.parent / name, hooks / name)
         hook = hooks / hook.name
-    decision = decision_for(hook, tool, tool_input, repo, case.get("payload"), env=hook_env(case.get("env")))
+    run_cwd = cwd if case.get("cwd") == "{GONE}" else repo  # a repo suite's cwd is its repo, unless it's gone
+    decision = decision_for(hook, tool, tool_input, run_cwd, case.get("payload"), env=hook_env(case.get("env")), case=case)
     if "expect_ledger" in case or "ledger_count" in case:
         lines = ledger.read_text(encoding="utf-8").splitlines() if ledger.exists() else []
         parsed = []
@@ -382,12 +550,12 @@ def run_case(hook: pathlib.Path, tool: str, case: dict, root: str | None, scratc
     return decision
 
 
-def run_suite(hook_name: str, fixtures_name: str, tool: str, root: str | None, scratch: str, board: bool = False) -> tuple[int, int]:
-    hook = HERE.parent / hook_name
-    if not hook.exists():
-        print(f"hook not found: {hook}", file=sys.stderr)
+def run_suite(hook_name: str | None, fixtures_name: str, tool: str, root: str | None, scratch: str, board: bool = False) -> tuple[int, int]:
+    if hook_name and not (HERE.parent / hook_name).exists():
+        print(f"hook not found: {HERE.parent / hook_name}", file=sys.stderr)
         return 1, 1
-    print(f"\n== {hook_name} ==")
+    skip = OFF_CONTAINER and hook_name in CONTAINER_ONLY
+    print(f"\n== {hook_name or fixtures_name} ==" + (" (off the container: every case must pass silently)" if skip else ""))
     failures = total = 0
     for line in (HERE / fixtures_name).read_text(encoding="utf-8").splitlines():
         line = line.strip()
@@ -396,11 +564,22 @@ def run_suite(hook_name: str, fixtures_name: str, tool: str, root: str | None, s
         total += 1
         case = json.loads(line)
         expected = case["expect"]
-        actual, reason = run_case(hook, tool, case, root, scratch, board)
+        hook = HERE.parent / (case.get("hook") or hook_name)
+        case_root = root if hook_name or not case.get("repo") else scratch
+        if skip:  # the skip contract: a container-only hook on another host lets everything through, silently
+            expected = "allow"
+            case = {k: v for k, v in case.items() if k not in ("reason", "running", "runningDead", "nudged")}
+        if case.get("container_only") and OFF_CONTAINER:
+            expected = case.get("expect_off", "allow")
+        actual, reason = run_case(hook, case.get("tool", tool), case, case_root, scratch, board)
         ok = actual == expected and case.get("reason", "") in reason
+        if ok and expected == "guard-error" and not case.get("close_stderr"):  # the header's exit, not a parse error's
+            ok = f"guard-error: {hook.stem}" in reason
         if not ok:
             failures += 1
-        label = (case.get("cmd") or json.dumps(case["input"])).splitlines()[0][:56]
+        label = (case.get("cmd") or json.dumps(case.get("input", case.get("raw", "")))).splitlines()[0][:56]
+        if not hook_name:
+            label = f"{hook.name[:-3]}: {case['why'][:48]}"
         print(f"{'ok  ' if ok else 'FAIL'}  {expected:<5} got {actual:<7} {label}")
         if not ok:
             print(f"          reason expected: {case['why']}")
@@ -445,6 +624,28 @@ def check_registration() -> tuple[int, int]:
         ok = os.access(HERE.parent / hook_name, os.X_OK)
         failures += not ok
         print(f"{'ok  ' if ok else 'FAIL'}  {hook_name} is executable")
+    # `"onFailure": "block"` on every PreToolUse entry of a guard, and on no other entry: a guard that can't start,
+    # times out or exits oddly then blocks too. board-heavy is a load cap and stays open (and a PostToolUse call has
+    # already run). Each guard opens with the deny-by-default header, before anything it sources.
+    for event, entries in settings["hooks"].items():
+        for entry in entries:
+            for h in entry["hooks"]:
+                name = pathlib.PurePath(h["command"].split()[0]).name
+                want = event == "PreToolUse" and name in GUARDS
+                total += 1
+                ok = (h.get("onFailure") == "block") == want
+                failures += not ok
+                print(f"{'ok  ' if ok else 'FAIL'}  {name} on {event} {entry.get('matcher', '')}: onFailure {h.get('onFailure')!r}"
+                      + ("" if ok else f", want {'block' if want else 'none'}"))
+    for hook_name in GUARDS:
+        text = (HERE.parent / hook_name).read_text(encoding="utf-8")
+        head = re.split(r"\n[ \t]*source ", text, maxsplit=1)[0]
+        total += 1
+        ok = all(x in head for x in (
+            "GUARD_OK=0", """trap '[ "$GUARD_OK" = 1 ] || {""", "exit 2; }' EXIT", "exit 2' TERM INT HUP",
+            "pass() { GUARD_OK=1; exit 0; }"))
+        failures += not ok
+        print(f"{'ok  ' if ok else 'FAIL'}  {hook_name} opens with the deny-by-default header")
     # Per script and event: exactly the expected (matcher, args) registrations, so a second, wrong one (`working` on
     # Stop beside `idle`) fails too.
     for hook_name, pairs in REGISTERED_EVENTS.items():
@@ -553,23 +754,32 @@ def compaction_case(hook: pathlib.Path, case: dict, root: str) -> list[str]:
     env = {k: v for k, v in os.environ.items() if k not in ("APERTURE_HANDOFF_FORK", "GH_REPO", "GH_TOKEN")}
     path = env["PATH"]
     if case.get("no_claude"):  # drop every PATH dir holding a real claude; HOME hides ~/.local/bin/claude
+        if PROFILE == "mac":  # PATH is one farm of links, so hide claude in it rather than drop the dir
+            path = farm(("claude",), None, path)
         path = ":".join(d for d in path.split(":") if not os.access(os.path.join(d, "claude"), os.X_OK))
         env["HOME"] = stub_dir
     env.update(PATH=f"{stub_dir}:{path}", APERTURE_HANDOFF_TIMEOUT="2", STUB_ARGV_FILE=str(argv_file))
     env.update(case.get("stub", {}), **case.get("env", {}))
+    if case.get("tools"):  # tools replaced on the hook's PATH ({name: script}), e.g. a hostname that says "not COI"
+        env["PATH"] = f"{stub_dir}:" + farm((), case["tools"], path)
+    # Off the container the handoff is skipped by design (Q5): every precompact case then checks that skip instead.
+    skip = OFF_CONTAINER and case["hook"] == "precompact-handoff.sh" and case.get("host") != "mac"
+    if skip:
+        case = {"hook": case["hook"], "why": case["why"], "called": False, "stdout_empty": True,
+                "log": ["skip reason=not-container"], "absent": [".lock-*"]}
     held = None
     if case.get("hold_lock"):  # flock(2), the same lock flock(1) takes in the hook
         held = open(handoffs / f".lock-{SID[:8]}", "w")
         fcntl.flock(held, fcntl.LOCK_EX)
     try:
-        proc = subprocess.run(["bash", str(hook)], input=json.dumps(payload), capture_output=True, text=True, env=env)
+        proc = subprocess.run([HOOK_SHELL, str(hook)], input=json.dumps(payload), capture_output=True, text=True, env=env)
     finally:
         if held:
             held.close()
 
     problems = []
     if proc.returncode != 0:
-        problems.append(f"exit {proc.returncode}: {proc.stderr.strip()[:120]}")
+        problems.append(f"exit {proc.returncode}: {home_safe(proc.stderr.strip())[:120]}")
     if "stdout_exact" in case:  # a lane's block: exactly these lines, nothing else
         want = "".join(line.replace("{LANEFILE}", lane_file) + "\n" for line in case["stdout_exact"])
         if proc.stdout != want:
@@ -577,7 +787,7 @@ def compaction_case(hook: pathlib.Path, case: dict, root: str) -> list[str]:
     elif (case.get("stdout_empty") or case["hook"] in SILENT) and proc.stdout.strip():
         problems.append(f"stdout not empty: {proc.stdout.strip()[:80]}")
     if case.get("stderr_empty") and proc.stderr.strip():
-        problems.append(f"stderr not empty: {proc.stderr.strip()[:80]}")
+        problems.append(f"stderr not empty: {home_safe(proc.stderr.strip())[:80]}")
     problems += [f"stdout lacks {x!r}" for x in case.get("stdout", []) if x not in proc.stdout]
     problems += [f"stdout has {x!r}" for x in case.get("stdout_absent", []) if x in proc.stdout]
     if "called" in case and argv_file.exists() != case["called"]:
@@ -623,6 +833,8 @@ def run_compaction_suite(root: str) -> tuple[int, int]:
         failures += 1
         print(f"FAIL  lanes.ts PHASES has {len(lane_phases())} phases, the lane block's list 11")
     for case in cases:
+        if case.get("host") == ("container" if OFF_CONTAINER else "mac"):
+            continue  # a case for the other host class
         total += 1
         problems = compaction_case(HERE.parent / case["hook"], case, root)
         failures += bool(problems)
@@ -664,11 +876,11 @@ def run_hub_nudge_suite() -> tuple[int, int]:
         if "log" in case:
             env.update(HUB_NUDGE_LOG="1", HUB_NUDGE_SESSION="dispatch", APERTURE_BOARD_DIR=board)
         r = subprocess.run(
-            ["bash", str(HERE.parent / "board-hub-nudge.sh"), "check"],
+            [HOOK_SHELL, str(HERE.parent / "board-hub-nudge.sh"), "check"],
             input=hub_nudge_turn(case), capture_output=True, text=True, env=env, timeout=20,
         )
         got = [x for x in r.stdout.splitlines() if x]
-        problems = [f"rc={r.returncode} {r.stderr.strip()[:120]}"] if r.returncode or r.stderr else []
+        problems = [f"rc={r.returncode} {home_safe(r.stderr.strip())[:120]}"] if r.returncode or r.stderr else []
         problems += [] if got == case["expect"] else [f"want {case['expect']}, got {got}"]
         if "log" in case:
             text = "".join(f.read_text(encoding="utf-8") for f in pathlib.Path(board, "history").glob("nudges-*.jsonl"))
@@ -833,24 +1045,175 @@ def run_handoff_suite(root: str) -> tuple[int, int]:
     return failures, total
 
 
+def mac_profile() -> None:
+    """--profile mac: the hooks see a Mac (Appendix C of the lane plan; .claude/hooks/README.md → Testing)."""
+    global HOOK_SHELL, OFF_CONTAINER
+    b32 = bash32()
+    HOOK_SHELL, OFF_CONTAINER = b32, True
+    # GNU-only flags a Mac's tools don't take: the wrapper fails loudly instead of quietly working.
+    refuse = lambda tool, pat: (
+        "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in " + pat + ") echo \"" + tool
+        + " (Mac profile): GNU-only flag $a\" >&2; exit 64 ;; esac; done\nexec " + shutil.which(tool) + ' "$@"\n'
+    )
+    stubs = {
+        "bash": "#!/bin/sh\nexec " + b32 + ' "$@"\n',
+        "uname": "#!/bin/sh\ncase \"${1:-}\" in ''|-s) echo Darwin ;; -m) echo arm64 ;; *) exec "
+        + shutil.which("uname") + ' "$@" ;; esac\n',
+        "hostname": "#!/bin/sh\necho mac-host.local\n",
+        "date": refuse("date", "-d|--date*|-Is|--iso*|--rfc*"),
+        "find": refuse("find", "-printf|-fprintf|-regextype|-readable"),
+        "stat": refuse("stat", "-c|--format*|--printf*"),
+        "grep": refuse("grep", "-P|--perl-regexp"),
+    }
+    os.environ["PATH"] = farm(("flock", "timeout", "setsid"), stubs)
+    cg = tempfile.mkdtemp(prefix="no-cgroup-", dir=FARM_ROOT)
+    os.environ["APERTURE_CGROUP_DIR"] = cg  # the board's container test reads this dir: empty, like a Mac
+
+
+def host_report() -> str:
+    """The header of a --report: the host, the shell hooks start under, each tool's path and version."""
+    def first(cmd: list[str]) -> str:
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+            return (r.stdout or r.stderr).strip().splitlines()[0] if (r.stdout or r.stderr).strip() else f"rc={r.returncode}"
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return f"unavailable ({exc.__class__.__name__})"
+    u = os.uname()  # no nodename: a Mac's is often its owner's name, and this text gets pasted
+    home = os.path.expanduser("~")
+    tilde = lambda p: "~" + p[len(home):] if p and home != "/" and p.startswith(home + "/") else p
+    lines = [f"host: {u.sysname} {u.release} {u.machine}", f"profile: {PROFILE or 'none'}",
+             f"hooks start under: {tilde(HOOK_SHELL)} — {first([HOOK_SHELL, '--version'])}"]
+    if PROFILE == "mac":
+        lines.append("tools: this host's own (GNU) builds, behind wrappers that refuse GNU-only flags — not BSD's")
+    for tool in ("jq", "git", "python3", "node", "grep", "sed", "find", "date", "stat", "hostname", "flock", "timeout", "setsid", "claude"):
+        where = tilde(shutil.which(tool))
+        ver = first([tool, "--version"]) if where else ""
+        lines.append(f"{tool}: {where or 'MISSING'}{'  ' + ver if ver else ''}")
+    return "\n".join(lines) + "\n"
+
+
+# --time: each guard's benign payload, the call it sees most. (hook, tool, tool_input, needs a repo)
+TIMED = [
+    ("coi-reverse-shell-guard.sh", "Bash", {"command": "ls"}, False),
+    ("gh-safety-guard.sh", "Bash", {"command": "ls"}, False),
+    ("gh-safety-guard.sh", "Bash", {"command": "git commit -m 'added timing case'"}, True),
+    ("precommit-guard.sh", "Bash", {"command": "ls"}, False),
+    ("precommit-guard.sh", "Bash", {"command": "git commit -m 'added timing case'"}, True),
+    ("secrets-read-guard.sh", "Read", {"file_path": "/etc/hostname"}, False),
+    ("secrets-read-guard.sh", "Grep", {"pattern": "x", "glob": "*", "path": "{REPO}"}, True),
+    ("coi-grep-guard.sh", "Grep", {"pattern": "x"}, False),
+    ("main-branch-guard.sh", "Write", {"file_path": "{REPO}/x.txt"}, True),
+    ("mcp-dev-ledger.sh", "mcp__aperture-dev__update_task", {"id": "t1", "title": "x"}, False),
+    ("board-heavy-guard.sh", "Bash", {"command": "ls"}, False),
+]
+
+
+def time_guards(n: int, root: str) -> int:
+    print(f"{'guard':<28} {'payload':<44} {'median':>7} {'p90':>7}  (ms, {n} runs, {HOOK_SHELL})")
+    repo = make_repo(root, "fixture-branch")
+    shutil.copy2(REPO_ROOT / "identifiers.json", pathlib.Path(repo) / "identifiers.json")
+    src = pathlib.Path(repo) / "scripts" / "src"
+    src.mkdir(parents=True)
+    for name in ("identifiers.ts", "identifiers-scan.ts", "mac-root.ts", "commit-identity.ts"):
+        shutil.copy2(REPO_ROOT / "scripts" / "src" / name, src / name)
+    (pathlib.Path(repo) / "staged.txt").write_text("plain text\n", encoding="utf-8")
+    subprocess.run(["git", "-C", repo, "add", "staged.txt"], check=True)
+    for hook_name, tool, tool_input, needs_repo in TIMED:
+        tool_input = json.loads(json.dumps(tool_input).replace("{REPO}", repo))
+        payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": tool_input,
+                              **({"cwd": repo} if needs_repo else {})})
+        ms = []
+        for _ in range(n):
+            t = time.perf_counter()
+            subprocess.run([HOOK_SHELL, str(HERE.parent / hook_name)], input=payload, capture_output=True, text=True, env=hook_env(None))
+            ms.append((time.perf_counter() - t) * 1000)
+        ms.sort()
+        print(f"{hook_name:<28} {tool + ' ' + json.dumps(tool_input)[:38]:<44} {statistics.median(ms):>7.1f} {ms[int(0.9 * (n - 1))]:>7.1f}")
+    return 0
+
+
+class Tee:
+    def __init__(self, *streams):
+        self.streams = streams
+
+    def write(self, s):
+        for st in self.streams:
+            st.write(s)
+
+    def flush(self):
+        for st in self.streams:
+            st.flush()
+
+
 def main() -> int:
+    global HOOK_SHELL, PROFILE, FARM_ROOT
+    ap = argparse.ArgumentParser(description="Run the hook fixtures (see the module docstring).")
+    ap.add_argument("--profile", choices=["mac"])
+    ap.add_argument("--bash")
+    ap.add_argument("--report")
+    ap.add_argument("--time", type=int)
+    args = ap.parse_args()
+    if args.profile and DARWIN:
+        ap.error("--profile mac emulates a Mac; on a Mac run it bare")
+    report = open(args.report, "w", encoding="utf-8") if args.report else None
+    if report:
+        sys.stdout = Tee(sys.__stdout__, report)
+    with tempfile.TemporaryDirectory() as farms:
+        FARM_ROOT = farms
+        if args.profile:
+            PROFILE = args.profile
+            mac_profile()
+        if args.bash:
+            HOOK_SHELL = args.bash
+        if report:
+            print(host_report())
+        try:
+            with tempfile.TemporaryDirectory() as root:
+                if args.time:
+                    return time_guards(args.time, root)
+                return run_all(root)
+        finally:
+            if report:
+                sys.stdout.flush()
+                sys.stdout = sys.__stdout__
+                report.close()
+
+
+def check_parse() -> tuple[int, int]:
+    """Every hook and helper parses under the shell hooks start under: a 3.2 parse error is a whole hook gone."""
+    print(f"\n== parse ({HOOK_SHELL} -n) ==")
+    failures = total = 0
+    for f in sorted([*HERE.parent.glob("*.sh"), *HERE.glob("*.sh")]):
+        total += 1
+        r = subprocess.run([HOOK_SHELL, "-n", str(f)], capture_output=True, text=True)
+        failures += r.returncode != 0
+        print(f"{'ok  ' if r.returncode == 0 else 'FAIL'}  {f.relative_to(HERE.parent)}" + (f": {home_safe(r.stderr.strip())[:120]}" if r.returncode else ""))
+    return failures, total
+
+
+def run_all(root: str) -> int:
     failures, total = check_registration()
-    with tempfile.TemporaryDirectory() as root:  # each repo-needing fixture gets a fresh repo under here
-        for hook_name, fixtures_name, tool, needs_repo, *opts in SUITES:
-            board = "board" in opts
-            f, t = run_suite(hook_name, fixtures_name, tool, root if needs_repo or board else None, root, board)
-            failures += f
-            total += t
-        f, t = run_compaction_suite(root)
+    f, t = check_parse()
+    failures += f
+    total += t
+    for hook_name, fixtures_name, tool, needs_repo, *opts in SUITES:  # each repo-needing fixture gets a fresh repo
+        board = "board" in opts
+        f, t = run_suite(hook_name, fixtures_name, tool, root if needs_repo or board else None, root, board)
         failures += f
         total += t
+    f, t = run_compaction_suite(root)
+    failures += f
+    total += t
+    if OFF_CONTAINER:  # board hooks exit at their cgroup test off the container; their suites need the board
+        print("\n== board-heartbeat.sh hand-off, board-hub-nudge.sh ==\nskipped: container-only (the board)")
+    else:
         f, t = run_handoff_suite(root)
         failures += f
         total += t
-    f, t = run_hub_nudge_suite()
-    failures += f
-    total += t
-    print(f"\n{total - failures}/{total} passed")
+        f, t = run_hub_nudge_suite()
+        failures += f
+        total += t
+    print(f"\n{total - failures}/{total} passed" + (f" (profile {PROFILE}, {HOOK_SHELL})" if PROFILE else f" ({HOOK_SHELL})"))
     return 1 if failures else 0
 
 

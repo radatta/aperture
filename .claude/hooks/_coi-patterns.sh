@@ -36,7 +36,9 @@ coi_kill_shape() {
   return 1
 }
 
-coi_deny() {  # message over stdin, never argv
-  printf '%s' "$1" | jq -Rs '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:.}}'
+coi_deny() {  # message over stdin, never argv; the guard's flag is set only once jq has printed (README.md → Guard errors)
+  if printf '%s' "$1" | jq -Rs '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:.}}'; then
+    GUARD_OK=1
+  fi
   exit 0
 }
