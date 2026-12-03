@@ -451,6 +451,13 @@ export function fuelContract(h: FuelHarness) {
     const api = h.api();
     const f = (await api.upsertFood(RICE!)).food;
     await api.deleteFood(f.id);
+    // The body rows a clear leaves behind: an all-null check-in, a weigh-in tombstone, a deleted activity.
+    await api.setCheckin(DAY, { energy: 3 });
+    await api.setCheckin(DAY, { energy: null });
+    await api.setWeighIn(DAY, { kg: 74 });
+    await api.setWeighIn(DAY, null);
+    const a = await api.logActivity({ day: DAY, kind: 'walk', minutes: 30 });
+    await api.deleteActivity(DAY, a.created[0]!);
     const x = await api.exportData();
     expect(x.foods).toEqual([]);
     expect(x.foodEntries).toEqual([]);

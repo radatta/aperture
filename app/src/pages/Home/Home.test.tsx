@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createStubClient } from '../../data/stubClient';
 import { renderApp, renderWithProviders, timersAdopted } from '../../test/utils';
@@ -248,11 +248,12 @@ describe('the night Fuel card: pill, the partial ask and the check-in (T18, T19)
     const api = createStubClient({ seed: false, storageKey: `fuel-night-${Math.random()}` });
     const real = await api.getFuelDay();
     vi.spyOn(api, 'getFuelDay').mockResolvedValue({ ...real, ...patch });
+    const setFoodDayReal = api.setFoodDay.bind(api);
     const setFoodDay = vi.spyOn(api, 'setFoodDay');
     const setCheckin = vi.spyOn(api, 'setCheckin');
     const { client } = renderWithProviders(<FuelCard today={real.day} mode="night" />, { api });
     await screen.findByRole('radiogroup', { name: 'Energy (1–5)' });
-    return { real, setFoodDay, setCheckin, client };
+    return { real, setFoodDay, setFoodDayReal, setCheckin, client };
   };
   const ASK = 'Under 1,000 cal — did you log everything?';
 
@@ -312,6 +313,44 @@ describe('the night Fuel card: pill, the partial ask and the check-in (T18, T19)
     cleanup();
     await night({ totals: { cal: 1000, proteinG: 0, fatG: 0, carbsG: 0 } });
     expect(screen.queryByText(ASK)).toBeNull();
+  });
+
+  it('an answer moves focus out of the ask, never off a place the user moved it to', async () => {
+    at(21, 30);
+    const user = userEvent.setup();
+    const held = async () => {
+      const a = await night({ totals: { cal: 600, proteinG: 0, fatG: 0, carbsG: 0 } });
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      a.setFoodDay.mockImplementationOnce(async (...args) => {
+        await gate;
+        return a.setFoodDayReal(...args);
+      });
+      await user.click(screen.getByRole('button', { name: 'Yes, it was a light day' }));
+      return async () => {
+        await act(async () => {
+          release();
+          await gate;
+        });
+        await waitFor(() => expect(a.setFoodDay).toHaveBeenCalledTimes(1));
+      };
+    };
+    // Moved into the check-in mid-save: it stays there.
+    let done = await held();
+    const radio = screen.getAllByRole('radio')[0]!;
+    act(() => radio.focus());
+    await done();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(document.activeElement).toBe(radio);
+    cleanup();
+    // Moved to the ask's other button mid-save: still in the ask, so it moves on to the check-in.
+    done = await held();
+    act(() => screen.getByRole('button', { name: 'No, mark partial' }).focus());
+    await done();
+    await waitFor(() => {
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement?.contains(screen.getByText('Check-in'))).toBe(true);
+    });
   });
 
   it('the check-in writes nothing on mount, and a tap is one patch for the day', async () => {

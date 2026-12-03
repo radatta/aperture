@@ -725,7 +725,7 @@ export const financeRowOf = (id: string): string => id.slice(id.lastIndexOf(':')
 // note and steps and the profile have no id of their own: like the reminder toggles, `fuel-meta:<run>:<day>` and
 // `fuel-profile:<run>` are recorded before the first write. The test user's canonical Fuel day and profile are
 // blank, so cleanup clears them rather than restoring a snapshot. The body rows (docs/areas/fuel/body.md) follow
-// the same two shapes: an activity `fuel-activity:<day>:<id>` from `created`, and a day's check-in and weigh-in
+// the same two shapes: an activity `fuel-activity:<day>:<id>` from `created` (before the call when the client sends its id), and a day's check-in and weigh-in
 // `fuel-body:<run>:<day>`, recorded before the first write, cleared by emptying the check-in and the weigh-in.
 export const FUEL_VIA = { api: 'api:fuel', mcp: 'mcp:fuel' } as const;
 export const fuelEntryId = (day: string, id: string): string => `fuel-entry:${day}:${id}`;
