@@ -19,8 +19,8 @@ type Run = (cmd: string, args: string[]) => string;
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // GitHub's noreply address for the login, with or without its numeric id (`<id>+<login>@…`, `<login>@…`). A missing
-// or malformed login throws here, so only this check stops (the hook's CLI exits 2 and fails open); identifiers.ts
-// loads without it, so the identifier scan still runs.
+// or malformed login throws here, so only this check stops (the hook's CLI exits 2, and the hook denies the commit);
+// identifiers.ts loads without it, so the identifier scan still runs.
 export function expectedIdentity(ids: Pick<Identifiers, 'maintainer'> = IDS): Identity {
   const login: unknown = ids.maintainer.github;
   if (typeof login !== 'string' || !/^[A-Za-z0-9-]{1,39}$/.test(login))
@@ -151,8 +151,8 @@ export function withoutMessages(words: string[]): string[] {
 // which git takes), `-c`/`--config-env` on an identity or include key, a `git config` of one, and — failing closed,
 // whatever they hold — a GIT_CONFIG_KEY_<n>, GIT_CONFIG_PARAMETERS, GIT_CONFIG_GLOBAL or GIT_CONFIG_SYSTEM, or a
 // HOME, XDG_CONFIG_HOME, GIT_DIR or GIT_COMMON_DIR (git pointed at other config) or EMAIL (git's identity fallback:
-// with no user.email it makes `git var` exit 128 — the hook fails open — and git commits as it) set in it. Names the
-// shape, never the value.
+// with no user.email it makes `git var` exit 128, which the hook can't read, and git commits as it) set in it. Names
+// the shape, never the value.
 const KEY = '(?:(?:user|author|committer)\\.(?:name|email)|include\\.path|includeif\\.)';
 const OVERRIDES: [string, RegExp][] = [
   [
@@ -203,7 +203,7 @@ export const keepsHeadAuthor = (command: string): boolean =>
 
 // The hook's input: `author <ident>`, `committer <ident>` (git var GIT_AUTHOR_IDENT / GIT_COMMITTER_IDENT) and
 // `head-author <ident>` (HEAD's %an <%ae>, absent on an unborn branch), one per line. Null when author or committer
-// is missing: the hook can't tell, so it fails open.
+// is missing: the hook can't tell, so it denies.
 export function commandHits(
   idents: string,
   command: string,
@@ -240,7 +240,7 @@ const isMain = () => {
   }
 };
 
-// The hook's CLI: exit 1 with one hit per line, 0 when clean, 2 when it can't tell (the hook fails open).
+// The hook's CLI: exit 1 with one hit per line, 0 when clean, 2 when it can't tell (the hook denies).
 if (isMain()) {
   try {
     const hits = commandHits(readFileSync(0, 'utf8'), process.env.HOOK_CMD ?? '');
