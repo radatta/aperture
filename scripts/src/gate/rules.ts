@@ -196,6 +196,14 @@ export const INPUT_RULES: InputRule[] = [
     why: 'the scenario imports shared’s dates and fuel fixtures/import by URL; its test reads fuelTools.ts for the tool names',
   },
   {
+    inputs: ['packages/shared/src/', 'lambdas/src/mcp/bodyTools.ts'],
+    tests: [
+      'scripts/src/devcheck/scenarios/fuel-body.ts',
+      'scripts/src/devcheck/scenarios/fuel-body.test.ts',
+    ],
+    why: 'the scenario imports shared’s dates and ulid by URL; its test reads bodyTools.ts for the tool names',
+  },
+  {
     inputs: ['app/src/**/*.tsx', 'app/src/**/*.ts'],
     tests: ['app/src/styles/fieldSize.test.ts', 'app/src/styles/theme.test.ts'],
     why: 'raw import.meta.glob scanners over every app source file (the 16px input-zoom guard)',
@@ -537,6 +545,7 @@ export const MODULE_READERS: Record<string, string> = {
   'scripts/src/devcheck/scenarios/per-slot-runs.ts': `${RUNTIME}: the branch's git diff`,
   'scripts/src/devcheck/scenarios/siri-capture.ts': 'packages/shared/src (its rule)',
   'scripts/src/devcheck/scenarios/fuel.ts': 'packages/shared/src (its rule)',
+  'scripts/src/devcheck/scenarios/fuel-body.ts': 'packages/shared/src (its rule)',
   'scripts/src/fixture-inputs.ts': 'stdin',
   'scripts/src/identifiers-scan.ts': 'stdin',
   'scripts/src/identifiers.ts': 'identifiers.json (REPO_FULL)',
