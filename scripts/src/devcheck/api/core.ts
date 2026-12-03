@@ -201,6 +201,8 @@ export const REMINDER_KEYS = [
   'remindPlanned',
   'nudgeMorning',
   'nudgeNight',
+  'nudgeFuelLog',
+  'nudgeFuelProtein',
 ] as const;
 export type DevReminderSettings = Partial<Record<(typeof REMINDER_KEYS)[number], boolean>>;
 export const REMINDER_SETTING_KEYS = new Set<string>(REMINDER_KEYS);
@@ -717,6 +719,35 @@ export const financeSplitId = (run: string, row: string): string => `finance-spl
 // The row a finance-bucket / -link / -mark ledger id names — after the last colon (a ULID has none).
 export const financeRowOf = (id: string): string => id.slice(id.lastIndexOf(':') + 1);
 
+// Fuel's rows (docs/areas/fuel). One answer can make several kinds at once (an import makes foods, targets and
+// entries), so a Fuel ledger id carries its kind as a prefix and ledgerKind reads that before any `via`:
+// `fuel-entry:<day>:<id>` (an entry's key needs its day), `fuel-food:<id>`, `fuel-targets:<id>`. A day's flags,
+// note and steps and the profile have no id of their own: like the reminder toggles, `fuel-meta:<run>:<day>` and
+// `fuel-profile:<run>` are recorded before the first write. The test user's canonical Fuel day and profile are
+// blank, so cleanup clears them rather than restoring a snapshot.
+export const FUEL_VIA = { api: 'api:fuel', mcp: 'mcp:fuel' } as const;
+export const fuelEntryId = (day: string, id: string): string => `fuel-entry:${day}:${id}`;
+export const fuelFoodId = (id: string): string => `fuel-food:${id}`;
+export const fuelTargetsId = (id: string): string => `fuel-targets:${id}`;
+export const fuelMetaId = (run: string, day: string): string => `fuel-meta:${run}:${day}`;
+export const fuelProfileId = (run: string): string => `fuel-profile:${run}`;
+// The server's id (and the day, for an entry or a day's meta) a Fuel ledger id names.
+export function fuelRowOf(ledgerId: string): { day: string; id: string } {
+  const parts = ledgerId.split(':');
+  const id = parts[parts.length - 1]!;
+  if (ledgerId.startsWith('fuel-entry:')) return { day: parts[1]!, id };
+  if (ledgerId.startsWith('fuel-meta:')) return { day: id, id };
+  return { day: '', id };
+}
+const FUEL_KINDS = [
+  ['fuel-entry:', 'fuelEntry'],
+  ['fuel-food:', 'fuelFood'],
+  ['fuel-targets:', 'fuelTargets'],
+  ['fuel-meta:', 'fuelMeta'],
+  ['fuel-profile:', 'fuelProfile'],
+] as const;
+export const fuelKindOf = (id: string) => FUEL_KINDS.find(([p]) => id.startsWith(p))?.[1];
+
 // What a ledger id names, by the `via` it was created with — each kind is read and deleted its own way.
 export type LedgerKind =
   | 'task'
@@ -743,8 +774,11 @@ export type LedgerKind =
   | 'coachSlot'
   | 'coachFloor'
   | 'coachFocus'
-  | 'mock';
+  | 'mock'
+  | (typeof FUEL_KINDS)[number][1];
 export function ledgerKind(entries: LedgerEntry[], id: string): LedgerKind {
+  const fuel = fuelKindOf(id);
+  if (fuel) return fuel;
   const via = entries.find((e) => e.op === 'created' && e.id === id)?.via;
   if (via === FLUX_SET_VIA) return 'flux';
   if (via === LOG_VIA || via === UI_LOG_VIA) return 'log';

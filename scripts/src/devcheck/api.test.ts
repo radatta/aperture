@@ -121,6 +121,46 @@ describe('createApiClient', () => {
     expect(fresh).toHaveBeenCalledTimes(1);
   });
 
+  it('Fuel: writes ledger what `created` names, kind-prefixed; a delete or clear names a recorded id', async () => {
+    const ledger = memLedger();
+    const answers: Record<string, unknown> = {
+      logFood: { view: { day: '2026-01-05' }, created: ['E1'], warnings: [] },
+      importFuel: {
+        created: { foods: ['F1'], targets: [], entries: [{ day: '2026-01-06', id: 'E2' }] },
+      },
+      setFoodDay: { view: { day: '2026-01-05' }, created: [], warnings: [] },
+      deleteFoodEntry: { view: { day: '2026-01-05' }, created: [], warnings: [] },
+    };
+    const fetch = vi.fn<FetchLike>(async (url) =>
+      reply(200, answers[url.split('/').pop()!] ?? null),
+    );
+    const api = createApiClient({ fetch, token: () => 't', ledger, run: 'r1' });
+    await api.writes.logFood({ day: '2026-01-05', items: [{ name: 'x', cal: 1 }] });
+    await api.writes.importFuel({ days: [{ day: '2026-01-07', partial: true, note: '' }] });
+    await api.writes.importFuel({ dryRun: true, foods: [] }); // records nothing
+    const made = ledger.entries.filter((e) => e.op === 'created').map((e) => e.id);
+    expect(made).toEqual([
+      'fuel-entry:2026-01-05:E1',
+      'fuel-meta:r1:2026-01-07', // before the call: a seed's day flags have no id
+      'fuel-food:F1',
+      'fuel-entry:2026-01-06:E2',
+    ]);
+    await api.writes.deleteFoodEntry('fuel-entry:2026-01-05:E1');
+    expect(JSON.parse(fetch.mock.lastCall![1].body as string)).toEqual({
+      args: ['2026-01-05', 'E1'],
+    });
+    await expect(api.writes.deleteFoodEntry('fuel-entry:2026-01-05:THEIRS')).rejects.toThrow(
+      /ledger never recorded/,
+    );
+    await expect(api.writes.deleteFood('fuel-entry:2026-01-05:E1')).rejects.toThrow(
+      /ledger never recorded/,
+    ); // an entry's id is no food
+    await api.writes.clearFuelDay('fuel-meta:r1:2026-01-07');
+    expect(JSON.parse(fetch.mock.lastCall![1].body as string).args[0]).toBe('2026-01-07');
+    await api.writes.stepsRaw('aph_x', { date: '2026-01-08', steps: 5 });
+    expect(ledger.entries.at(-1)).toMatchObject({ op: 'created', id: 'fuel-meta:r1:2026-01-08' });
+  });
+
   it('exposes exactly the declared reads and writes', () => {
     const api = createApiClient({
       fetch: vi.fn(),
@@ -143,12 +183,16 @@ describe('createApiClient', () => {
       'getFinanceTransaction',
       'getFluxSet',
       'getFluxWeekNote',
+      'getFuelDay',
+      'getNutritionProfile',
+      'getNutritionTargets',
       'getPlaceTokenStatus',
       'getPushStatus',
       'getSettings',
       'getSitting',
       'getTask',
       'legacyWriteProbe',
+      'listAllScopedTokens',
       'listAttachments',
       'listBacklog',
       'listCategories',
@@ -157,6 +201,7 @@ describe('createApiClient', () => {
       'listFinanceRules',
       'listFinanceTransactions',
       'listFluxSets',
+      'listFuelDays',
       'listHabitChecks',
       'listHabits',
       'listLogEntries',
@@ -175,18 +220,22 @@ describe('createApiClient', () => {
       'listSittings',
       'listStories',
       'listTasks',
+      'listUsuals',
       'parseTask',
       'placeDigestRaw',
       'probePresigned',
+      'searchFoods',
     ]);
     expect(Object.keys(api.writes).sort()).toEqual([
       'archiveHabit',
       'archiveRoll',
       'backfillTasks',
+      'blankFuelProfile',
       'captureRaw',
       'checkHabit',
       'clearCoachFloor',
       'clearCoachFocus',
+      'clearFuelDay',
       'createAttachment',
       'createLogEntry',
       'createSeries',
@@ -199,20 +248,25 @@ describe('createApiClient', () => {
       'deleteCoachAttempt',
       'deleteFinanceRule',
       'deleteFluxSet',
+      'deleteFood',
+      'deleteFoodEntry',
       'deleteLogEntry',
       'deleteMock',
+      'deleteNutritionTargets',
       'deletePlace',
       'deleteSeries',
       'deleteSitting',
       'deleteStory',
       'deleteTask',
       'finishTask',
+      'importFuel',
       'lcSittingEvents',
       'lcSittingEventsToUnknown',
       'lcSittingStart',
       'linkFinanceRefund',
       'linkLeetcodeRoll',
       'logCoachAttempts',
+      'logFood',
       'mintScopedToken',
       'patchSittingReview',
       'recordCoachPickFocus',
@@ -223,6 +277,8 @@ describe('createApiClient', () => {
       'recordFinanceRuleIntent',
       'recordFinanceSplit',
       'recordFluxSet',
+      'recordFuelDay',
+      'recordFuelProfile',
       'recordPlaceTokenMint',
       'recordReminderToggles',
       'refuseFinanceBucket',
@@ -244,7 +300,10 @@ describe('createApiClient', () => {
       'setCoachFocus',
       'setDayCapacity',
       'setDayIntent',
+      'setFoodDay',
       'setLogEntryPrivate',
+      'setNutritionProfile',
+      'setNutritionTargets',
       'setReminderSettings',
       'setRollActive',
       'setSittingPrepTarget',
@@ -256,6 +315,7 @@ describe('createApiClient', () => {
       'startCatalogImport',
       'startCoachPick',
       'startSession',
+      'stepsRaw',
       'stopSession',
       'subscribeHarnessPush',
       'subscribePush',
@@ -267,11 +327,13 @@ describe('createApiClient', () => {
       'unsetFinanceBucket',
       'unsetFinanceSplit',
       'unsubscribePush',
+      'updateFoodEntry',
       'updateLogEntry',
       'updateSettings',
       'updateStory',
       'upsertCategory',
       'upsertFinanceRule',
+      'upsertFood',
       'upsertHabit',
       'upsertPlace',
       'upsertPlan',
@@ -1426,6 +1488,8 @@ describe('createApiClient', () => {
                 remindPlanned: true,
                 nudgeMorning: true,
                 nudgeNight: true,
+                nudgeFuelLog: true,
+                nudgeFuelProtein: true,
               },
             ],
           }),

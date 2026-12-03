@@ -7,6 +7,12 @@
 // A push device Settings' Enable subscribed (subscribePush) is recorded by the id the server answered with,
 // so cleanup removes it like one the API subscribed. A capture token Settings › Capture's Make token minted
 // (mintScopedToken) is recorded by its `info.id` — the plaintext beside it in the response is never kept.
+// Fuel's writes answer what they made: logFood and importFuel a `created` list (read alone, never the day view's
+// entries — those include rows the call didn't make), setNutritionTargets and a new upsertFood a `created` flag;
+// each id goes in kind-prefixed (api/core.ts FUEL_VIA), an entry with its day. A dry-run import makes nothing.
+import { ledgerIdsOfImport, ledgerIdsOfWrite } from './api/fuel';
+import { fuelFoodId, fuelTargetsId } from './api/core';
+
 export const CREATE_METHODS = [
   'createTask',
   'createTasks',
@@ -18,8 +24,18 @@ export const CREATE_METHODS = [
   'createLogEntry',
   'mintScopedToken',
   'upsertMock',
+  'logFood',
+  'importFuel',
+  'setNutritionTargets',
+  'upsertFood',
 ] as const;
-const UPSERTS: readonly string[] = ['upsertPlace', 'upsertSeries', 'upsertCategory', 'upsertMock'];
+const UPSERTS: readonly string[] = [
+  'upsertPlace',
+  'upsertSeries',
+  'upsertCategory',
+  'upsertMock',
+  'upsertFood',
+];
 type CreateMethod = (typeof CREATE_METHODS)[number];
 
 const isCreate = (m: string): m is CreateMethod =>
@@ -58,6 +74,25 @@ export function idsFromCreateResponse(
   ownsSplitParent: (original: string, parent: string) => boolean = () => false,
 ): string[] {
   if (!isCreate(method)) return [];
+  const o = (json ?? {}) as Record<string, unknown>;
+  if (method === 'logFood')
+    return Array.isArray(o.created) && typeof (o.view as { day?: unknown })?.day === 'string'
+      ? ledgerIdsOfWrite(o as { view: { day: string }; created: string[] })
+      : [];
+  if (method === 'importFuel') {
+    const c = o.created as { foods?: unknown; targets?: unknown; entries?: unknown } | undefined;
+    return c && Array.isArray(c.foods) && Array.isArray(c.targets) && Array.isArray(c.entries)
+      ? ledgerIdsOfImport(o as Parameters<typeof ledgerIdsOfImport>[0])
+      : [];
+  }
+  if (method === 'setNutritionTargets') {
+    const id = idOf(o.targets);
+    return o.created === true && id ? [fuelTargetsId(id)] : [];
+  }
+  if (method === 'upsertFood') {
+    const id = idOf(o.food);
+    return o.created === true && id ? [fuelFoodId(id)] : [];
+  }
   if (method === 'mintScopedToken')
     return [idOf((json as { info?: unknown } | null)?.info)].filter((x): x is string => !!x);
   if (
