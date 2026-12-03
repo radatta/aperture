@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { API_METHODS, blockTitle } from '@aperture/shared';
+import { API_METHODS, blockTitle, FUEL_LIMITS } from '@aperture/shared';
 import type { ApiMethod } from '@aperture/shared';
-import { CAPTURE_MAX, RPC_ARGS, TASK_TITLE_MAX, TEXT_MAX, checkArgs } from './argSpecs';
+import { CAPTURE_MAX, NAME_MAX, RPC_ARGS, TASK_TITLE_MAX, TEXT_MAX, checkArgs } from './argSpecs';
 import type { ArgSpecs } from './argSpecs';
 import { ShapeError, obj, opt, str } from './shape';
 
@@ -300,6 +300,47 @@ describe('the RPC argument specs', () => {
       ],
     ];
     for (const [m, a, msg] of bad) refuses(m, a, msg);
+  });
+
+  it('fuel: the shapes the page, MCP and the importer send pass; the list bounds and unknown keys refuse', () => {
+    const item = { name: 'Sample soup', cal: 300, proteinG: 12, fatG: 9, carbsG: 40 };
+    passes('getFuelDay', []);
+    passes('getFuelDay', [{ day: '2026-08-20', stats: true }]);
+    passes('logFood', [
+      { day: '2026-08-20', items: [item, { foodId: 'F', amount: 150, unit: 'g' }] },
+    ]);
+    passes('logFood', [{ items: Array.from({ length: FUEL_LIMITS.itemsPerLog }, () => item) }]);
+    refuses(
+      'logFood',
+      [{ items: Array.from({ length: FUEL_LIMITS.itemsPerLog + 1 }, () => item) }],
+      `items is limited to ${FUEL_LIMITS.itemsPerLog} items`,
+    );
+    refuses('logFood', [{ items: [{ ...item, name: 'x'.repeat(NAME_MAX + 1) }] }], 'name');
+    refuses('logFood', [{ items: [{ ...item, userId: 'u' }] }], 'Unknown item field: userId');
+    passes('updateFoodEntry', ['2026-08-20', 'E', { amount: null, rescale: true }]);
+    refuses('updateFoodEntry', ['2026-08-20', 'E', { deletedAt: 1 }], 'Unknown entry field');
+    passes('setFoodDay', ['2026-08-20', { partial: null, steps: null, note: '' }]);
+    passes('upsertFood', [
+      {
+        name: 'Sample',
+        basis: 'per_100g',
+        cal: 1,
+        proteinG: 0,
+        fatG: 0,
+        carbsG: 0,
+        allergens: null,
+      },
+    ]);
+    refuses('upsertFood', [{ name: 'Sample', basis: 'per_100g', cal: 1 }], 'proteinG is required');
+    passes('setNutritionTargets', [{ effectiveFrom: '2026-08-01', cal: 2000 }]);
+    passes('importFuel', [
+      { entries: [{ ...item, id: 'E', day: '2026-08-01', seq: 0 }], dryRun: true },
+    ]);
+    refuses(
+      'importFuel',
+      [{ entries: [{ ...item, day: '2026-08-01', seq: 0 }] }],
+      'id is required',
+    );
   });
 
   it('refuses a non-object flux set here: fluxSetError reads fields without checking', () => {

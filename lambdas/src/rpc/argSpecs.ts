@@ -10,6 +10,7 @@ import {
   FINANCE_RULE_SPLIT_MAX_PARTS,
   FINANCE_SPLIT_MAX_PARTS,
   TOKEN_SCOPES,
+  FUEL_LIMITS,
 } from '@aperture/shared';
 import type {
   ApiClient,
@@ -42,6 +43,16 @@ import type {
   SubscribePushInput,
   UpdateCategoryInput,
   UpsertCategoryInput,
+  FoodComponent,
+  FoodDayPatch,
+  FoodEntryPatch,
+  FoodInput,
+  FoodSearch,
+  FuelImportChunk,
+  LogFoodInput,
+  LogFoodItem,
+  ProfileInput,
+  TargetsInput,
 } from '@aperture/shared';
 import type { Check } from './shape';
 import {
@@ -108,6 +119,84 @@ const calendarRef = obj<CalendarRef>('calendar', {
   calendarId: str(CALENDAR_ID_MAX),
 });
 const capOpts = opt(obj<{ capMin?: number }>('options', { capMin: opt(minutes) }));
+
+// Fuel's inputs (fuel/types.ts). Enum-ish strings are KEY_MAX here; the engine refuses an unknown value.
+const tags = nullable(arr(str(FUEL_LIMITS.allergenTag), FUEL_LIMITS.allergens));
+const logItemFields = {
+  id: opt(str(ID_MAX)),
+  foodId: opt(str(ID_MAX)),
+  name: opt(str(NAME_MAX)),
+  amount: opt(num),
+  unit: opt(strOf<NonNullable<LogFoodItem['unit']>>(KEY_MAX)),
+  amountText: opt(str(NAME_MAX)),
+  fractionEaten: opt(num),
+  cal: opt(num),
+  proteinG: opt(num),
+  fatG: opt(num),
+  carbsG: opt(num),
+  source: opt(strOf<NonNullable<LogFoodItem['source']>>(KEY_MAX)),
+  confidence: opt(strOf<NonNullable<LogFoodItem['confidence']>>(KEY_MAX)),
+  eatenAt: opt(num),
+  meal: opt(strOf<NonNullable<LogFoodItem['meal']>>(KEY_MAX)),
+  note: opt(str(TEXT_MAX)),
+  allergens: opt(arr(str(FUEL_LIMITS.allergenTag), FUEL_LIMITS.allergens)),
+};
+const logItem = obj<LogFoodItem>('item', logItemFields);
+const foodInput = obj<FoodInput>('food', {
+  id: opt(str(ID_MAX)),
+  name: str(NAME_MAX),
+  brand: opt(nullable(str(NAME_MAX))),
+  kind: opt(nullable(strOf(KEY_MAX))),
+  basis: strOf(KEY_MAX),
+  servingLabel: opt(nullable(str(NAME_MAX))),
+  servingSize: opt(nullable(num)),
+  servingUnit: opt(nullable(strOf(KEY_MAX))),
+  cal: num,
+  proteinG: num,
+  fatG: num,
+  carbsG: num,
+  sugarG: opt(nullable(num)),
+  fiberG: opt(nullable(num)),
+  sodiumMg: opt(nullable(num)),
+  allergens: opt(tags),
+  source: opt(strOf(KEY_MAX)),
+  sourceUrl: opt(nullable(str(TEXT_MAX))),
+  asOf: opt(nullable(str(KEY_MAX))),
+  confidence: opt(strOf(KEY_MAX)),
+  place: opt(nullable(str(NAME_MAX))),
+  notes: opt(str(TEXT_MAX)),
+  isUsual: opt(bool),
+  usualOrder: opt(num),
+  defaultAmount: opt(nullable(num)),
+  archived: opt(bool),
+  components: opt(
+    nullable(
+      arr(
+        obj<FoodComponent>('component', { foodId: str(ID_MAX), amount: num, unit: strOf(KEY_MAX) }),
+        FUEL_LIMITS.components,
+      ),
+    ),
+  ),
+});
+const targetsInput = obj<TargetsInput & { id?: string }>('targets', {
+  id: opt(str(ID_MAX)),
+  effectiveFrom: str(KEY_MAX),
+  cal: opt(num),
+  proteinG: opt(num),
+  fatG: opt(num),
+  carbsG: opt(num),
+  steps: opt(nullable(num)),
+  note: opt(str(TEXT_MAX)),
+});
+const profileInput = obj<ProfileInput>('profile', {
+  heightCm: opt(nullable(num)),
+  birthYear: opt(nullable(num)),
+  sex: opt(nullable(str(KEY_MAX))),
+  allergens: opt(arr(str(FUEL_LIMITS.allergenTag), FUEL_LIMITS.allergens)),
+  allergenNotes: opt(str(TEXT_MAX)),
+  dietNotes: opt(str(TEXT_MAX)),
+  activityNote: opt(str(TEXT_MAX)),
+});
 
 const taskInput = obj<CreateTaskInput>('task', {
   title: str(TASK_TITLE_MAX),
@@ -460,6 +549,8 @@ export const RPC_ARGS = {
         remindPlanned: opt(bool),
         nudgeMorning: opt(bool),
         nudgeNight: opt(bool),
+        nudgeFuelLog: opt(bool),
+        nudgeFuelProtein: opt(bool),
         coachAiPick: opt(bool),
         coachPlanMode: opt(lit('auto', 'balanced', 'catch-up')),
       },
@@ -675,6 +766,105 @@ export const RPC_ARGS = {
   completePlaidUpdate: [idAs('itemId')],
   removePlaidItem: [idAs('itemId')],
   requestFinanceSync: [obj('sync request', { refresh: bool })],
+
+  // Fuel — the shapes; the shared engine owns ranges and rules (fuel/foods.ts), with its own messages.
+  getFuelDay: [opt(obj('fuel day query', { day: opt(str(KEY_MAX)), stats: opt(bool) }))],
+  listFuelDays: [range],
+  logFood: [
+    obj<LogFoodInput>('log', {
+      day: opt(str(KEY_MAX)),
+      items: arr(logItem, FUEL_LIMITS.itemsPerLog),
+      loggedBy: opt(strOf(KEY_MAX)),
+    }),
+  ],
+  updateFoodEntry: [
+    day,
+    id,
+    obj<FoodEntryPatch>(
+      'entry',
+      {
+        name: opt(str(NAME_MAX)),
+        amount: opt(nullable(num)),
+        unit: opt(nullable(strOf(KEY_MAX))),
+        amountText: opt(str(NAME_MAX)),
+        fractionEaten: opt(num),
+        cal: opt(num),
+        proteinG: opt(num),
+        fatG: opt(num),
+        carbsG: opt(num),
+        confidence: opt(strOf(KEY_MAX)),
+        note: opt(str(TEXT_MAX)),
+        eatenAt: opt(nullable(num)),
+        meal: opt(nullable(strOf(KEY_MAX))),
+        rescale: opt(bool),
+      },
+      { notObject: 'entry patch must be an object' },
+    ),
+  ],
+  deleteFoodEntry: [day, id],
+  setFoodDay: [
+    day,
+    obj<FoodDayPatch>(
+      'day',
+      {
+        partial: opt(nullable(bool)),
+        note: opt(str(TEXT_MAX)),
+        hunger: opt(nullable(num)),
+        steps: opt(nullable(num)),
+      },
+      { notObject: 'day patch must be an object' },
+    ),
+  ],
+  searchFoods: [
+    opt(
+      obj<FoodSearch>('search', {
+        query: opt(str(NAME_MAX)),
+        place: opt(str(NAME_MAX)),
+        kind: opt(strOf(KEY_MAX)),
+        limit: opt(int),
+      }),
+    ),
+  ],
+  upsertFood: [foodInput],
+  deleteFood: [id],
+  listUsuals: [],
+  parseFood: [named('text', str(TEXT_MAX))],
+  getNutritionTargets: [opt(day)],
+  setNutritionTargets: [targetsInput],
+  deleteNutritionTargets: [id],
+  getNutritionProfile: [],
+  setNutritionProfile: [profileInput],
+  importFuel: [
+    obj<FuelImportChunk>('import', {
+      foods: opt(arr(foodInput, FUEL_LIMITS.importRows)),
+      entries: opt(
+        arr(
+          obj<LogFoodItem & { id: string; day: string; seq: number }>('import entry', {
+            ...logItemFields,
+            id: str(ID_MAX),
+            day: str(KEY_MAX),
+            seq: int,
+          }),
+          FUEL_LIMITS.importRows,
+        ),
+      ),
+      days: opt(
+        arr(
+          obj<{ day: string; partial: boolean | null; note: string }>('import day', {
+            day: str(KEY_MAX),
+            partial: nullable(bool),
+            note: str(TEXT_MAX),
+          }),
+          FUEL_LIMITS.importRows,
+        ),
+      ),
+      targets: opt(
+        arr(targetsInput, FUEL_LIMITS.importRows) as Check<(TargetsInput & { id: string })[]>,
+      ),
+      profile: opt(nullable(profileInput)),
+      dryRun: opt(bool),
+    }),
+  ],
 
   exportData: [],
 } as const satisfies ArgSpecs;

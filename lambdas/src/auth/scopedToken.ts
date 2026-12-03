@@ -161,6 +161,32 @@ export function reserveCapture(
   });
 }
 
+// A scope's per-token daily cap (steps: STEPS_DAILY_CAP) → 429 at the edge.
+export class TokenCapError extends Error {
+  readonly code = 'TOKEN_CAP';
+  constructor() {
+    super('Daily token cap reached');
+    this.name = 'TokenCapError';
+  }
+}
+
+// Count one request through a token that has no duplicate guard (steps): at the cap it throws
+// (TokenCapError) and writes nothing; a lost race retries like capture's, then CaptureBusyError.
+export function reserveUse(
+  store: ScopedTokenStore,
+  auth: ScopedAuth,
+  now: number,
+  cap: number,
+): Promise<void> {
+  return casRow(store, auth, (row) => {
+    if (usesToday(row, now) >= cap) throw new TokenCapError();
+    return {
+      next: { ...bump(row, now), uses: usesToday(row, now) + 1, lastUsedAt: now },
+      out: undefined,
+    };
+  });
+}
+
 // Claim one model call: true and counted on this token's row, or false once the user's capture tokens together
 // made CAPTURE_PARSE_DAILY_CAP today (nothing written — the capture then saves without the model). Per user, so
 // a leak of any number of tokens spends no more than one (the maintainer, 2026-11-17). The other rows are read

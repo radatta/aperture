@@ -40,6 +40,7 @@ import type {
 } from '@aperture/shared';
 import { FINANCE_TOOLS } from './financeTools';
 import { FLUX_TOOLS } from './fluxTools';
+import { FUEL_TOOLS } from './fuelTools';
 import { COACH_TOOLS } from './coachTools';
 import { LEETCODE_TOOLS } from './leetcodeTools';
 import { LOG_TOOLS } from './logTools';
@@ -1068,6 +1069,7 @@ export const TOOLS: Tool[] = [
   },
   ...FINANCE_TOOLS,
   ...FLUX_TOOLS,
+  ...FUEL_TOOLS,
   ...LEETCODE_TOOLS,
   ...COACH_TOOLS,
   ...LOG_TOOLS,

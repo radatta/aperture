@@ -64,6 +64,7 @@ import {
   toFinanceTxn,
 } from './mapping';
 import { mapLimit } from '../util/mapLimit';
+import { DynamoFuelStore } from './fuelStore';
 
 type Deletable = { deletedAt: number | null };
 const alive = <T extends Deletable>(rows: T[]): T[] => rows.filter((r) => r.deletedAt === null);
@@ -95,6 +96,8 @@ export interface PushArmRow {
   remindPlanned?: number;
   nudgeMorning?: number;
   nudgeNight?: number;
+  nudgeFuelLog?: number;
+  nudgeFuelProtein?: number;
   updatedAt: number;
 }
 
@@ -175,6 +178,10 @@ export class Repo {
 
   private p(): string {
     return pk(this.userId);
+  }
+  // Fuel's storage (fuelStore.ts): same table, same writes object.
+  fuelStore(): DynamoFuelStore {
+    return new DynamoFuelStore(this.doc, this.writes, this.userId);
   }
   private async scanById(
     prefix: string,

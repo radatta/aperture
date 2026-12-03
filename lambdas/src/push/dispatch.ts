@@ -1,6 +1,6 @@
 import {
   dayKeyInZone,
-  isRitual,
+  isNudge,
   planFireAt,
   PUSH_DAILY_GUARD,
   REMINDER_SETTINGS_DEFAULTS,
@@ -29,6 +29,7 @@ import type { Writes } from '../ddb/writes';
 import type { PushGateway, PushReadiness } from './gateway';
 import { Deliverer, guardMessage, MISS_KEEP_MS, missable, plannable } from './deliver';
 import { ritualSource } from './rituals';
+import { fuelNudgeSource } from './fuelNudges';
 
 // One poller tick (reminders.md → D2–D4, D10): every minute, for each user in the push registry, find what
 // fires in the last REMINDER_WINDOW_MS, drop what already went, and send the rest as ONE notification
@@ -182,6 +183,7 @@ export const DEFAULT_SOURCES: readonly CandidateSource[] = [
   planSource,
   testSource,
   ritualSource,
+  fuelNudgeSource,
 ];
 
 // One ping per (fire time, key): a task due today (day-only) and planned today fire at the same 09:00 —
@@ -313,10 +315,10 @@ export async function runPushTick(
         if (await repo.putPushSentIf({ fireAt: c.fireAt, key: c.key, sentAt: now }))
           await send.queueMisses(send.subIds(), [c], now);
     const guard = () => takeGuard(repo, now);
-    // The reminders as one notification; each ritual as its own (its tap opens Home, not a task).
+    // The reminders as one notification; each nudge as its own (its tap opens its page, not a task).
     const batches = [
-      fresh.filter((c) => !isRitual(c.kind)),
-      ...fresh.filter((c) => isRitual(c.kind)).map((c) => [c]),
+      fresh.filter((c) => !isNudge(c.kind)),
+      ...fresh.filter((c) => isNudge(c.kind)).map((c) => [c]),
     ].filter((b) => b.length > 0);
     for (const batch of batches) {
       if (!(await guard())) {

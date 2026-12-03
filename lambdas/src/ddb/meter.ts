@@ -160,7 +160,7 @@ export const wrapIfDev = <E, R extends { statusCode: number }>(
 
 // The BFF's op label: the API method, a fixed name for the routes outside the RPC dispatch, else `unknown` — so
 // no path text reaches the line.
-const BFF_ROUTES = new Set(['health', 'capture', 'places', 'google']);
+const BFF_ROUTES = new Set(['health', 'capture', 'places', 'google', 'steps']);
 export function bffOp(event: {
   rawPath?: string;
   requestContext?: { http?: { path?: string; method?: string } };

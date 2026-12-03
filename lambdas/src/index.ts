@@ -16,9 +16,20 @@ import {
   placeLensPath,
   placeReadUnknownText,
   placeUnknownError,
+  STEPS_BODY_MAX,
+  STEPS_TEXT,
+  stepsSavedText,
+  FuelInputError,
 } from '@aperture/shared';
 import { isApiMethod, isDevSlot } from '@aperture/shared';
-import type { CaptureError, CaptureResult, PlaceRead, PlaceReadError } from '@aperture/shared';
+import type {
+  CaptureError,
+  CaptureResult,
+  PlaceRead,
+  PlaceReadError,
+  StepsError,
+  StepsResult,
+} from '@aperture/shared';
 import { createLiveDoc } from './ddb/LiveDoc';
 import { bffOp, wrapIfDev } from './ddb/meter';
 import {
@@ -45,7 +56,12 @@ import { liveWrites } from './ddb/writes';
 import { PlaceTokenStore } from './ddb/placeTokens';
 import { PlaceReadCapError, resolvePlaceRead } from './auth/placeToken';
 import { ScopedTokenStore } from './ddb/scopedTokens';
-import { CaptureBusyError, CaptureCapError, resolveScopedToken } from './auth/scopedToken';
+import {
+  CaptureBusyError,
+  CaptureCapError,
+  resolveScopedToken,
+  TokenCapError,
+} from './auth/scopedToken';
 import { createLiveGoogle } from './google/liveGoogle';
 import { verifyState } from './google/state';
 import { createS3Presigner } from './s3/presigner';
@@ -284,6 +300,8 @@ async function handle(event: HttpEvent, d: BffDeps): Promise<HttpResult> {
   // and the only thing a capture token opens; /api/capture and every path under it end here, never at the
   // JWT path.
   if (method === 'capture') return capture(event, path, d);
+  // The steps Shortcut (docs/areas/fuel/steps-shortcut.md): POST /api/steps with a health token, the same way.
+  if (method === 'steps') return steps(event, path, d);
 
   const ingest = isLcIngestMethod(method);
   if ((event.body?.length ?? 0) > (ingest ? INGEST_BODY_MAX : RPC_BODY_MAX))
@@ -476,6 +494,77 @@ async function capture(event: HttpEvent, path: string, d: BffDeps): Promise<Http
     return reply(500, 'error', { error: 'Internal error', say: CAPTURE_SAY.error }, { name });
   }
 }
+// 405 non-POST → 413 a body over STEPS_BODY_MAX → 401 a missing, malformed, unknown or revoked health token
+// → 422 any other path, bad JSON, a bad date or count, or a day outside the window (FuelInputError) — never
+// counted → 429 at the token's daily cap → 200 the day's stored count. Never 404. Every body carries `text`
+// for the Shortcut to show. Writes happen in BackendClient.stepsForToken (the token's counter, the day's
+// steps). The log line carries the outcome only — never the date, count, header or token.
+async function steps(event: HttpEvent, path: string, d: BffDeps): Promise<HttpResult> {
+  const started = Date.now();
+  const reply = (
+    statusCode: number,
+    reason: string,
+    body: StepsResult | StepsError,
+    extra: Record<string, string> = {},
+  ): HttpResult => {
+    const ms = Date.now() - started;
+    console.log(JSON.stringify({ event: 'steps', ok: statusCode === 200, reason, ms, ...extra }));
+    return { statusCode, headers: CORS, body: JSON.stringify(body) };
+  };
+  const refuse = (status: number, reason: string, error: string, text: string) =>
+    reply(status, reason, { error, text });
+  if (event.requestContext?.http?.method !== 'POST') {
+    const res = refuse(405, 'method', 'Method Not Allowed', STEPS_TEXT.method);
+    return { ...res, headers: { ...res.headers, allow: 'POST' } };
+  }
+  if ((event.body?.length ?? 0) > STEPS_BODY_MAX)
+    return refuse(413, 'size', 'Too large', STEPS_TEXT.tooLarge);
+  const writes = liveWrites(d.doc); // one per request: the token store and the Repo share it
+  const store = new ScopedTokenStore(d.doc, writes);
+  try {
+    const auth = await resolveScopedToken(store, event.headers?.[AUTH_HEADER], 'health');
+    if (path !== '/api/steps') return refuse(422, 'path', 'Not the steps route', STEPS_TEXT.path);
+    const body = jsonObject(event);
+    if (!body) return refuse(422, 'body', 'Invalid body', STEPS_TEXT.body);
+    const backend = new BackendClient(new Repo(d.doc, writes, auth.userId), {
+      userId: auth.userId,
+      scopedTokens: store,
+    });
+    const saved = await backend.stepsForToken(body.date, body.steps, auth);
+    return reply(200, 'ok', {
+      date: saved.day,
+      steps: saved.steps,
+      text: stepsSavedText(saved.day, saved.steps),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '';
+    if (err instanceof FuelInputError)
+      return refuse(422, 'invalid', message, `${STEPS_TEXT.body} (${message})`);
+    if (err instanceof TokenCapError)
+      return refuse(429, 'cap', 'Daily steps cap reached', STEPS_TEXT.cap);
+    if (err instanceof CaptureBusyError)
+      return refuse(409, 'busy', 'Steps token busy', STEPS_TEXT.busy);
+    if (message.startsWith('Unauthorized'))
+      return refuse(401, unauthorizedReason(message), 'Unauthorized', STEPS_TEXT.unauthorized);
+    const name = err instanceof Error ? err.name : 'unknown';
+    return reply(500, 'error', { error: 'Internal error', text: STEPS_TEXT.error }, { name });
+  }
+}
+
+// A JSON object body, or null (bad JSON, a non-object). A Function URL base64-encodes a body it doesn't
+// take for text.
+function jsonObject(event: HttpEvent): Record<string, unknown> | null {
+  try {
+    const raw = event.isBase64Encoded
+      ? Buffer.from(event.body ?? '', 'base64').toString('utf8')
+      : (event.body ?? '');
+    const b: unknown = JSON.parse(raw);
+    return b && typeof b === 'object' && !Array.isArray(b) ? (b as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
 const unauthorizedReason = (message: string): string =>
   /missing/.test(message)
     ? 'missing'
