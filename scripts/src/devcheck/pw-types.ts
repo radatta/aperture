@@ -61,6 +61,7 @@ export interface PwPage {
     opts?: { waitUntil?: 'load' | 'domcontentloaded' | 'networkidle'; timeout?: number },
   ): Promise<unknown>;
   reload(opts?: { waitUntil?: 'load' | 'domcontentloaded' }): Promise<unknown>;
+  goBack(opts?: { waitUntil?: 'load' | 'domcontentloaded'; timeout?: number }): Promise<unknown>;
   waitForResponse(
     match: (res: PwResponse) => boolean,
     opts?: { timeout?: number },

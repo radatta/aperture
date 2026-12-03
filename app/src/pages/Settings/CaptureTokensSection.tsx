@@ -147,8 +147,8 @@ function MintToken({
       </div>
       <div role="alert" ref={messageRef}>
         {message && (
-          <Text as="p" size="xs" tone="danger" className="mt-2">
-            {/* A full list says its limit at rest: nothing was tried, so the header says so, not "Not saved". */}
+          <Text as="p" size="xs" tone={!error && full ? 'gold' : 'danger'} className="mt-2">
+            {/* A full list says its limit at rest: nothing was tried, so it's a gold note, not "Not saved". */}
             {!error && full ? (
               <SectionFlag tone="gold" label="Token limit" />
             ) : (

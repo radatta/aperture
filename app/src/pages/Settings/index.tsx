@@ -58,7 +58,8 @@ export function SettingsPage() {
       {/* Every section below waits for settings; a failed read says so instead of a blank page. */}
       {settings.isError && !settings.data && (
         <LoadError onRetry={() => void settings.refetch()}>
-          Couldn’t load your settings — calendar, preferences, finances and Flux can’t show.
+          Couldn’t load your settings — calendar, preferences, finances, Flux and LeetCode can’t
+          show.
         </LoadError>
       )}
       <CategoriesSection />
