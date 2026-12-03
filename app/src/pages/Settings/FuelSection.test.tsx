@@ -245,7 +245,7 @@ describe('Settings › Fuel: health token', () => {
     const api = stub();
     const user = userEvent.setup();
     renderWithProviders(<FuelSection />, { api });
-    await user.type(await screen.findByLabelText('New token for'), 'iPhone');
+    await user.type(await screen.findByLabelText('New health token for'), 'iPhone');
     await user.click(screen.getByRole('button', { name: 'Make health token' }));
     const field = await screen.findByLabelText<HTMLInputElement>('Health token');
     expect(field.value).toMatch(/^aph_/);

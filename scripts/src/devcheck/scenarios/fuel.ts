@@ -459,7 +459,6 @@ export const fuel: Scenario = {
           'health',
         );
         made.healthToken = health.token;
-        const capture = await ctx.api.writes.mintScopedToken(`devcheck ${ctx.nonce} capture`);
         const body = (steps: number, date = made.today) => ({ date, steps });
         const textOf = (b: unknown) => (b as { text?: unknown } | null)?.text;
         const refused = async (
@@ -476,7 +475,14 @@ export const fuel: Scenario = {
           );
         };
         await refused('no token', 401, ctx.api.writes.stepsRaw(null, body(100)));
-        await refused('a capture token', 401, ctx.api.writes.stepsRaw(capture.token, body(100)));
+        // Minted for this one refusal and revoked at once, pass or fail: siri-capture's teardown counts every token
+        // named for this run.
+        const capture = await ctx.api.writes.mintScopedToken(`devcheck ${ctx.nonce} capture`);
+        try {
+          await refused('a capture token', 401, ctx.api.writes.stepsRaw(capture.token, body(100)));
+        } finally {
+          await ctx.api.writes.revokeScopedToken(capture.info.id);
+        }
         await refused('the app session', 401, ctx.api.writes.stepsRaw('jwt', body(100)));
         await refused('GET', 405, ctx.api.writes.stepsRaw(made.healthToken, '', { method: 'GET' }));
         await refused(
@@ -590,7 +596,7 @@ export const fuel: Scenario = {
           .click();
         const sheet = ctx.page.getByRole('dialog', { name: 'Food entry' });
         await sheet.getByLabel('Eaten').selectOption({ label: '50%' });
-        await sheet.getByRole('button', { name: 'Save' }).click();
+        await sheet.getByRole('button', { name: 'Save', exact: true }).click();
         await sheet.getByText('Saved').waitFor(); // Save keeps the sheet open
         const half = await poll(
           () => apiDay(ctx, made.today),
@@ -614,15 +620,15 @@ export const fuel: Scenario = {
 
         // Quick add: Check reads the text, Log writes it (the recorder files it from logFood's `created`).
         const add = ctx.page.getByRole('form', { name: 'Add food' });
-        const field = add.getByLabel('Quick add');
+        const field = add.getByLabel('Quick add', { exact: true });
         await field.fill(`1 ${foodName(ctx, 'bar')}`);
-        await add.getByRole('button', { name: 'Check' }).click();
+        await add.getByRole('button', { name: 'Check', exact: true }).click();
         await add.getByRole('list', { name: 'What quick add read' }).waitFor();
         await ctx.shot('quick-add-check');
         const bars = (d: DevFuelDay) =>
           d.entries.filter((e) => e.name === foodName(ctx, 'bar')).length;
         const barsBefore = bars(gone);
-        await add.getByRole('button', { name: 'Log' }).click();
+        await add.getByRole('button', { name: 'Log', exact: true }).click();
         const logged = await poll(
           () => apiDay(ctx, made.today),
           (d) => bars(d) > barsBefore,
@@ -636,9 +642,9 @@ export const fuel: Scenario = {
         // An unknown food: Log blocks, the text stays, nothing is written.
         const unknown = `1 bowl unlisted${ctx.nonce}`;
         await field.fill(unknown);
-        await add.getByRole('button', { name: 'Check' }).click();
+        await add.getByRole('button', { name: 'Check', exact: true }).click();
         await add.getByRole('list', { name: 'What quick add read' }).waitFor();
-        await add.getByRole('button', { name: 'Log' }).click();
+        await add.getByRole('button', { name: 'Log', exact: true }).click();
         await add
           .getByRole('alert')
           .getByText(/add its numbers/)
@@ -667,13 +673,41 @@ export const fuel: Scenario = {
         await ready(ctx);
         const S = await shared();
         ctx.api.writes.recordFuelDay(made.today); // the browser writes the day's flag, note and steps below
-        await ctx.page.getByRole('checkbox', { name: /Partial day/ }).click();
+        // A day under the partial line starts checked (automatic): the first click sets it false, so set
+        // false, wait for the box to follow, then true — both of the user's settings go through the page.
+        const box = ctx.page.getByRole('checkbox', { name: /Partial day/ });
+        if (await box.isChecked()) {
+          await box.click();
+          const off = await poll(
+            () => apiDay(ctx, made.today),
+            (d) => d.partial.flag === false,
+          );
+          expect(
+            off.partial.flag === false,
+            'unticking an automatic partial day saved false',
+            off.partial,
+          );
+          expect(
+            !(await poll(
+              () => box.isChecked(),
+              (v) => !v,
+            )),
+            'the box follows the saved flag',
+            null,
+          );
+        }
+        await box.click();
         const note = ctx.page.getByLabel('Day note');
         await note.fill(`devcheck ${ctx.nonce} note`);
         await ctx.page.getByLabel(/^Steps/).click(); // blur saves the note
-        await poll(
+        const flagged = await poll(
           () => apiDay(ctx, made.today),
           (d) => d.partial.flag === true && d.note === `devcheck ${ctx.nonce} note`,
+        );
+        expect(
+          flagged.partial.flag === true && flagged.note === `devcheck ${ctx.nonce} note`,
+          'the partial flag and note saved',
+          { partial: flagged.partial, note: flagged.note },
         );
         // Steps typed by hand: a bad count is refused with the text kept, a whole one saves (a set, not a raise).
         const steps = ctx.page.getByLabel(/^Steps/);
@@ -692,10 +726,11 @@ export const fuel: Scenario = {
         );
         await steps.fill('8123');
         await steps.press('Enter');
-        await poll(
+        const typed = await poll(
           () => apiDay(ctx, made.today),
           (d) => d.steps.count === 8123,
         );
+        expect(typed.steps.count === 8123, 'typed steps saved', typed.steps);
         await ctx.page.reload();
         await ctx.page.getByRole('region', { name: 'Day totals' }).waitFor();
         expect(
@@ -714,7 +749,10 @@ export const fuel: Scenario = {
           await ctx.page.getByLabel(/^Steps/).inputValue(),
         );
         await ctx.page.getByRole('button', { name: 'Previous day' }).click();
-        await ctx.ui.expectText(/Fuel · /);
+        // The URL moves before the page renders the day: wait for its heading and its data, not "Fuel · " (today's
+        // heading matches that, beside today's note).
+        await ctx.page.getByRole('heading', { name: 'Fuel · Yesterday' }).waitFor();
+        await ctx.page.getByRole('region', { name: 'Day totals' }).waitFor();
         expect(
           ctx.page.url().includes(`day=${S.addDays(made.today, -1)}`),
           'the arrow moved one day back',
@@ -754,11 +792,43 @@ export const fuel: Scenario = {
       proves: ['ui-home'],
       async run(ctx) {
         await ready(ctx);
-        await ctx.ui.goto('/');
+        // Home's cold load, counted: every /api call and the most on the wire at once (DEV-CHECK.md → Throttles
+        // quotes these against the BFF's reserved concurrency), logged, not asserted.
+        const api = (u: string) => new URL(u).pathname.startsWith('/api/');
+        // A Set, not a counter: Chromium can fire requestfailed after response for one request.
+        const open = new Set<object>();
+        let calls = 0;
+        let peak = 0;
+        const sent = (r: { url(): string }) => {
+          if (!api(r.url())) return;
+          calls++;
+          open.add(r);
+          peak = Math.max(peak, open.size);
+        };
+        const done = (r: { url(): string }) => {
+          open.delete(r);
+        };
+        const ended = (r: { request(): object }) => done(r.request() as { url(): string });
+        ctx.page.on('request', sent);
+        ctx.page.on('response', ended);
+        ctx.page.on('requestfailed', done);
         // Day and night show a card with its link; morning a one-line link (Home's morning cap).
         const card = ctx.page.getByRole('link', { name: 'Log food' });
         const line = ctx.page.getByRole('link', { name: /^Fuel/ });
-        await card.or(line).first().waitFor();
+        try {
+          await ctx.ui.goto('/');
+          await card.or(line).first().waitFor();
+          // Settled: nothing on the wire for a second (up to ~10 s).
+          for (let quiet = 0, i = 0; quiet < 4 && i < 40; i++) {
+            await sleep(250);
+            quiet = open.size > 0 ? 0 : quiet + 1;
+          }
+          ctx.log(`Home cold load: ${calls} /api calls, at most ${peak} at once`);
+        } finally {
+          ctx.page.off('request', sent);
+          ctx.page.off('response', ended);
+          ctx.page.off('requestfailed', done);
+        }
         await ctx.shot('home');
         await card.or(line).first().click();
         await ctx.page.getByRole('region', { name: 'Day totals' }).waitFor();
@@ -783,9 +853,14 @@ export const fuel: Scenario = {
         const proteinToggle = ctx.page.getByRole('checkbox', { name: /^Protein at/ });
         await logToggle.click();
         await proteinToggle.click();
-        await poll(
+        const off = await poll(
           () => ctx.api.reads.getSettings(),
           (st) => st.nudgeFuelLog === false && st.nudgeFuelProtein === false,
+        );
+        expect(
+          off.nudgeFuelLog === false && off.nudgeFuelProtein === false,
+          'both nudge toggles saved off',
+          off,
         );
         await ctx.page.reload();
         expect(
@@ -822,7 +897,9 @@ export const fuel: Scenario = {
         // Allergen tags (synthetic): saved through Settings, read back from the profile.
         ctx.api.writes.recordFuelProfile(); // before the click: cleanup blanks the profile
         const rules = section.getByRole('form', { name: 'Food rules' });
-        await rules.getByLabel('Allergen tags, comma-separated').fill(`${TAG}, devcheck_other`);
+        await rules
+          .getByLabel('Allergen tags, comma-separated', { exact: true })
+          .fill(`${TAG}, devcheck_other`);
         await rules.getByRole('button', { name: 'Save rules' }).click();
         const profile = await poll(
           () => ctx.api.reads.getNutritionProfile(),
@@ -830,11 +907,13 @@ export const fuel: Scenario = {
         );
         expect(profile.allergens.includes('devcheck_other'), 'the tags saved', profile);
 
-        await section.getByLabel('New token for').fill(`devcheck ${ctx.nonce} phone`);
+        await section
+          .getByLabel('New health token for', { exact: true })
+          .fill(`devcheck ${ctx.nonce} phone`);
         await section.getByRole('button', { name: 'Make health token' }).click();
-        await section.getByLabel('Health token').waitFor();
+        await section.getByLabel('Health token', { exact: true }).waitFor();
         await ctx.shot('settings-health-token');
-        await section.getByRole('button', { name: 'Done' }).click();
+        await section.getByRole('button', { name: 'Done', exact: true }).click();
         const listed = await ctx.api.reads.listScopedTokens('health');
         const tok = listed.find((t) => t.name === `devcheck ${ctx.nonce} phone`);
         expect(!!tok && ctx.createdIds().includes(tok.id), 'the minted token was recorded', listed);
@@ -848,7 +927,7 @@ export const fuel: Scenario = {
 
         const box = section.getByLabel('Or paste it');
         await box.fill(S.fuelLibraryFixtureMd(` ${ctx.nonce}`));
-        const check = section.getByRole('button', { name: 'Check' });
+        const check = section.getByRole('button', { name: 'Check', exact: true });
         await check.click();
         await section.getByRole('region', { name: 'Import check' }).waitFor();
         await ctx.ui.expectText('Foods: 2 new, 0 updated, 0 unchanged');
