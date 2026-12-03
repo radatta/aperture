@@ -1,7 +1,6 @@
 // @aperture/scripts — plan-lint's checks (docs/ops/PLAN.md): a lane's plan against the template's shape. Pure: the
 // caller passes what the file system knows (`Tree`); nothing here reads a file, spawns or runs a census command.
-// Plain `node`: erasable syntax; the one import is the pure hook-deny.ts beside it.
-import { hookDeny } from './hook-deny.ts';
+// Plain `node`: erasable syntax, no imports.
 
 export type Mode = 'full' | 'light';
 
@@ -466,16 +465,6 @@ export function lint(text: string, tree: Tree): { mode?: Mode; problems: Problem
             `${min} search${min > 1 ? 'es' : ''} with a hit count (\`<command>\` → <n>) needed, found ${counted.length}`,
           );
         for (const s of ss) {
-          // first, and alone: a search the Bash hooks refuse can't be re-run as written, and its text is never echoed
-          const refused = hookDeny(s.command);
-          if (refused) {
-            add(
-              r.line,
-              'census',
-              `a search the Bash hooks refuse (${refused}): the reviewer can't re-run it as written. Respell the pattern (a one-letter bracket class such as secre[t], a fragment) or describe it in words`,
-            );
-            continue;
-          }
           const why =
             s.hits === undefined
               ? `no hit count after "${s.command.slice(0, 40)}"`

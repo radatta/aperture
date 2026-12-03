@@ -85,7 +85,6 @@ describe('plan-lint cli', () => {
     expect(main(['--help', '/nonexistent'], log, '/nonexistent')).toBe(0);
     expect(out).toEqual([USAGE]);
     expect(USAGE).toMatch(/light's file cap/);
-    expect(USAGE).toMatch(/Bash hooks would refuse/);
   });
 
   it('a clean plan: exit 0 and only the summary', () => {
@@ -172,7 +171,7 @@ describe('plan-lint cli', () => {
 
   it('runs as a script, and never spawns or runs what a plan names', () => {
     const here = fileURLToPath(new URL('.', import.meta.url));
-    for (const f of ['cli.ts', 'lint.ts', 'hook-deny.ts'])
+    for (const f of ['cli.ts', 'lint.ts'])
       expect(readFileSync(join(here, f), 'utf8')).not.toMatch(
         /['"](node:)?child_process['"]|(?<![.\w])(spawn|exec|execFile)(Sync)?\(/,
       );

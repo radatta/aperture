@@ -196,16 +196,6 @@ describe('gate rules', () => {
     expect(named.filter(([f]) => !rule.tests.includes(f))).toEqual([]); // naming it runs its importers
   });
 
-  it('a change to the hooks or their registration runs the plan-lint hook port’s parity test', () => {
-    const runs = (input: string) =>
-      INPUT_RULES.some(
-        (r) =>
-          r.inputs.includes(input) && r.tests.includes('scripts/src/plan-lint/hook-deny.test.ts'),
-      );
-    expect(runs('.claude/hooks/')).toBe(true);
-    expect(runs('.claude/settings.json')).toBe(true);
-  });
-
   it('every snapshot has its owning test beside its folder', () => {
     expect(only('snapshot')).toBe('');
   });

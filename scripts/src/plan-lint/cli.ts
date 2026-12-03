@@ -7,9 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { lint, type Tree } from './lint.ts';
 
 export const USAGE = `pnpm plan-lint [<file>] [--root <dir>]
-  checks a plan against docs/ops/PLAN.md: sections, light's file cap, census searches and counts (a search the
-  Bash hooks would refuse too), Unknowns evidence, invariant and pre-mortem counts, "fails when:" rows,
-  placeholders, and that every backticked repo path (and :line) exists.
+  checks a plan against docs/ops/PLAN.md: sections, light's file cap, census searches and counts, Unknowns
+  evidence, invariant and pre-mortem counts, "fails when:" rows, placeholders, and that every backticked repo path
+  (and :line) exists.
   <file>     default localNotes/plan.md under the root
   --root     the checkout the plan's paths are relative to (default: the nearest ancestor holding .git)
   Exit: 0 clean · 1 problems (one "<file>:<line>: <check>: <message>" line each) · 2 a bad argument or unreadable file`;
