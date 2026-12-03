@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { USER_TIME_ZONE, createUlid } from '@aperture/shared';
+import { USER_TIME_ZONE, addDays, createUlid } from '@aperture/shared';
 import type { ApiMethod } from '@aperture/shared';
 import { BodyEngine, MemoryBodyStore, emptyBodyTables } from '@aperture/shared';
-import type { BodyDayView, WeightSeries } from '@aperture/shared';
+import type { BodyDayView, BodySummary, WeightSeries } from '@aperture/shared';
 import type { FuelDayView } from '@aperture/shared';
 import { InMemoryDoc } from '../ddb/DocClient';
 import { Repo } from '../ddb/repo';
@@ -22,6 +22,7 @@ const now = () => clock;
 let backend: BackendClient;
 let ctx: ToolContext;
 let calls: { method: string; args: unknown[] }[];
+let summary: (i?: { days?: unknown; to?: unknown }) => Promise<BodySummary>;
 
 beforeEach(() => {
   clock = Date.parse(`${DAY}T19:00:00Z`);
@@ -58,7 +59,9 @@ beforeEach(() => {
     logActivity: engine.logActivity.bind(engine),
     updateActivity: engine.updateActivity.bind(engine),
     deleteActivity: engine.deleteActivity.bind(engine),
+    getBodySummary: engine.getBodySummary.bind(engine),
   };
+  summary = engine.getBodySummary.bind(engine);
   ctx = {
     dispatch: async (method: ApiMethod, args: unknown[]) => {
       calls.push({ method, args });
@@ -86,9 +89,10 @@ type DayOut = {
 type WriteOut = { day: DayOut; created: string[]; warnings: { kind: string; text: string }[] };
 
 describe('body MCP tools (T14)', () => {
-  it('six tools; descriptions are static, point at the profile, say cal and never kcal', async () => {
+  it('seven tools; descriptions are static, point at the profile, say cal and never kcal', async () => {
     expect(BODY_TOOLS.map((t) => t.name).sort()).toEqual(
       [
+        'body_summary',
         'delete_activity',
         'list_weights',
         'log_activity',
@@ -102,7 +106,7 @@ describe('body MCP tools (T14)', () => {
       expect(t.description).toContain('Call get_nutrition_profile first: its activity note');
       expect(t.description.replace('Energy is "cal", never kcal.', '')).not.toMatch(/kcal/i);
       expect(t.description).not.toContain('Fixture activity note');
-      expect(t.annotations?.readOnlyHint).toBe(t.name === 'list_weights');
+      expect(t.annotations?.readOnlyHint).toBe(['list_weights', 'body_summary'].includes(t.name));
       expect(t.annotations?.destructiveHint ?? false).toBe(
         ['delete_activity', 'log_weight'].includes(t.name),
       );
@@ -201,5 +205,28 @@ describe('body MCP tools (T14)', () => {
     await expect(
       call('log_activity', { day: DAY, kind: 'walk', minutes: 5, id: 'x' }),
     ).rejects.toThrow('log_activity takes no "id"');
+  });
+});
+
+// T44: the tool is the engine's summary as it stands, no maths of its own, and stays small at 92 days.
+describe('body_summary over MCP (T44)', () => {
+  it('equals the API summary, passes days and to on, and stays under 100,000 characters at 92 days', async () => {
+    for (let i = 0; i < 92; i++) {
+      const d = addDays(DAY, -i);
+      await call('log_weight', { day: d, kg: 70 + (i % 10) / 2 });
+      await call('log_checkin', { day: d, sleepHours: 7, energy: (i % 5) + 1, neckPain: i % 4 });
+      await call('log_activity', { day: d, kind: 'walk', minutes: 30 });
+    }
+    const out = await call('body_summary');
+    expect(out).toEqual(await summary());
+    expect(JSON.stringify(out).length).toBeLessThan(100_000);
+    expect(calls.at(-1)).toEqual({ method: 'getBodySummary', args: [{}] });
+    await call('body_summary', { days: 7, to: addDays(DAY, -1) });
+    expect(calls.at(-1)).toEqual({
+      method: 'getBodySummary',
+      args: [{ days: 7, to: addDays(DAY, -1) }],
+    });
+    await expect(call('body_summary', { day: DAY })).rejects.toThrow('body_summary takes no "day"');
+    await expect(call('body_summary', { days: 6 })).rejects.toThrow('days must be a whole number');
   });
 });
