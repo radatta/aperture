@@ -317,6 +317,7 @@ export const INPUT_RULES: InputRule[] = [
       'scripts/src/board/lease.test.ts',
       'scripts/src/board/perf-fields.test.ts',
       'scripts/src/board/phase-log.test.ts',
+      'scripts/src/board/retro-read.test.ts', // the shipped limits.json, and spawns board/cli.ts (same area)
       'scripts/src/board/limits.test.ts',
       'scripts/src/board/merge-watch.test.ts',
       'scripts/src/board/self-compact.test.ts',
@@ -482,6 +483,7 @@ export const MODULE_READERS: Record<string, string> = {
   'scripts/src/board/eta-cli.ts': `${RUNTIME}: board dir, git; eta-model.json (the scripts/board/ rule)`,
   'scripts/src/board/eta-fit.ts': `${RUNTIME}: board history; writes eta-model.json (the scripts/board/ rule)`,
   'scripts/src/board/eta-read.ts': `${RUNTIME}: board dir, /proc, git; eta-model.json (the scripts/board/ rule)`,
+  'scripts/src/board/retro-read.ts': `${RUNTIME}: board dir, usage dir, lane notes, gh; writes localNotes/retro; limits.json (the scripts/board/ rule)`,
   'scripts/src/claude-edit/git.ts': `${RUNTIME}: git`,
   'scripts/src/board/main-lock.ts': `${RUNTIME}: a flock file`,
   'scripts/src/board/merge-record.ts': `${RUNTIME}: the board dir`,

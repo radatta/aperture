@@ -73,6 +73,7 @@ import {
 } from './away.ts';
 import { hhmm } from './tower/fmt.ts';
 import type { EtaRun } from './eta-cli.ts';
+import type { RetroRun } from './retro-read.ts';
 
 export const USAGE = `node scripts/src/board/cli.ts <command>   (-h / --help on any command: its usage; nothing runs)
   decide-heavy                          stdin {limits, liveLimits, live, slots, req} → HeavyDecision
@@ -103,7 +104,9 @@ export const USAGE = `node scripts/src/board/cli.ts <command>   (-h / --help on 
                                         bare: every lane's PR ETA beside the usage meter's 100% moment
   eta-job                               stdin {board, owner, wrapper, class, label, cmd, cwd} → heavy.sh's eta key, or null
   eta-error [days] [--json]             est vs actual per class, from the jobs' logged estimates (default 7 days)
-  eta-refit <from> [<to>] [--write]     refit the model on that history window; --write rewrites only eta-model.json`;
+  eta-refit <from> [<to>] [--write]     refit the model on that history window; --write rewrites only eta-model.json
+  retro [--since <Nd|date|ISO>] [--until <date|ISO>] [--no-gh]   what limited throughput over the window (default 3d
+                                        to now), with numbers: ≤ 8 lines, the full table in localNotes/retro/`;
 
 // Every command's allowed flags and positionals; anything else refuses before it runs (bot/help.ts). lane parses its own.
 export const FLAGS: Record<string, Spec> = {
@@ -133,15 +136,31 @@ export const FLAGS: Record<string, Spec> = {
   'eta-job': {},
   'eta-error': { bare: ['json'], args: 1 },
   'eta-refit': { bare: ['write'], args: 2 },
+  retro: { flags: ['since', 'until'], bare: ['no-gh'] },
 };
 
-// Board flags are bare (--json); lane, the one with values, is skipped by the guard.
-const bareFlags = (argv: string[]) => ({
-  positional: argv.filter((a) => !a.startsWith('--')),
-  flags: Object.fromEntries(
-    argv.filter((a) => a.startsWith('--')).map((a) => [a.slice(2), 'true']),
-  ),
-});
+// Board flags are bare (--json), read whole: `--json=1` is an unknown flag. A flag the command lists under `flags`
+// (retro's --since) takes `=value` or the next word; lane, with its own parser, is skipped by the guard.
+export function bareFlags(argv: string[]) {
+  const valued =
+    (argv[0] !== undefined && Object.hasOwn(FLAGS, argv[0]) && FLAGS[argv[0]]?.flags) || [];
+  const positional: string[] = [];
+  const flags: Record<string, string> = {};
+  for (let k = 0; k < argv.length; k++) {
+    const a = argv[k]!;
+    if (!a.startsWith('--')) {
+      positional.push(a);
+      continue;
+    }
+    const eq = a.indexOf('=');
+    const name = eq > 2 ? a.slice(2, eq) : a.slice(2);
+    if (!valued.includes(name)) flags[a.slice(2)] = 'true';
+    else if (eq > 2) flags[name] = a.slice(eq + 1) || 'true';
+    else if (argv[k + 1] !== undefined && !argv[k + 1]!.startsWith('-')) flags[name] = argv[++k]!;
+    else flags[name] = 'true'; // no value: the guard refuses it
+  }
+  return { positional, flags };
+}
 
 const cgroup = process.env.APERTURE_CGROUP_DIR ?? '/sys/fs/cgroup';
 
@@ -421,7 +440,7 @@ function asks(args: string[], rest: string[], stdin: () => string, now: number):
   return out;
 }
 
-export function main(argv: string[], stdin: () => string, eta?: EtaRun): string {
+export function main(argv: string[], stdin: () => string, eta?: EtaRun, retro?: RetroRun): string {
   const [cmd, ...rest] = argv;
   // lane keeps its own, fuller usage (LANE_USAGE) and flag parsing
   const guard = cmd === 'lane' ? null : cliGuard(argv, USAGE, FLAGS, bareFlags);
@@ -689,9 +708,13 @@ export function main(argv: string[], stdin: () => string, eta?: EtaRun): string 
       if (!eta)
         throw new Error(`${cmd}: run it through the entry block (it loads the eta modules)`);
       return eta(cmd, args, rest, stdin);
+    case 'retro':
+      if (!retro)
+        throw new Error('retro: run it through the entry block (it loads the retro modules)');
+      return retro(bareFlags(argv).flags, now);
     default:
       throw new Error(
-        `usage: cli.ts decide-heavy | staleness | overlap | report | barriers | machine | budget | budget-report | lane | sync-main | stale | brief | ran | asks | wi | away | back | stop | eta | eta-job | eta-error | eta-refit (got ${cmd ?? 'nothing'})`,
+        `usage: cli.ts decide-heavy | staleness | overlap | report | barriers | machine | budget | budget-report | lane | sync-main | stale | brief | ran | asks | wi | away | back | stop | eta | eta-job | eta-error | eta-refit | retro (got ${cmd ?? 'nothing'})`,
       );
   }
 }
@@ -707,7 +730,8 @@ if (process.argv[1]?.endsWith('cli.ts')) {
       v === 'eta' || v?.startsWith('eta-')
         ? await (await import('./eta-cli.ts')).loadEta(v)
         : undefined;
-    const out = main(process.argv.slice(2), () => readFileSync(0, 'utf8'), eta);
+    const retro = v === 'retro' ? (await import('./retro-read.ts')).loadRetro() : undefined;
+    const out = main(process.argv.slice(2), () => readFileSync(0, 'utf8'), eta, retro);
     if (out) process.stdout.write(out + '\n');
   } catch (e) {
     process.stderr.write(`board cli: ${(e as Error).message}\n`);

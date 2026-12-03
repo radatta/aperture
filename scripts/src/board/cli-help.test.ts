@@ -56,6 +56,14 @@ describe('board cli … refuses what it does not know', () => {
     [['back', 'x']],
     [['stop', '22:30', 'extra']],
     [['wi', 'a', 'b']],
+    // retro (T16): the value flags need a value, the bare one takes none, and nothing else gets in
+    [['retro', '--since']],
+    [['retro', '--since', '--no-gh']],
+    [['retro', '--until=']],
+    [['retro', '--no-gh=1']],
+    [['retro', '--no-gh', 'main']],
+    [['retro', 'extra']],
+    [['retro', '--sinc', '3d']],
   ])('%j → throws (exit 2), nothing read', (argv) => {
     expect(() => main(argv, noStdin)).toThrow(/unknown|unexpected|takes no value|needs a value/);
     expect(noStdin).not.toHaveBeenCalled();
@@ -66,6 +74,20 @@ describe('board cli … refuses what it does not know', () => {
     expect(JSON.parse(main(['barriers', dir, '7', '--json'], noStdin))).toBeTruthy();
     rmSync(dir, { recursive: true });
     expect(() => main(['decide-heavy'], noStdin)).toThrow('read stdin');
+  });
+
+  it('retro: a value flag takes =value or the next word; in-process it wants the entry block', () => {
+    noStdin.mockClear(); // decide-heavy above read it
+    const seen: Record<string, string>[] = [];
+    const run = (f: Record<string, string>) => (seen.push(f), 'ok');
+    expect(
+      main(['retro', '--since', '3d', '--until=2026-01-10', '--no-gh'], noStdin, undefined, run),
+    ).toBe('ok');
+    expect(seen[0]).toEqual({ since: '3d', until: '2026-01-10', 'no-gh': 'true' });
+    expect(main(['retro'], noStdin, undefined, run)).toBe('ok');
+    expect(seen[1]).toEqual({});
+    expect(() => main(['retro', '--since=2d'], noStdin)).toThrow(/entry block/);
+    expect(noStdin).not.toHaveBeenCalled();
   });
 
   it('the flag table covers every command USAGE names, and no other', () => {

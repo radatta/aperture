@@ -40,7 +40,11 @@ export function parseWhen(s: string, until: number | null, flag: string): number
   throw new Error(`--${flag} ${s}: want Nd, YYYY-MM-DD (local) or an ISO time with a zone`);
 }
 
-export function parseWindow(since: string | undefined, until: string | undefined, now: number): Win {
+export function parseWindow(
+  since: string | undefined,
+  until: string | undefined,
+  now: number,
+): Win {
   const u = until === undefined ? now : parseWhen(until, null, 'until');
   const s = parseWhen(since ?? DEFAULT_SINCE, u, 'since');
   if (s >= u) throw new Error('--since must be before --until');
@@ -84,6 +88,7 @@ export function union(ivs: Iv[]): Iv[] {
 export const clip = (ivs: Iv[], w: Win): Iv[] =>
   ivs.map(([a, b]): Iv => [Math.max(a, w.since), Math.min(b, w.until)]).filter(([a, b]) => b > a);
 export const total = (ivs: Iv[]) => ivs.reduce((n, [a, b]) => n + b - a, 0);
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const r1 = (x: number) => Math.round(x * 10) / 10;
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const hrs = (ms: number) => r1(ms / H);
@@ -106,7 +111,7 @@ export type Inputs = {
   slotTtlMs: number;
   hardPct: number;
   phases: PhaseLogRow[];
-  asks: Ask[] | null; // null: no queue.json
+  asks: Ask[] | null; // null: queue.json missing or unreadable
   prs: { list: Pr[]; limitHit: boolean } | { error: string } | null; // null: --no-gh
   reviews: Review[];
   reports: Report[];
@@ -138,7 +143,13 @@ const inWin = (t: number, w: Win) => t >= w.since && t < w.until;
 // M1: CPU core-hours by process category. Each tick's cores cover the real seconds since the tick before it.
 export function cpu(i: Inputs): Section & { coverage: number; coreH: number; top: string | null } {
   const s = sec('cpu', 'CPU (samples-<UTC day>.jsonl)');
-  const ticksIn = (i.samples as { t?: unknown; cg?: { cpuCores?: unknown }; cats?: Record<string, { cpu?: unknown }> }[])
+  const ticksIn = (
+    i.samples as {
+      t?: unknown;
+      cg?: { cpuCores?: unknown };
+      cats?: Record<string, { cpu?: unknown }>;
+    }[]
+  )
     .map((x) => ({ t: time(x?.t), x }))
     .filter((x) => Number.isFinite(x.t))
     .sort((a, b) => a.t - b.t);
@@ -171,12 +182,26 @@ export function cpu(i: Inputs): Section & { coverage: number; coreH: number; top
     return { ...s, coverage: 0, coreH: 0, top: null };
   }
   s.rows.push(['core-hours, all', `${coreH} core-h`, 'cg.cpuCores × tick seconds']);
-  s.rows.push(['average cores busy', `${r2(coreSec / (measured / 1000))}`, 'measured seconds only']);
-  s.rows.push(['measured / unmeasured', `${hrs(measured)} h / ${hrs(span - measured)} h`, `ticks over ${TICK_GAP_SEC} s apart or null cores`]);
+  s.rows.push([
+    'average cores busy',
+    `${r2(coreSec / (measured / 1000))}`,
+    'measured seconds only',
+  ]);
+  s.rows.push([
+    'measured / unmeasured',
+    `${hrs(measured)} h / ${hrs(span - measured)} h`,
+    `ticks over ${TICK_GAP_SEC} s apart or null cores`,
+  ]);
   s.rows.push([`saturated (≥ ${sat} cores)`, `${hrs(satMs)} h`, 'pace coresBelow']);
-  const cats = [...cat].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const cats = [...cat]
+    .filter(([, v]) => v > 0)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   for (const [c, v] of cats)
-    s.rows.push([`  ${c}`, `${r1(v / 3600)} core-h · ${Math.round((v / coreSec) * 100)}%`, 'cats.<c>.cpu']);
+    s.rows.push([
+      `  ${c}`,
+      `${r1(v / 3600)} core-h · ${Math.round((v / coreSec) * 100)}%`,
+      'cats.<c>.cpu',
+    ]);
 
   if (satMs > 0)
     s.candidates.push({
@@ -185,7 +210,12 @@ export function cpu(i: Inputs): Section & { coverage: number; coreH: number; top
       unit: 'wall-h',
       text: `CPU saturated ${hrs(satMs)} wall-h (≥ ${sat} cores; samples)`,
     });
-  return { ...s, coverage, coreH, top: cats[0] ? `${cats[0][0]} ${Math.round((cats[0][1] / coreSec) * 100)}%` : null };
+  return {
+    ...s,
+    coverage,
+    coreH,
+    top: cats[0] ? `${cats[0][0]} ${Math.round((cats[0][1] / coreSec) * 100)}%` : null,
+  };
 }
 
 type Job = {
@@ -201,7 +231,8 @@ type Job = {
 const ENVELOPES = ['gate-wide', 'gate-narrow'];
 // a checkout-relative directory: the worktree or main-checkout prefix dropped
 export const relDir = (cwd: string) =>
-  cwd.replace(/^\/workspace\/\.claude\/worktrees\/[^/]+\/?/, '').replace(/^\/workspace\/?/, '') || '.';
+  cwd.replace(/^\/workspace\/\.claude\/worktrees\/[^/]+\/?/, '').replace(/^\/workspace\/?/, '') ||
+  '.';
 
 // M2: jobs by class from heavy.sh's events.
 export function jobs(i: Inputs): Section {
@@ -240,7 +271,7 @@ export function jobs(i: Inputs): Section {
     const waits = l.flatMap((j) => (j.waitSec === null ? [] : [j.waitSec]));
     s.rows.push([
       `${c}${ENVELOPES.includes(c) ? ' (envelope: its steps are listed apart)' : ''}`,
-      `${l.length} runs · ${l.filter((j) => j.exit !== 0).length} failed · ${hrs(sum(l) * 1000)} wall-h · wait ${Math.round(waits.reduce((a, b) => a + b, 0))} s · median ${r1(pct(walls, 0.5))} s · p90 ${r1(pct(walls, 0.9))} s`,
+      `${plural(l.length, 'run')} · ${l.filter((j) => j.exit !== 0).length} failed · ${hrs(sum(l) * 1000)} wall-h · wait ${Math.round(waits.reduce((a, b) => a + b, 0))} s · median ${r1(pct(walls, 0.5))} s · p90 ${r1(pct(walls, 0.9))} s`,
       'wallSec, waitSec, exit',
     ]);
   }
@@ -250,8 +281,14 @@ export function jobs(i: Inputs): Section {
     const k = `${j.class} · ${j.label || '?'} · ${j.cwd === undefined || j.cwd === null ? '?' : relDir(j.cwd)} · workers ${j.workers === undefined || j.workers === null ? '?' : j.workers}`;
     split.set(k, [...(split.get(k) ?? []), j.wallSec]);
   }
-  for (const [k, w] of [...split].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])).slice(0, 8))
-    s.rows.push([`  ${k}`, `${w.length} runs · median ${r1(pct(w, 0.5))} s`, 'class · label · cwd · workers']);
+  for (const [k, w] of [...split]
+    .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+    .slice(0, 8))
+    s.rows.push([
+      `  ${k}`,
+      `${plural(w.length, 'run')} · median ${r1(pct(w, 0.5))} s`,
+      'class · label · cwd · workers',
+    ]);
   return s;
 }
 const sum = (l: Job[]) => l.reduce((n, j) => n + j.wallSec, 0);
@@ -263,9 +300,17 @@ export function heavySlots(i: Inputs): Section {
     (e) => e?.kind === 'lease' && inWin(time(e.t), i.w),
   );
   const b = barriers(ev, new Date(i.w.since), new Date(i.w.until));
-  s.rows.push(['blocks (waited + gave up + denied, a deny merged into its re-run)', `${b.blocks}`, 'barriers()']);
+  s.rows.push([
+    'blocks (waited + gave up + denied, a deny merged into its re-run)',
+    `${b.blocks}`,
+    'barriers()',
+  ]);
   s.rows.push(['waited / gave up / denied', `${b.waited} / ${b.gaveUp} / ${b.denied}`, 'action']);
-  s.rows.push(['waited, total', `${hrs(b.waitSec.total * 1000)} lane-h (p90 ${b.waitSec.p90} s)`, 'waitedSec']);
+  s.rows.push([
+    'waited, total',
+    `${hrs(b.waitSec.total * 1000)} lane-h (p90 ${b.waitSec.p90} s)`,
+    'waitedSec',
+  ]);
   if (b.waitSec.total > 0)
     s.candidates.push({
       key: 'heavy',
@@ -302,10 +347,18 @@ export function pace(i: Inputs): Section {
   const load = total(clip(union(LOAD.flatMap((k) => byKey.get(k) ?? [])), i.w));
   if (!cov) s.unknown = 'no vm-pace rows in the window';
   else {
-    s.rows.push(['closed (any reason)', `${hrs(shut)} h of ${hrs(cov)} h read`, 'paceReasons replay']);
+    s.rows.push([
+      'closed (any reason)',
+      `${hrs(shut)} h of ${hrs(cov)} h read`,
+      'paceReasons replay',
+    ]);
     for (const [k, v] of [...byKey].sort((a, b) => a[0].localeCompare(b[0])))
       s.rows.push([`  ${k}`, `${hrs(total(clip(union(v), i.w)))} h`, 'reason key']);
-    s.rows.push(['no reading', `${hrs(span - cov)} h`, `gaps past staleSec ${i.paceLimits.staleSec} s`]);
+    s.rows.push([
+      'no reading',
+      `${hrs(span - cov)} h`,
+      `gaps past staleSec ${i.paceLimits.staleSec} s`,
+    ]);
   }
   const starts = (i.events as Record<string, unknown>[]).filter(
     (e) => e?.kind === 'budget' && e.scope === 'lane' && inWin(time(e.t), i.w),
@@ -316,7 +369,12 @@ export function pace(i: Inputs): Section {
       const k = String(f((e.actual as Record<string, unknown>) ?? {}) ?? '?');
       m.set(k, (m.get(k) ?? 0) + 1);
     }
-    return [...m].sort((a, b) => a[0].localeCompare(b[0])).map(([k, n]) => `${k} ${n}`).join(' · ') || 'none';
+    return (
+      [...m]
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([k, n]) => `${k} ${n}`)
+        .join(' · ') || 'none'
+    );
   };
   s.rows.push(['lane starts by pace', tally((a) => a.pace), 'budget scope lane, actual.pace']);
   s.rows.push(['lane starts by cap', tally((a) => a.capResult), 'actual.capResult']);
@@ -348,7 +406,12 @@ export function devSlots(i: Inputs): Section {
     // its own release: the same branch on the same slot, before that branch takes the slot again
     const rel = ev
       .slice(k + 1)
-      .find((x) => x.slot === slot && x.branch === e.branch && (x.action === 'released' || x.action === 'acquired'));
+      .find(
+        (x) =>
+          x.slot === slot &&
+          x.branch === e.branch &&
+          (x.action === 'released' || x.action === 'acquired'),
+      );
     let to: number;
     if (rel?.action === 'released' && num(rel.heldSec)) to = from + rel.heldSec * 1000;
     else {
@@ -358,7 +421,12 @@ export function devSlots(i: Inputs): Section {
     holds.set(slot, [...(holds.get(slot) ?? []), [from, to]]);
   });
   const waitU = union(clip(waits, i.w));
-  const active = union(clip(phaseSpans(i, ['local', 'dev']).flatMap((x) => x.ivs), i.w));
+  const active = union(
+    clip(
+      phaseSpans(i, ['local', 'dev']).flatMap((x) => x.ivs),
+      i.w,
+    ),
+  );
   const span = i.w.until - i.w.since;
   for (const slot of ['dev', 'devb']) {
     const busy = union(clip(holds.get(slot) ?? [], i.w));
@@ -372,9 +440,18 @@ export function devSlots(i: Inputs): Section {
       'holds unioned; waits from acquired.waitSec',
     ]);
   }
-  if (open) s.rows.push(['holds with no release row', `${open} (each counted to the TTL at most)`, 'lock TTL']);
+  if (open)
+    s.rows.push([
+      'holds with no release row',
+      `${open} (each counted to the TTL at most)`,
+      'lock TTL',
+    ]);
   const waited = total(waits.length ? clip(waits, i.w) : []);
-  s.rows.push(['lanes waiting for a slot', `${hrs(waited)} lane-h over ${waits.length} takes`, 'acquired.waitSec']);
+  s.rows.push([
+    'lanes waiting for a slot',
+    `${hrs(waited)} lane-h over ${waits.length} takes`,
+    'acquired.waitSec',
+  ]);
   if (waited > 0)
     s.candidates.push({
       key: 'dev',
@@ -397,10 +474,11 @@ export const complement = (ivs: Iv[], w: Win): Iv[] => {
 };
 export const intersect = (x: Iv[], y: Iv[]): Iv[] => {
   const out: Iv[] = [];
-  for (const [a, b] of union(x)) for (const [c, d] of union(y)) {
-    const [p, q] = [Math.max(a, c), Math.min(b, d)];
-    if (q > p) out.push([p, q]);
-  }
+  for (const [a, b] of union(x))
+    for (const [c, d] of union(y)) {
+      const [p, q] = [Math.max(a, c), Math.min(b, d)];
+      if (q > p) out.push([p, q]);
+    }
   return union(out);
 };
 
@@ -427,10 +505,15 @@ export function maintainer(i: Inputs): Section {
   const s = sec('you', 'Waiting on the maintainer (gh PRs, phase log, queue.json asks)');
   let prH: number | null = null;
   if (i.prs === null) s.rows.push(['PR open → merged', 'not read (--no-gh)', 'gh']);
-  else if ('error' in i.prs) s.rows.push(['PR open → merged', `unknown (gh: ${i.prs.error})`, 'gh']);
+  else if ('error' in i.prs)
+    s.rows.push(['PR open → merged', `unknown (gh: ${i.prs.error})`, 'gh']);
   else {
     const merged = i.prs.list.filter(
-      (p) => p.mergedAt !== null && p.createdAt !== null && p.mergedAt > i.w.since && p.createdAt < i.w.until,
+      (p) =>
+        p.mergedAt !== null &&
+        p.createdAt !== null &&
+        p.mergedAt > i.w.since &&
+        p.createdAt < i.w.until,
     );
     const ivs = merged.map((p): Iv => [p.createdAt!, p.mergedAt!]);
     const clipped = clip(ivs, i.w);
@@ -441,16 +524,28 @@ export function maintainer(i: Inputs): Section {
       `${hrs(prH)} lane-h over ${merged.length} PRs · median ${Math.round(pct(each, 0.5))} min · max ${Math.round(pct(each, 1))} min`,
       'gh createdAt, mergedAt',
     ]);
-    if (i.prs.limitHit) s.rows.push(['gh list hit its limit', 'a floor, not the total', 'gh --limit']);
+    if (i.prs.limitHit)
+      s.rows.push(['gh list hit its limit', 'a floor, not the total', 'gh --limit']);
   }
-  const ph = (p: string) => total(clip(phaseSpans(i, [p]).flatMap((x) => x.ivs), i.w));
+  const ph = (p: string) =>
+    total(
+      clip(
+        phaseSpans(i, [p]).flatMap((x) => x.ivs),
+        i.w,
+      ),
+    );
   s.rows.push(['lanes in phase pr', `${hrs(ph('pr'))} lane-h`, 'phase log']);
   s.rows.push(['lanes in phase blocked', `${hrs(ph('blocked'))} lane-h`, 'phase log']);
-  if (i.asks === null) s.rows.push(['asks', 'unknown (no queue.json)', 'queue.json asks']);
+  if (i.asks === null)
+    s.rows.push(['asks', 'unknown (queue.json missing or unreadable)', 'queue.json asks']);
   else {
-    const ans = i.asks.filter((a) => a.answeredAt !== null && a.asked !== null && inWin(a.answeredAt, i.w));
+    const ans = i.asks.filter(
+      (a) => a.answeredAt !== null && a.asked !== null && inWin(a.answeredAt, i.w),
+    );
     const mins = ans.map((a) => (a.answeredAt! - a.asked!) / 60e3);
-    const open = i.asks.filter((a) => a.status === 'open' && a.asked !== null && a.asked < i.w.until);
+    const open = i.asks.filter(
+      (a) => a.status === 'open' && a.asked !== null && a.asked < i.w.until,
+    );
     s.rows.push([
       'asks answered in the window',
       `${ans.length} · median ${Math.round(pct(mins, 0.5))} min · max ${Math.round(pct(mins, 1))} min`,
@@ -476,9 +571,14 @@ export function maintainer(i: Inputs): Section {
 // M7: review rounds per lane, from the round files' names.
 const ROUND = /^round-(\d+)\.md$/;
 const CHAIN = /^(replan|dev|rebase)\d*-round-\d+\.md$/;
-export function rounds(files: string[] | null): { main: number; chains: Record<string, number> } | null {
+export function rounds(
+  files: string[] | null,
+): { main: number; chains: Record<string, number> } | null {
   if (files === null) return null;
-  const main = Math.max(0, ...files.flatMap((f) => (ROUND.test(f) ? [Number(ROUND.exec(f)![1])] : [])));
+  const main = Math.max(
+    0,
+    ...files.flatMap((f) => (ROUND.test(f) ? [Number(ROUND.exec(f)![1])] : [])),
+  );
   const chains: Record<string, number> = {};
   for (const f of files) {
     const m = CHAIN.exec(f);
@@ -496,22 +596,41 @@ export function reviews(i: Inputs): Section {
       continue;
     }
     known.push(x.main);
-    const ch = Object.entries(x.chains).sort().map(([k, n]) => `${k} ${n}`).join(', ');
-    s.rows.push([r.lane, `${x.main} round${x.main === 1 ? '' : 's'}${ch ? ` + ${ch}` : ''}`, `${r.from} review dir`]);
+    const ch = Object.entries(x.chains)
+      .sort()
+      .map(([k, n]) => `${k} ${n}`)
+      .join(', ');
+    s.rows.push([
+      r.lane,
+      `${x.main} round${x.main === 1 ? '' : 's'}${ch ? ` + ${ch}` : ''}`,
+      `${r.from} review dir`,
+    ]);
   }
   if (!i.reviews.length) s.unknown = 'no lanes in the window';
   else if (known.length)
-    s.rows.push(['mean rounds (lanes with a review dir)', `${r1(known.reduce((a, b) => a + b, 0) / known.length)}`, `${known.length} lanes`]);
+    s.rows.push([
+      'mean rounds (lanes with a review dir)',
+      `${r1(known.reduce((a, b) => a + b, 0) / known.length)}`,
+      `${known.length} lanes`,
+    ]);
   return s;
 }
 
 // M8: estimate vs actual per phase, from each lane's report table.
 export type StepRow = { step: string; phase: string; lo: number; hi: number; actual: number };
-export function parseReportTable(text: string): { rows: StepRow[]; skipped: Record<string, number> } {
+export function parseReportTable(text: string): {
+  rows: StepRow[];
+  skipped: Record<string, number>;
+} {
   const skipped: Record<string, number> = {};
   const skip = (why: string) => void (skipped[why] = (skipped[why] ?? 0) + 1);
   const lines = text.split('\n');
-  const cells = (l: string) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+  const cells = (l: string) =>
+    l
+      .trim()
+      .replace(/^\||\|$/g, '')
+      .split('|')
+      .map((c) => c.trim());
   const h = lines.findIndex((l) => {
     if (!l.trim().startsWith('|')) return false;
     const c = cells(l).map((x) => x.toLowerCase());
@@ -524,7 +643,10 @@ export function parseReportTable(text: string): { rows: StepRow[]; skipped: Reco
   const head = cells(lines[h]!).map((x) => x.toLowerCase());
   const ei = head.findIndex((x) => x.startsWith('estimate'));
   const ai = head.findIndex((x) => x.startsWith('actual'));
-  const si = Math.max(0, head.findIndex((x) => x === 'step'));
+  const si = Math.max(
+    0,
+    head.findIndex((x) => x === 'step'),
+  );
   const rows: StepRow[] = [];
   for (const l of lines.slice(h + 2)) {
     if (!l.trim().startsWith('|')) break;
@@ -555,7 +677,8 @@ const PHASE_WORDS: [string, RegExp][] = [
   ['pr', /\bpr\b|open-pr/i],
   ['build', /\bbuild/i],
 ];
-export const phaseOf = (step: string) => PHASE_WORDS.find(([, re]) => re.test(step))?.[0] ?? 'other';
+export const phaseOf = (step: string) =>
+  PHASE_WORDS.find(([, re]) => re.test(step))?.[0] ?? 'other';
 
 export function estimates(i: Inputs): Section {
   const s = sec('est', 'Estimate vs actual (archived report-<lane>.md tables, minutes)');
@@ -583,13 +706,16 @@ export function estimates(i: Inputs): Section {
     over += o;
     s.rows.push([
       p,
-      `${l.length} steps · actual ÷ estimate ${mid ? r2(act / mid) : '?'} · ${Math.round((inside / l.length) * 100)}% inside the range · ${Math.round(o)} min over`,
+      `${plural(l.length, 'step')} · actual ÷ estimate ${mid ? r2(act / mid) : '?'} · ${Math.round((inside / l.length) * 100)}% inside the range · ${Math.round(o)} min over`,
       'midpoint of the range',
     ]);
   }
-  const sk = Object.entries(skipped).sort().map(([k, n]) => `${k} ${n}`).join(' · ');
+  const sk = Object.entries(skipped)
+    .sort()
+    .map(([k, n]) => `${k} ${n}`)
+    .join(' · ');
   if (sk) s.rows.push(['not parsed', sk, 'report tables']);
-  if (!read) s.unknown = 'no lane reports for the window\'s lanes';
+  if (!read) s.unknown = "no lane reports for the window's lanes";
   if (over > 0)
     s.candidates.push({
       key: 'est',
@@ -620,12 +746,25 @@ export function usage(i: Inputs): Section & { line: string | null } {
   const perDay = burn / days;
   const hardMs = total(clip(union(hard), i.w));
   const latest = new Map<string, EstRow>();
-  for (const r of i.ledger.filter((r) => inWin(r.at, i.w)).sort((a, b) => a.at - b.at)) latest.set(r.lane, r);
+  for (const r of i.ledger.filter((r) => inWin(r.at, i.w)).sort((a, b) => a.at - b.at))
+    latest.set(r.lane, r);
   const planned = [...latest.values()].reduce((n, r) => n + r.pct, 0);
-  s.rows.push(['burn in the window', `${r1(burn)}% of a week`, 'fresh meter readings, per reset window']);
+  s.rows.push([
+    'burn in the window',
+    `${r1(burn)}% of a week`,
+    'fresh meter readings, per reset window',
+  ]);
   s.rows.push(['per day', `${r1(perDay)}%/day against an even ${r1(100 / 7)}%/day`, '100 ÷ 7']);
-  s.rows.push([`at or over the hard line (${i.hardPct}%)`, `${hrs(hardMs)} h`, 'limits.json watchers.usage.hardPct']);
-  s.rows.push(['planned by lane estimates', `${r1(planned)}% over ${latest.size} lanes`, 'newest estimate per lane in the window']);
+  s.rows.push([
+    `at or over the hard line (${i.hardPct}%)`,
+    `${hrs(hardMs)} h`,
+    'limits.json watchers.usage.hardPct',
+  ]);
+  s.rows.push([
+    'planned by lane estimates',
+    `${r1(planned)}% over ${latest.size} lanes`,
+    'newest estimate per lane in the window',
+  ]);
   if (hardMs > 0)
     s.candidates.push({
       key: 'usage',
@@ -633,19 +772,32 @@ export function usage(i: Inputs): Section & { line: string | null } {
       unit: 'wall-h',
       text: `usage at or over the hard line ${hrs(hardMs)} wall-h (meter)`,
     });
-  return { ...s, line: `usage ${r1(burn)}% in ${r1(days)} d = ${r1(perDay)}%/day vs an even ${r1(100 / 7)}%/day; lanes planned ${r1(planned)}%` };
+  return {
+    ...s,
+    line: `usage ${r1(burn)}% in ${r1(days)} d = ${r1(perDay)}%/day vs an even ${r1(100 / 7)}%/day; lanes planned ${r1(planned)}%`,
+  };
 }
 
 // M10: context, information only.
 export function context(i: Inputs): Section {
   const s = sec('ctx', 'Context (ctx-<local day>.jsonl), information only');
-  const rows = (i.ctx as { t?: unknown; sessions?: { pct?: unknown }[] }[]).filter((r) => inWin(time(r?.t), i.w));
+  const rows = (i.ctx as { t?: unknown; sessions?: { pct?: unknown }[] }[]).filter((r) =>
+    inWin(time(r?.t), i.w),
+  );
   if (!rows.length) {
     s.unknown = 'no ctx rows in the window';
     return s;
   }
-  const peak = Math.max(...rows.map((r) => (r.sessions ?? []).filter((x) => num(x?.pct) && x.pct >= CTX_HIGH_PCT).length));
-  s.rows.push([`most sessions at or over ${CTX_HIGH_PCT}% in one reading`, `${peak}`, `${rows.length} readings`]);
+  const peak = Math.max(
+    ...rows.map(
+      (r) => (r.sessions ?? []).filter((x) => num(x?.pct) && x.pct >= CTX_HIGH_PCT).length,
+    ),
+  );
+  s.rows.push([
+    `most sessions at or over ${CTX_HIGH_PCT}% in one reading`,
+    `${peak}`,
+    `${rows.length} readings`,
+  ]);
   return s;
 }
 
@@ -666,7 +818,18 @@ export type Retro = { report: string; summary: string[]; top: Candidate[] };
 export function retro(i: Inputs, reportPath: string): Retro {
   const c = cpu(i);
   const u = usage(i);
-  const sections: Section[] = [c, jobs(i), heavySlots(i), pace(i), devSlots(i), maintainer(i), reviews(i), estimates(i), u, context(i)];
+  const sections: Section[] = [
+    c,
+    jobs(i),
+    heavySlots(i),
+    pace(i),
+    devSlots(i),
+    maintainer(i),
+    reviews(i),
+    estimates(i),
+    u,
+    context(i),
+  ];
   const top = sections
     .flatMap((s) => s.candidates)
     .sort((a, b) => b.hours - a.hours || ORDER.indexOf(a.key) - ORDER.indexOf(b.key))
@@ -676,7 +839,9 @@ export function retro(i: Inputs, reportPath: string): Retro {
   const head = `retro ${localStamp(i.w.since)} → ${localStamp(i.w.until)} local (${isoSec(i.w.since)} → ${isoSec(i.w.until)})`;
   const summary = [
     `${head} · samples ${Math.round(c.coverage * 100)}% covered · ${reportPath}`,
-    ...(top.length ? top.map((t, k) => `#${k + 1} ${t.text}`) : ['no constraint measured above zero']),
+    ...(top.length
+      ? top.map((t, k) => `#${k + 1} ${t.text}`)
+      : ['no constraint measured above zero']),
     `CPU ${c.coreH} core-h${c.top ? `, top ${c.top}` : ''}`,
     ...(u.line ? [u.line] : []),
     ...(unknown.length ? [`unknown: ${unknown.join('; ')}`] : []),
@@ -685,7 +850,10 @@ export function retro(i: Inputs, reportPath: string): Retro {
   const md: string[] = [`# Retro`, '', head, '', '## Top constraints', ''];
   if (top.length) top.forEach((t, k) => md.push(`${k + 1}. ${t.text}`));
   else md.push('None measured above zero.');
-  md.push('', 'Hours are wall-h (clock time the box was so) or lane-h (summed over lanes, so they can exceed the window).');
+  md.push(
+    '',
+    'Hours are wall-h (clock time the box was so) or lane-h (summed over lanes, so they can exceed the window).',
+  );
   for (const s of sections) {
     md.push('', `## ${s.title}`, '');
     if (s.unknown) md.push(`unknown: ${s.unknown}`, '');
@@ -694,8 +862,15 @@ export function retro(i: Inputs, reportPath: string): Retro {
       for (const [a, b, src] of s.rows) md.push(`| ${cell(a)} | ${cell(b)} | ${cell(src)} |`);
     }
   }
-  const sk = Object.entries(i.skipped).filter(([, n]) => n > 0).sort();
-  md.push('', '## Lines skipped', '', sk.length ? sk.map(([k, n]) => `- ${k}: ${n}`).join('\n') : 'none');
+  const sk = Object.entries(i.skipped)
+    .filter(([, n]) => n > 0)
+    .sort();
+  md.push(
+    '',
+    '## Lines skipped',
+    '',
+    sk.length ? sk.map(([k, n]) => `- ${k}: ${n}`).join('\n') : 'none',
+  );
   md.push('', '## Not measured', '', ...NOT_MEASURED.map((x) => `- ${x}`));
   md.push('', '## Next', '', `Paste into queue.json: \`${due}\``, '');
   return { report: md.join('\n'), summary, top };
