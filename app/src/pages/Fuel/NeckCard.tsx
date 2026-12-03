@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { NECK_PAIN_MAX } from '@aperture/shared/fuel-body';
 import type { BodySummary, NeckSeries } from '@aperture/shared/fuel-body';
 import { ButtonLink, Button } from '../../components/Button';
 import { Card } from '../../components/Card';
@@ -75,12 +76,14 @@ export function NeckCard({ summary }: { summary: BodySummary }) {
             line={shown.points}
             target={shown.target}
             fmt={fmtDeg}
-            strip={pain.length ? { label: 'Neck pain', max: 10, cells: pain } : undefined}
+            strip={
+              pain.length ? { label: 'Neck pain', max: NECK_PAIN_MAX, cells: pain } : undefined
+            }
             label={`${shown.name}, ${shown.label} by day${shown.target === null ? '' : ` against a ${fmtDeg(shown.target)} target`}; ${shown.points.length} days${pain.length ? ', neck pain below' : ''}`}
           />
           {pain.length > 0 && (
             <Text size="xs" tone="muted">
-              The strip under the chart is neck pain, 0–10: darker is more.
+              The strip under the chart is neck pain, 0–{NECK_PAIN_MAX}: darker is more.
             </Text>
           )}
         </>

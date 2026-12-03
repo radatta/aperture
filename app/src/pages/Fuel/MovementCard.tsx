@@ -48,6 +48,7 @@ export function MovementCard({
   weeks,
   activities,
   activityNote,
+  pending = false,
   onLog,
   onUpdate,
   onDelete,
@@ -55,6 +56,7 @@ export function MovementCard({
   today: string;
   weeks: readonly MovementWeek[];
   activities: readonly Activity[]; // today's, live
+  pending?: boolean; // today's read hasn't landed: never "nothing logged" over an unknown list
   activityNote: string;
   onLog: (input: ActivityInput) => Promise<unknown>;
   onUpdate: (day: string, id: string, patch: ActivityPatch) => Promise<unknown>;
@@ -62,14 +64,20 @@ export function MovementCard({
 }) {
   const shown = weeks.slice(-WEEKS).reverse();
   const most = Math.max(1, ...shown.map(weekMinutes));
-  const [draft, setDraft] = useState<Draft>(BLANK);
+  const [draft, setDraftState] = useState<Draft>(BLANK);
   const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const list = useRef<HTMLElement>(null);
   const kindRef = useRef<HTMLSelectElement>(null);
-  // One id per add, kept across a retry so a resent write is put-if-absent, never a second row.
+  // One id per add, kept across a retry of the same draft so a resent write is put-if-absent, never a second
+  // row. Any change to the draft drops it: a write that landed with a lost answer would otherwise swallow
+  // the changed values as "already there".
   const pendingId = useRef<string | null>(null);
+  const setDraft = (d: Draft) => {
+    pendingId.current = null;
+    setDraftState(d);
+  };
 
   const run = async (write: () => Promise<unknown>) => {
     setBusy(true);
@@ -119,6 +127,11 @@ export function MovementCard({
     setDraft({ kind: a.kind, minutes: String(a.minutes), intensity: a.intensity });
     kindRef.current?.focus();
   };
+  const cancel = () => {
+    setEditing(null);
+    setDraft(BLANK);
+    kindRef.current?.focus(); // the Cancel button goes away: focus stays in the form
+  };
 
   return (
     <Card className="flex flex-col gap-3">
@@ -149,7 +162,11 @@ export function MovementCard({
         <Text as="h3" size="sm" tone="muted" ref={list} tabIndex={-1}>
           Today
         </Text>
-        {activities.length === 0 ? (
+        {pending ? (
+          <Text size="sm" tone="muted">
+            Loading…
+          </Text>
+        ) : activities.length === 0 ? (
           <Text size="sm" tone="muted">
             Nothing logged today. Flux sets count on their own.
           </Text>
@@ -239,15 +256,7 @@ export function MovementCard({
             {editing ? 'Save changes' : 'Add'}
           </Button>
           {editing && (
-            <Button
-              type="button"
-              variant="quiet"
-              className="min-h-11"
-              onClick={() => {
-                setEditing(null);
-                setDraft(BLANK);
-              }}
-            >
+            <Button type="button" variant="quiet" className="min-h-11" onClick={cancel}>
               Cancel
             </Button>
           )}

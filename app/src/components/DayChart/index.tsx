@@ -62,8 +62,8 @@ export function DayChart({
   const x = xScale(from, to, W);
   const values = [...points, ...(line ?? [])].map((p) => p.value);
   const y = yScale(yDomain(values, target), plotH);
-  const span = Math.max(1, (W - 2 * PAD) / (Math.max(1, daysBetween(from, to)) + 1));
-  const cellW = Math.max(3, span - 2); // a 2px surface gap between cells
+  const span = (W - 2 * PAD) / Math.max(1, daysBetween(from, to)); // one day along x
+  const cellW = Math.max(1, span - 2); // a 2px surface gap between cells, at any range
 
   return (
     <div className="flex flex-col gap-1">

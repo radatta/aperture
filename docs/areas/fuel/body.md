@@ -2,8 +2,8 @@
 
 Fuel's second lane adds three body rows to the food day: the night check-in, one weigh-in a day, and
 non-Flux activities. The Home card's night state asks for the check-in. Claude logs all three over MCP. The
-rules live in the shared engine, beside the food rules (`index.md`). The Body page, with its weight, movement
-and pattern charts, is the next PR.
+rules live in the shared engine, beside the food rules (`index.md`). The Body page (§5) reads one summary of
+weight, movement, the neck and what moves together.
 
 **Nothing personal is tracked.** The doc, tests and fixtures use synthetic, patterned numbers (weights in the
 70s, round values). Tool descriptions name no body fact. They point at `get_nutrition_profile`, and its
@@ -105,7 +105,29 @@ reads are not one snapshot; nothing is stored from the join, so the next read is
   - `showPartialAsk` in `nightRules.ts` decides this.
 - **`StatusPill`:** the status labels, kept once in `nightRules.ts` (`STATUS_LABEL`).
 
-## 5. MCP (`lambdas/src/mcp/bodyTools.ts`)
+## 5. The Body page (`app/src/pages/Fuel/`)
+
+`/fuel/body`, in the Fuel chunk, under the Today and Body tabs (`FuelTabs`). One summary read of 92 days
+ending today, plus today's body block for the forms. `BodyView` renders both; a failed summary read shows
+the error with Retry, never empty charts.
+
+- **Weight:** latest, trend and rate; weigh-ins and the trend on `DayChart`; a kg field (16 px, decimal
+  keypad, "70,5" and "70.5" both read), Today or Yesterday; a past day through the Recent list's Update; Clear.
+  A refusal shows inline and keeps the text. Clear puts focus on the Recent heading, which always renders.
+- **Neck:** "Flux · N of M days this week" (no "of" without a goal), days since the last session, a link to
+  Flux; a chip per angle exercise with 3 or more days, its chart against the target, neck pain as a strip on
+  the same axis.
+- **Movement:** this week and the last 8 with thin bars; today's activities with Edit and Delete (focus goes
+  back to the list); the add form under the profile's activity note. An add sends a client ULID, kept for a
+  retry of the same draft and dropped when the draft changes. The list says Loading until today's read lands.
+- **Check-in:** the night card's form (disabled until today's row is read), and sleep and energy over 30
+  days on `DayChart`.
+- **What moves together:** each pair's text, or "Not enough data yet (n of 14 days)".
+- **`DayChart`** (`app/src/components/DayChart/`): hand-drawn SVG, x by date (never by index), at its
+  measured size (`app/src/lib/useMeasuredSize.ts`); dots, an optional line and target hairline, an optional
+  strip of daily cells with a 2 px gap; empty and one-point states.
+
+## 6. MCP (`lambdas/src/mcp/bodyTools.ts`)
 
 `BODY_TOOLS` is a separate array beside `FUEL_TOOLS`:
 
@@ -125,7 +147,7 @@ are static, and each one says the same things:
 - kg to one decimal, with pounds converted first;
 - "on an error, read the day before retrying".
 
-## 6. Wiring
+## 7. Wiring
 
 The body rows are part of Fuel, not a module beside it:
 
@@ -143,12 +165,19 @@ The body rows are part of Fuel, not a module beside it:
   never carries a failed tap's Retry or the draft onto the next day;
 - the dev check's ledger knows the body kinds;
 - the summary's three ports: `fuelDays` is `listFuelDays`, `fluxSets` the store's bounded Flux read (the
-  day before `from` to `to`, never the whole prefix), `fluxGoal` the targets' `fluxDaysPerWeek`.
+  day before `from` to `to`, never the whole prefix), `fluxGoal` the targets' `fluxDaysPerWeek`;
+- the Body page: `useBody` (queries and mutations under the `fuel` query-key prefix; a check-in tap marks
+  the summary stale without refetching, a weigh-in or activity write refetches it once), the hook-driven
+  `BodyPage` around `BodyView` mounted with `key={today}` so a rollover resets its forms, the `fuel/body`
+  route, and `FuelTabs` on the Today page;
+- Flux's `Sparkline` imports `useMeasuredSize` from `app/src/lib/` and drops its own copy.
 
-## 7. Tests
+## 8. Tests
 
 - `packages/shared/src/fuel/body.test.ts`: the pure rules, the trend, the rate and the series.
 - `bodySummary.test.ts` and `bodyPatterns.test.ts`: weeks, neck, stats, the prompt and the pattern gates.
+- `app/src/pages/Fuel/Body.test.tsx`: each card against `BodyView`'s read and write interfaces.
+- `app/src/components/DayChart/DayChart.test.tsx`: the scale maths and the drawing.
 - `bodyEngine.test.ts`: runs the `bodyContract` suite on the memory store; `contractTests.ts` runs the same
   suite on both clients (the stub and the Lambda through `handleRpc`).
 - `lambdas/src/ddb/fuelStore.test.ts`: the body keys beside the food keys, one Query per day view and per

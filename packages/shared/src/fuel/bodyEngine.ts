@@ -165,11 +165,24 @@ export class BodyEngine<V> {
     const today = await this.today();
     const to = input.to == null ? today : await this.writeDay(input.to);
     const from = addDays(to, -(days - 1));
-    const weighFrom = addDays(today, -(WEIGH_IN_QUIET_DAYS - 1));
     const strong = this.d.strong();
+    // The series' weigh-ins and the prompt's (the last WEIGH_IN_QUIET_DAYS to today): one read when they
+    // touch, two when `to` is far back, so the read never spans more than the two windows.
+    const promptFrom = addDays(today, -(WEIGH_IN_QUIET_DAYS - 1));
+    const weighIns = async () =>
+      to >= addDays(promptFrom, -1)
+        ? this.d.store.weighIns(
+            from < promptFrom ? from : promptFrom,
+            to > today ? to : today,
+            strong,
+          )
+        : [
+            ...(await this.d.store.weighIns(from, to, strong)),
+            ...(await this.d.store.weighIns(promptFrom, today, strong)),
+          ];
     const [range, prompt, sets, fuelDays, goal] = await Promise.all([
       this.d.store.bodyRange(from, to, strong),
-      this.d.store.weighIns(weighFrom < from ? weighFrom : from, today > to ? today : to, strong),
+      weighIns(),
       this.d.fluxSets(addDays(from, -1), to),
       this.d.fuelDays(from, to),
       this.d.fluxGoal(),
