@@ -27,8 +27,7 @@ export const BASH_HOOKS: Record<string, string> = {
 // ---- coi-reverse-shell-guard.sh, with _coi-patterns.sh and _search-load.sh ----
 
 const TOK = String.raw`(?:^|[^A-Za-z0-9_.-])`; // COI's token anchor, negated class → ASCII
-const SP = String.raw`[ \t\n\r\f\v]`; // [[:space:]] where the guard negates it
-const NSP = String.raw`[^ \t\n\r\f\v]`;
+const NSP = String.raw`[^ \t\n\r\f\v]`; // [^[:space:]], ASCII
 const re = (s: string, f = 'u') => new RegExp(s, f);
 
 const SHELLS = re(
@@ -123,8 +122,10 @@ function searchLoad(raw: string): string | undefined {
     if (dd) pos.push(a);
     else if (a === '--') dd = true;
     else if (a === '--no-index' || a === '--untracked') noidx = true;
-    else if (a === '--regexp' || a === '--file') ((pat = true), i++);
-    else if (a.startsWith('--regexp=') || a.startsWith('--file=')) pat = true;
+    else if (a === '--regexp' || a === '--file') {
+      pat = true;
+      i++;
+    } else if (a.startsWith('--regexp=') || a.startsWith('--file=')) pat = true;
     else if (LONG_VALUE.has(a)) i++;
     else if (a.startsWith('--')) continue;
     else if (a.length > 1 && a.startsWith('-')) {

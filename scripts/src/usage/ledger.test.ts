@@ -123,7 +123,9 @@ describe('the checkers in a stored row', () => {
     });
     const line = formatRow(row);
     expect(JSON.parse(line)).toMatchObject({ v: 1 });
-    expect(parseLedger(line).rows[0]!.inp.checkers).toEqual(['plan-reviewer', 'plan-link-checker']);
+    expect(parseLedger(line).rows[0]).toMatchObject({
+      inp: { checkers: ['plan-reviewer', 'plan-link-checker'] },
+    });
   });
 
   it('counts a checkers value that is not a list of names as a bad row', () => {
