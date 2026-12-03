@@ -1,4 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { ReactNode } from 'react';
 import { useLocation } from 'react-router';
 import type { Location } from 'react-router';
@@ -70,7 +78,8 @@ const FlagContext = createContext<Register | null>(null);
 // (VoicePicker on the Flux stage, say) it does nothing.
 export function SectionFlag({ tone, label }: Flag) {
   const register = useContext(FlagContext);
-  useEffect(() => {
+  // Layout, not passive: the header's chip commits with the line, never a frame (or a test's end) behind it.
+  useLayoutEffect(() => {
     if (!register) return;
     const key = Symbol(label);
     register(key, { tone, label });
