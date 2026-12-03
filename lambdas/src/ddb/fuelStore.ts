@@ -11,7 +11,7 @@ import type {
   PostedSteps,
   StepsDay,
 } from '@aperture/shared';
-import { backoff, CaptureBusyError } from '../auth/scopedToken';
+import { backoff, CasBusyError } from './casRetry';
 import { ConditionFailedError, SK_END } from './DocClient';
 import type { DocClient, Item } from './DocClient';
 import type { Writes } from './writes';
@@ -118,7 +118,7 @@ export class DynamoFuelStore implements FuelStore {
     );
   }
   // max(stored, posted) under a compare-and-set, so a late or retried post never lowers the day.
-  // Only ever up, under a conditional write; a lost race backs off (scopedToken's full jitter), re-reads and
+  // Only ever up, under a conditional write; a lost race backs off (casRetry's full jitter), re-reads and
   // tries again. Past the last try it's busy: the route answers 409 "nothing was saved" (STEPS_TEXT.busy).
   async raiseSteps(day: string, steps: number, now: number): Promise<PostedSteps> {
     for (let i = 0; i < STEPS_CAS_ATTEMPTS; i++) {
@@ -137,7 +137,7 @@ export class DynamoFuelStore implements FuelStore {
       )
         return next;
     }
-    throw new CaptureBusyError();
+    throw new CasBusyError('Steps busy — try again');
   }
   async setSteps(day: string, steps: number | null, now: number): Promise<void> {
     await this.writes.put(

@@ -1,4 +1,12 @@
-import { FUEL_LIMITS, FUEL_PARTIAL_BELOW_CAL } from '@aperture/shared';
+import {
+  FOOD_KINDS,
+  FOOD_SOURCES,
+  FOOD_UNITS,
+  FUEL_LIMITS,
+  FUEL_MEALS,
+  FUEL_PARTIAL_BELOW_CAL,
+  SERVING_UNITS,
+} from '@aperture/shared';
 import type { ApiMethod, FuelDayView } from '@aperture/shared';
 import { RpcParamError } from './types';
 import type { JsonSchema, Tool, ToolContext } from './types';
@@ -25,7 +33,9 @@ const MACRO_PROPS = {
   fatG: { type: 'number' },
   carbsG: { type: 'number' },
 };
-const UNIT = { type: 'string', enum: ['g', 'ml', 'serving', 'piece'] };
+const UNIT = { type: 'string', enum: [...FOOD_UNITS] };
+// A caller names where its numbers came from; 'import' is the importer's alone.
+const CALLER_SOURCES = FOOD_SOURCES.filter((s) => s !== 'import');
 const CONFIDENCE = { type: 'string', enum: ['high', 'medium', 'low'] };
 
 const ITEM: JsonSchema = {
@@ -41,10 +51,10 @@ const ITEM: JsonSchema = {
     amountText: { type: 'string', description: 'the amount as said, e.g. "2 cups"' },
     fractionEaten: { type: 'number', description: '0 to 1; the share of the portion eaten' },
     ...MACRO_PROPS,
-    source: { type: 'string', enum: ['label', 'restaurant', 'usda', 'estimate'] },
+    source: { type: 'string', enum: CALLER_SOURCES },
     confidence: CONFIDENCE,
     eatenAt: { type: 'number', description: 'epoch ms, when known' },
-    meal: { type: 'string', enum: ['morning', 'midday', 'evening', 'night'] },
+    meal: { type: 'string', enum: [...FUEL_MEALS] },
     note: { type: 'string' },
     allergens: { type: 'array', items: { type: 'string' } },
   },
@@ -60,12 +70,12 @@ const FOOD_PROPS = {
   brand: { type: ['string', 'null'] },
   kind: {
     type: ['string', 'null'],
-    enum: ['packaged', 'restaurant', 'homemade', 'generic', 'combo', null],
+    enum: [...FOOD_KINDS, null],
   },
   basis: { type: 'string', enum: ['per_serving', 'per_100g', 'per_100ml'] },
   servingLabel: { type: ['string', 'null'] },
   servingSize: { type: ['number', 'null'], description: 'g or ml of one serving' },
-  servingUnit: { type: ['string', 'null'], enum: ['g', 'ml', null] },
+  servingUnit: { type: ['string', 'null'], enum: [...SERVING_UNITS, null] },
   ...MACRO_PROPS,
   sugarG: { type: ['number', 'null'] },
   fiberG: { type: ['number', 'null'] },
@@ -75,7 +85,7 @@ const FOOD_PROPS = {
     items: { type: 'string' },
     description: 'lowercase tags; null = not published by the source',
   },
-  source: { type: 'string', enum: ['label', 'restaurant', 'usda', 'estimate'] },
+  source: { type: 'string', enum: CALLER_SOURCES },
   sourceUrl: { type: ['string', 'null'] },
   asOf: { type: ['string', 'null'], description: 'YYYY-MM-DD the numbers were checked' },
   confidence: CONFIDENCE,
@@ -257,7 +267,7 @@ export const FUEL_TOOLS: Tool[] = [
         id: { type: 'string' },
         name: { type: 'string' },
         amount: { type: ['number', 'null'] },
-        unit: { type: ['string', 'null'], enum: ['g', 'ml', 'serving', 'piece', null] },
+        unit: { type: ['string', 'null'], enum: [...FOOD_UNITS, null] },
         amountText: { type: 'string' },
         fractionEaten: { type: 'number' },
         ...MACRO_PROPS,

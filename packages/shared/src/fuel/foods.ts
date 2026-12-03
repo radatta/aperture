@@ -13,7 +13,15 @@ import type {
   NutritionTargets,
   TargetsInput,
 } from './types';
-import { FUEL_LIMITS } from './types';
+import {
+  FOOD_KINDS,
+  FOOD_SOURCES,
+  FOOD_UNITS,
+  FUEL_LIMITS,
+  FUEL_LOGGED_BY,
+  FUEL_MEALS,
+  SERVING_UNITS,
+} from './types';
 
 export const normText = (s: string): string =>
   s
@@ -238,12 +246,12 @@ const macroOk = (n: unknown) => finite(n) && n >= 0 && n <= FUEL_LIMITS.macroMax
 const CONF: readonly FuelConfidence[] = ['high', 'medium', 'low'];
 // A model can send any string: every enum field is checked against its values before it is stored or scaled.
 const ENUMS = {
-  unit: ['g', 'ml', 'serving', 'piece'],
-  meal: ['morning', 'midday', 'evening', 'night'],
-  source: ['label', 'restaurant', 'usda', 'estimate', 'import'],
-  loggedBy: ['app', 'mcp', 'import'],
-  kind: ['packaged', 'restaurant', 'homemade', 'generic', 'combo'],
-  servingUnit: ['g', 'ml'],
+  unit: FOOD_UNITS,
+  meal: FUEL_MEALS,
+  source: FOOD_SOURCES,
+  loggedBy: FUEL_LOGGED_BY,
+  kind: FOOD_KINDS,
+  servingUnit: SERVING_UNITS,
 } as const;
 export function checkEnum(field: keyof typeof ENUMS, v: unknown): void {
   if (v != null && !(ENUMS[field] as readonly unknown[]).includes(v))
