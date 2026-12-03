@@ -37,6 +37,7 @@ export * from './spokenTime';
 export * from './rpc';
 export * from './finance';
 export * from './financeFixtures';
+export * from './fuel';
 export * from './plaidTypes';
 export * from './stage';
 // NB: ./contractTests is intentionally NOT re-exported here — it imports vitest and is consumed only

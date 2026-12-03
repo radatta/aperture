@@ -1,0 +1,332 @@
+// The food library's pure rules: dedupe key, allergen matching, combo totals, scaling a food to an amount,
+// search ranking, and input validation (one set of refusals for the stub and the Lambda).
+import { isDayKey } from '../dates';
+import type {
+  Food,
+  FoodInput,
+  FoodSearch,
+  FoodUnit,
+  FuelConfidence,
+  FuelWarning,
+  LogFoodItem,
+  Macros,
+  NutritionTargets,
+  TargetsInput,
+} from './types';
+import { FUEL_LIMITS } from './types';
+
+export const normText = (s: string): string =>
+  s
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[’']/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+// Dedupe key: normalised name + brand.
+export const foodKey = (name: string, brand: string | null | undefined): string =>
+  `${normText(name)}|${normText(brand ?? '')}`;
+
+// One word for matching: plural "s" dropped (berries → berrie still meets berries → berrie).
+const stem = (w: string): string => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w);
+export const wordsOf = (s: string): string[] => normText(s).split(' ').filter(Boolean).map(stem);
+
+// An allergen tag folded for matching: lowercase, non-alphanumerics to "_", one trailing "s" dropped.
+export function foldTag(tag: string): string {
+  const t = tag
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return t.length > 3 && t.endsWith('s') ? t.slice(0, -1) : t;
+}
+
+export function allergenHits(
+  tags: readonly string[] | null | undefined,
+  profile: readonly string[],
+): string[] {
+  if (!tags?.length || !profile.length) return [];
+  const want = new Set(profile.map(foldTag));
+  return [...new Set(tags.filter((t) => want.has(foldTag(t))).map(foldTag))];
+}
+
+// Warnings for one food (or one free item) against the profile: a match, or tags not published.
+export function allergenWarnings(
+  name: string,
+  tags: readonly string[] | null | undefined,
+  profile: readonly string[],
+  id?: string,
+): FuelWarning[] {
+  if (!profile.length) return [];
+  const hits = allergenHits(tags, profile);
+  if (hits.length)
+    return [
+      {
+        kind: 'allergen',
+        name,
+        id,
+        text: `${name} is tagged ${hits.join(', ')}, which is on the profile's allergen list`,
+      },
+    ];
+  if (tags === null)
+    return [
+      {
+        kind: 'allergens_unpublished',
+        name,
+        id,
+        text: `${name}: allergens not published, check before eating`,
+      },
+    ];
+  return [];
+}
+
+// A combo's macros per serving: the sum of its components, each scaled at its amount. Components that are
+// missing, deleted or combos themselves count as zero (one level deep).
+export function comboMacros(
+  food: Pick<Food, 'components'>,
+  byId: ReadonlyMap<string, Food>,
+): Macros {
+  const sum = { cal: 0, proteinG: 0, fatG: 0, carbsG: 0 };
+  for (const c of food.components ?? []) {
+    const f = byId.get(c.foodId);
+    if (!f || f.deletedAt != null || f.components?.length) continue;
+    const s = scaleFood(f, c.amount, c.unit);
+    sum.cal += s.macros.cal;
+    sum.proteinG += s.macros.proteinG;
+    sum.fatG += s.macros.fatG;
+    sum.carbsG += s.macros.carbsG;
+  }
+  return sum;
+}
+
+// The library with combos' macros filled in (derived on read, so nothing goes stale).
+export function resolveFoods(foods: readonly Food[]): Food[] {
+  const byId = new Map(foods.map((f) => [f.id, f]));
+  return foods.map((f) =>
+    f.components?.length ? { ...f, ...comboMacros(f, byId), basis: 'per_serving' as const } : f,
+  );
+}
+
+const basisUnit = (f: Pick<Food, 'basis'>): 'g' | 'ml' | 'serving' =>
+  f.basis === 'per_100g' ? 'g' : f.basis === 'per_100ml' ? 'ml' : 'serving';
+
+// A food's macros at an amount, with what was assumed. `amount` null → the food's default, else one serving
+// (or 100 g / ml). Mass against a volume basis (or the reverse) scales 1:1 and says so.
+export function scaleFood(
+  f: Pick<Food, 'basis' | 'servingSize' | 'servingUnit' | 'defaultAmount' | 'name'> & Macros,
+  amount: number | null | undefined,
+  unit: FoodUnit | null | undefined,
+): { macros: Macros; amount: number; unit: FoodUnit; assumptions: string[]; low: boolean } {
+  const assumptions: string[] = [];
+  let low = false;
+  const bu = basisUnit(f);
+  let amt = amount ?? null;
+  let u: FoodUnit | null = unit ?? null;
+  if (amt == null) {
+    if (f.defaultAmount != null) {
+      amt = f.defaultAmount;
+      u = bu === 'serving' ? 'serving' : bu;
+      assumptions.push(`the usual amount, ${fmtAmount(amt, u)}`);
+    } else if (bu === 'serving' || f.servingSize == null) {
+      amt = bu === 'serving' ? 1 : 100;
+      u = bu === 'serving' ? 'serving' : bu;
+      assumptions.push(`assumed ${fmtAmount(amt, u)}`);
+      low = bu !== 'serving';
+    } else {
+      amt = f.servingSize;
+      u = bu;
+      assumptions.push(`assumed one serving, ${fmtAmount(amt, u)}`);
+    }
+  }
+  u ??= bu === 'serving' ? 'serving' : bu;
+  let factor: number;
+  if (bu === 'serving') {
+    if (u === 'serving' || u === 'piece') factor = amt;
+    else if (f.servingSize != null && f.servingSize > 0) {
+      if (f.servingUnit && f.servingUnit !== u) {
+        assumptions.push(`read ${u} as ${f.servingUnit} 1:1`);
+        low = true;
+      }
+      factor = amt / f.servingSize;
+    } else {
+      factor = 1;
+      assumptions.push(`no serving size known, counted as one serving`);
+      low = true;
+    }
+  } else {
+    let metric: number;
+    if (u === 'g' || u === 'ml') {
+      if (u !== bu) {
+        assumptions.push(`read ${u} as ${bu} 1:1`);
+        low = true;
+      }
+      metric = amt;
+    } else if (f.servingSize != null && f.servingSize > 0) {
+      metric = amt * f.servingSize;
+    } else if (f.defaultAmount != null) {
+      metric = amt * f.defaultAmount;
+      assumptions.push(`one ${u} read as the usual ${fmtAmount(f.defaultAmount, bu)}`);
+      low = true;
+    } else {
+      metric = amt * 100;
+      assumptions.push(`one ${u} read as 100 ${bu}`);
+      low = true;
+    }
+    factor = metric / 100;
+  }
+  return {
+    macros: {
+      cal: f.cal * factor,
+      proteinG: f.proteinG * factor,
+      fatG: f.fatG * factor,
+      carbsG: f.carbsG * factor,
+    },
+    amount: amt,
+    unit: u,
+    assumptions,
+    low,
+  };
+}
+
+export function fmtAmount(n: number, unit: FoodUnit): string {
+  const v = Math.round(n * 10) / 10;
+  if (unit === 'g' || unit === 'ml') return `${v} ${unit}`;
+  return `${v} ${unit}${v === 1 ? '' : 's'}`;
+}
+
+// Search: usuals first (by their order), then by match quality, then name. An empty query lists the library.
+export function searchFoodList(foods: readonly Food[], q: FoodSearch): Food[] {
+  const limit = Math.min(Math.max(q.limit ?? 20, 1), FUEL_LIMITS.searchLimit);
+  const qw = wordsOf(q.query ?? '');
+  const place = q.place ? normText(q.place) : null;
+  const scored: { f: Food; score: number }[] = [];
+  for (const f of foods) {
+    if (f.deletedAt != null || f.archived) continue;
+    if (q.kind && f.kind !== q.kind) continue;
+    if (place && !normText(`${f.place ?? ''} ${f.brand ?? ''}`).includes(place)) continue;
+    const hay = new Set(wordsOf(`${f.name} ${f.brand ?? ''} ${f.place ?? ''}`));
+    let score = 0;
+    if (qw.length) {
+      const hit = qw.filter((w) => hay.has(w) || [...hay].some((h) => h.startsWith(w))).length;
+      if (hit < qw.length) continue;
+      score = normText(f.name) === qw.join(' ') ? 3 : 2;
+    }
+    scored.push({ f, score });
+  }
+  return scored
+    .sort(
+      (a, b) =>
+        Number(b.f.isUsual) - Number(a.f.isUsual) ||
+        (a.f.isUsual && b.f.isUsual ? a.f.usualOrder - b.f.usualOrder : 0) ||
+        b.score - a.score ||
+        a.f.name.localeCompare(b.f.name),
+    )
+    .slice(0, limit)
+    .map((x) => x.f);
+}
+
+export const listUsualFoods = (foods: readonly Food[]): Food[] =>
+  foods
+    .filter((f) => f.isUsual && f.deletedAt == null && !f.archived)
+    .sort((a, b) => a.usualOrder - b.usualOrder || a.name.localeCompare(b.name));
+
+// --- validation (the refusal text is part of the contract) -----------------
+
+const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
+const macroOk = (n: unknown) => finite(n) && n >= 0 && n <= FUEL_LIMITS.macroMax;
+const CONF: readonly FuelConfidence[] = ['high', 'medium', 'low'];
+
+export function checkDay(day: string): void {
+  if (!isDayKey(day)) throw new Error(`Invalid day "${day}" (YYYY-MM-DD)`);
+}
+
+export function checkTags(tags: readonly string[] | null | undefined): void {
+  if (tags == null) return;
+  if (tags.length > FUEL_LIMITS.allergens)
+    throw new Error(`At most ${FUEL_LIMITS.allergens} allergen tags`);
+  for (const t of tags)
+    if (typeof t !== 'string' || !foldTag(t) || t.length > FUEL_LIMITS.allergenTag)
+      throw new Error(`Invalid allergen tag "${String(t)}"`);
+}
+
+export function checkFoodInput(f: FoodInput): void {
+  if (!f.name?.trim()) throw new Error('A food needs a name');
+  if (f.name.length > FUEL_LIMITS.name)
+    throw new Error(`Food name over ${FUEL_LIMITS.name} characters`);
+  if (!['per_serving', 'per_100g', 'per_100ml'].includes(f.basis))
+    throw new Error('basis must be per_serving, per_100g or per_100ml');
+  for (const k of ['cal', 'proteinG', 'fatG', 'carbsG'] as const)
+    if (!macroOk(f[k])) throw new Error(`${k} must be a number from 0 to ${FUEL_LIMITS.macroMax}`);
+  if (f.confidence != null && !CONF.includes(f.confidence))
+    throw new Error('confidence must be high, medium or low');
+  if ((f.notes ?? '').length > FUEL_LIMITS.note)
+    throw new Error(`Notes over ${FUEL_LIMITS.note} characters`);
+  if (f.servingSize != null && !(finite(f.servingSize) && f.servingSize > 0))
+    throw new Error('servingSize must be above 0');
+  if (f.defaultAmount != null && !(finite(f.defaultAmount) && f.defaultAmount > 0))
+    throw new Error('defaultAmount must be above 0');
+  if (f.components && f.components.length > FUEL_LIMITS.components)
+    throw new Error(`A combo has at most ${FUEL_LIMITS.components} components`);
+  for (const c of f.components ?? [])
+    if (!c.foodId || !(finite(c.amount) && c.amount > 0))
+      throw new Error('A combo component needs a foodId and an amount above 0');
+  checkTags(f.allergens);
+}
+
+export function checkLogItem(it: LogFoodItem): void {
+  if (!it.foodId && !it.name?.trim()) throw new Error('Each item needs a foodId or a name');
+  if ((it.name ?? '').length > FUEL_LIMITS.name)
+    throw new Error(`Item name over ${FUEL_LIMITS.name} characters`);
+  if ((it.amountText ?? '').length > FUEL_LIMITS.amountText)
+    throw new Error(`amountText over ${FUEL_LIMITS.amountText} characters`);
+  if ((it.note ?? '').length > FUEL_LIMITS.note)
+    throw new Error(`Note over ${FUEL_LIMITS.note} characters`);
+  if (
+    it.fractionEaten != null &&
+    !(finite(it.fractionEaten) && it.fractionEaten > 0 && it.fractionEaten <= 1)
+  )
+    throw new Error('fractionEaten must be above 0 and at most 1');
+  if (it.amount != null && !(finite(it.amount) && it.amount > 0))
+    throw new Error('amount must be above 0');
+  for (const k of ['cal', 'proteinG', 'fatG', 'carbsG'] as const)
+    if (it[k] != null && !macroOk(it[k]))
+      throw new Error(`${k} must be a number from 0 to ${FUEL_LIMITS.macroMax}`);
+  if (!it.foodId && (it.cal == null || it.proteinG == null || it.fatG == null || it.carbsG == null))
+    throw new Error(
+      `"${it.name ?? ''}" is not in the library: give cal, proteinG, fatG and carbsG`,
+    );
+  if (it.confidence != null && !CONF.includes(it.confidence))
+    throw new Error('confidence must be high, medium or low');
+  checkTags(it.allergens);
+}
+
+export function checkTargetsInput(t: TargetsInput, live: NutritionTargets | null): Macros {
+  checkDay(t.effectiveFrom);
+  for (const k of ['cal', 'proteinG', 'fatG', 'carbsG'] as const)
+    if (t[k] != null && !(finite(t[k]) && t[k] >= 0 && t[k] <= FUEL_LIMITS.macroMax))
+      throw new Error(`${k} must be a number from 0 to ${FUEL_LIMITS.macroMax}`);
+  if (
+    t.steps != null &&
+    !(Number.isInteger(t.steps) && t.steps >= 0 && t.steps <= FUEL_LIMITS.stepsMax)
+  )
+    throw new Error(`steps must be a whole number from 0 to ${FUEL_LIMITS.stepsMax}`);
+  if ((t.note ?? '').length > FUEL_LIMITS.note)
+    throw new Error(`Note over ${FUEL_LIMITS.note} characters`);
+  const m = {
+    cal: t.cal ?? live?.cal,
+    proteinG: t.proteinG ?? live?.proteinG,
+    fatG: t.fatG ?? live?.fatG,
+    carbsG: t.carbsG ?? live?.carbsG,
+  };
+  if (m.cal == null || m.proteinG == null || m.fatG == null || m.carbsG == null)
+    throw new Error('The first targets need cal, proteinG, fatG and carbsG');
+  return m as Macros;
+}
+
+export function checkSteps(steps: unknown): number {
+  const n = typeof steps === 'string' && /^\d+$/.test(steps.trim()) ? Number(steps) : steps;
+  if (!(typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= FUEL_LIMITS.stepsMax))
+    throw new Error(`steps must be a whole number from 0 to ${FUEL_LIMITS.stepsMax}`);
+  return n;
+}

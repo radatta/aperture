@@ -1,0 +1,890 @@
+// The Fuel engine: every Fuel method's rules, once, for the stub and the Lambda. Each side supplies only a
+// FuelStore (in memory, or DynamoDB with conditional writes through the handler's `writes` object), so the
+// two can't drift: the contract suite (./contract.ts) runs the same cases on both.
+import { addDays, daysBetween, isDayKey } from '../dates';
+import { isUlid } from '../ulid';
+import {
+  dayTotals,
+  entryDay,
+  macroSplitOf,
+  mealOf,
+  partialOf,
+  remainingOf,
+  rollingStats,
+  statusOf,
+  summarizeDay,
+  targetsOn,
+} from './calc';
+import {
+  allergenWarnings,
+  checkDay,
+  checkFoodInput,
+  checkLogItem,
+  checkSteps,
+  checkTags,
+  checkTargetsInput,
+  fmtAmount,
+  foodKey,
+  listUsualFoods,
+  normText,
+  resolveFoods,
+  scaleFood,
+  searchFoodList,
+} from './foods';
+import { matchFood, parseFoodText } from './parse';
+import type {
+  Food,
+  FoodDay,
+  FoodDayPatch,
+  FoodEntry,
+  FoodEntryPatch,
+  FoodInput,
+  FoodSearch,
+  FuelDaySummary,
+  FuelDayView,
+  FuelImportChunk,
+  FuelImportResult,
+  FuelWarning,
+  FuelWriteResult,
+  LogFoodInput,
+  NutritionProfile,
+  NutritionTargets,
+  ParseFoodResult,
+  ProfileInput,
+  PostedSteps,
+  StepsDay,
+  TargetsInput,
+} from './types';
+import { FUEL_LIMITS, FuelInputError } from './types';
+
+export interface FuelDayRows {
+  day: string;
+  entries: FoodEntry[]; // tombstones included
+  meta: FoodDay | null;
+  steps: StepsDay | null;
+}
+
+// Storage. Reads are strongly consistent where the engine decides from them (an import's dedupe, a CAS).
+// Every `replace*` is a compare-and-set on the row's `updatedAt` (null = the row must not exist) and answers
+// whether it won; the engine re-reads and retries a lost one.
+export interface FuelStore {
+  // `consistent`: a strongly consistent read — every read in a write request, so a CAS retry and the view a
+  // write answers both see the write.
+  dayRows(day: string, consistent?: boolean): Promise<FuelDayRows>;
+  rangeRows(from: string, to: string, consistent?: boolean): Promise<FuelDayRows[]>; // only days with a row
+  foods(consistent?: boolean): Promise<Food[]>; // tombstones included
+  targets(consistent?: boolean): Promise<NutritionTargets[]>; // tombstones included
+  profile(consistent?: boolean): Promise<NutritionProfile | null>;
+  // The latest day at or before `onOrBefore`, back to `earliest`, with a live Flux set; null if none.
+  lastFluxDay(onOrBefore: string, earliest: string): Promise<string | null>;
+  putEntryIfAbsent(e: FoodEntry): Promise<boolean>;
+  replaceEntry(e: FoodEntry, expectedUpdatedAt: number): Promise<boolean>;
+  replaceMeta(day: string, next: FoodDay, expectedUpdatedAt: number | null): Promise<boolean>;
+  // max(existing, steps); answers the stored row.
+  raiseSteps(day: string, steps: number, now: number): Promise<PostedSteps>;
+  setSteps(day: string, steps: number | null, now: number): Promise<void>;
+  replaceFood(f: Food, expectedUpdatedAt: number | null): Promise<boolean>;
+  putTargetsIfAbsent(t: NutritionTargets): Promise<boolean>;
+  replaceTargets(t: NutritionTargets, expectedUpdatedAt: number): Promise<boolean>;
+  putProfile(p: NutritionProfile): Promise<void>;
+  all(): Promise<FuelExport>;
+}
+
+export interface FuelExport {
+  foods: Food[];
+  foodEntries: FoodEntry[];
+  foodDays: FoodDay[];
+  stepsDays: StepsDay[];
+  nutritionTargets: NutritionTargets[];
+  nutritionProfile: NutritionProfile | null;
+}
+
+export interface FuelContext {
+  now(): number;
+  newId(): string;
+  userId: string;
+  timeZone: string;
+  dayStartHour(): Promise<number>;
+}
+
+export const EMPTY_PROFILE: NutritionProfile = {
+  heightCm: null,
+  birthYear: null,
+  sex: null,
+  allergens: [],
+  allergenNotes: '',
+  dietNotes: '',
+  activityNote: '',
+  updatedAt: 0,
+};
+
+// Every key a FoodInput may carry: an update writes only these (never id, userId, timestamps).
+export const FOOD_INPUT_KEYS = [
+  'name',
+  'brand',
+  'kind',
+  'basis',
+  'servingLabel',
+  'servingSize',
+  'servingUnit',
+  'cal',
+  'proteinG',
+  'fatG',
+  'carbsG',
+  'sugarG',
+  'fiberG',
+  'sodiumMg',
+  'allergens',
+  'source',
+  'sourceUrl',
+  'asOf',
+  'confidence',
+  'place',
+  'notes',
+  'isUsual',
+  'usualOrder',
+  'defaultAmount',
+  'archived',
+  'components',
+] as const satisfies readonly (keyof FoodInput)[];
+
+// A stored food back as the input that would write it (the Settings editor, a re-save).
+export function foodInputOf(f: Food): FoodInput & { id: string } {
+  const out: Record<string, unknown> = { id: f.id };
+  for (const k of FOOD_INPUT_KEYS) out[k] = f[k];
+  return out as unknown as FoodInput & { id: string };
+}
+
+const FLUX_LOOKBACK_DAYS = 60;
+const DUP_WINDOW_MS = 120_000;
+const CAS_TRIES = 4;
+const live = <T extends { deletedAt: number | null }>(xs: readonly T[]): T[] =>
+  xs.filter((x) => x.deletedAt == null);
+const bySeq = (a: FoodEntry, b: FoodEntry) =>
+  a.seq - b.seq || a.createdAt - b.createdAt || a.id.localeCompare(b.id);
+
+async function cas(attempt: () => Promise<boolean>, what: string): Promise<void> {
+  for (let i = 0; i < CAS_TRIES; i++) if (await attempt()) return;
+  throw new Error(`${what} changed under this write — try again`);
+}
+
+// A new library row from its input: the defaults every client agrees on (the engine's create path, and the
+// stub's dev seed).
+export function newFoodRow(
+  input: FoodInput,
+  base: { id: string; userId: string; now: number },
+): Food {
+  const combo = !!input.components?.length;
+  return {
+    id: base.id,
+    userId: base.userId,
+    createdAt: base.now,
+    updatedAt: base.now,
+    deletedAt: null,
+    name: input.name.trim(),
+    brand: input.brand?.trim() || null,
+    kind: input.kind ?? (combo ? 'combo' : null),
+    basis: combo ? 'per_serving' : input.basis,
+    servingLabel: input.servingLabel ?? null,
+    servingSize: input.servingSize ?? null,
+    servingUnit: input.servingUnit ?? null,
+    cal: input.cal,
+    proteinG: input.proteinG,
+    fatG: input.fatG,
+    carbsG: input.carbsG,
+    sugarG: input.sugarG ?? null,
+    fiberG: input.fiberG ?? null,
+    sodiumMg: input.sodiumMg ?? null,
+    allergens: input.allergens === undefined ? [] : input.allergens,
+    source: input.source ?? 'estimate',
+    sourceUrl: input.sourceUrl ?? null,
+    asOf: input.asOf ?? null,
+    confidence: input.confidence ?? 'medium',
+    place: input.place ?? null,
+    notes: input.notes ?? '',
+    isUsual: input.isUsual ?? false,
+    usualOrder: input.usualOrder ?? 0,
+    defaultAmount: input.defaultAmount ?? null,
+    archived: input.archived ?? false,
+    components: combo ? input.components! : null,
+  };
+}
+
+// A meta row with something in it; a cleared one (all empty) reads as none.
+const metaSet = (m: FoodDay | null): m is FoodDay =>
+  !!m && (m.partial !== null || !!m.note || m.hunger !== null);
+
+export class FuelEngine {
+  // Set by the first write: from then on every read is strongly consistent (FuelStore).
+  private strong = false;
+
+  constructor(
+    private readonly store: FuelStore,
+    private readonly ctx: FuelContext,
+  ) {}
+
+  private async today(): Promise<string> {
+    return entryDay(this.ctx.now(), this.ctx.timeZone, await this.ctx.dayStartHour());
+  }
+
+  private async libraryAndProfile(): Promise<{ foods: Food[]; profile: NutritionProfile }> {
+    const [foods, profile] = await Promise.all([
+      this.store.foods(this.strong),
+      this.store.profile(this.strong),
+    ]);
+    return { foods: resolveFoods(live(foods)), profile: profile ?? EMPTY_PROFILE };
+  }
+
+  // --- reads ---------------------------------------------------------------
+
+  async getFuelDay(input: { day?: string; stats?: boolean } = {}): Promise<FuelDayView> {
+    const today = await this.today();
+    const day = input.day ?? today;
+    checkDay(day);
+    const [rows, targets] = await Promise.all([
+      this.store.dayRows(day, this.strong),
+      this.store.targets(this.strong),
+    ]);
+    return this.compose(rows, targets, today, !!input.stats);
+  }
+
+  private async compose(
+    rows: FuelDayRows,
+    targets: NutritionTargets[],
+    today: string,
+    withStats: boolean,
+  ): Promise<FuelDayView> {
+    const { day } = rows;
+    const entries = live(rows.entries).sort(bySeq);
+    const totals = dayTotals(entries);
+    const t = targetsOn(targets, day);
+    const partial = partialOf(rows.meta?.partial ?? null, totals.cal);
+    const target = t ? { cal: t.cal, proteinG: t.proteinG, fatG: t.fatG, carbsG: t.carbsG } : null;
+    const isToday = day === today;
+    let lastFluxDay: string | null = null;
+    if (isToday) lastFluxDay = await this.store.lastFluxDay(day, addDays(day, -FLUX_LOOKBACK_DAYS));
+    let stats: FuelDayView['stats'] = null;
+    if (withStats) {
+      const end = isToday ? addDays(day, -1) : day;
+      const range = await this.store.rangeRows(addDays(end, -29), end, this.strong);
+      const sums = range.map((r) =>
+        summarizeDay(r.day, r.entries, r.meta, targets, r.steps?.steps ?? null),
+      );
+      stats = { d7: rollingStats(sums, 7, end), d30: rollingStats(sums, 30, end) };
+    }
+    return {
+      day,
+      today: isToday,
+      entries,
+      totals,
+      target: t ? { ...target!, steps: t.steps, effectiveFrom: t.effectiveFrom } : null,
+      status: statusOf(totals.cal, t?.cal ?? null, partial.effective),
+      partial,
+      remaining: target ? remainingOf(target, totals) : null,
+      split: macroSplitOf(totals),
+      note: rows.meta?.note ?? '',
+      hunger: rows.meta?.hunger ?? null,
+      steps: {
+        count: rows.steps?.steps ?? null,
+        target: t?.steps ?? null,
+        updatedAt: rows.steps?.updatedAt ?? null,
+      },
+      lastFluxDay,
+      daysSinceFlux: lastFluxDay ? daysBetween(lastFluxDay, day) : null,
+      stats,
+    };
+  }
+
+  async listFuelDays(range: { from: string; to: string }): Promise<FuelDaySummary[]> {
+    checkDay(range.from);
+    checkDay(range.to);
+    if (range.from > range.to) throw new Error('from is after to');
+    if (daysBetween(range.from, range.to) + 1 > FUEL_LIMITS.rangeDays)
+      throw new Error(`At most ${FUEL_LIMITS.rangeDays} days per call`);
+    const [rows, targets] = await Promise.all([
+      this.store.rangeRows(range.from, range.to, this.strong),
+      this.store.targets(this.strong),
+    ]);
+    return rows
+      .filter((r) => live(r.entries).length || metaSet(r.meta) || r.steps?.steps != null)
+      .map((r) => summarizeDay(r.day, r.entries, r.meta, targets, r.steps?.steps ?? null))
+      .sort((a, b) => a.day.localeCompare(b.day));
+  }
+
+  async searchFoods(q: FoodSearch = {}): Promise<Food[]> {
+    return searchFoodList(resolveFoods(live(await this.store.foods(this.strong))), q);
+  }
+
+  async listUsuals(): Promise<Food[]> {
+    return listUsualFoods(resolveFoods(live(await this.store.foods(this.strong))));
+  }
+
+  async parseFood(text: string): Promise<ParseFoodResult> {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('Nothing to parse');
+    const { foods, profile } = await this.libraryAndProfile();
+    return parseFoodText(text, foods, profile.allergens);
+  }
+
+  async getNutritionTargets(
+    day?: string,
+  ): Promise<{ live: NutritionTargets | null; versions: NutritionTargets[] }> {
+    const d = day ?? (await this.today());
+    checkDay(d);
+    const all = await this.store.targets(this.strong);
+    return {
+      live: targetsOn(all, d),
+      versions: live(all).sort(
+        (a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom) || a.id.localeCompare(b.id),
+      ),
+    };
+  }
+
+  async getNutritionProfile(): Promise<NutritionProfile> {
+    return (await this.store.profile(this.strong)) ?? EMPTY_PROFILE;
+  }
+
+  async exportAll(): Promise<FuelExport> {
+    const x = await this.store.all();
+    return {
+      foods: live(x.foods),
+      foodEntries: live(x.foodEntries),
+      foodDays: x.foodDays.filter(metaSet),
+      stepsDays: x.stepsDays.filter((s) => s.steps !== null),
+      nutritionTargets: live(x.nutritionTargets),
+      nutritionProfile: x.nutritionProfile,
+    };
+  }
+
+  // --- entry writes --------------------------------------------------------
+
+  private async result(
+    day: string,
+    created: string[],
+    warnings: FuelWarning[],
+  ): Promise<FuelWriteResult> {
+    return { view: await this.getFuelDay({ day }), created, warnings };
+  }
+
+  async logFood(input: LogFoodInput): Promise<FuelWriteResult> {
+    this.strong = true;
+    const items = input?.items;
+    if (!Array.isArray(items) || items.length === 0) throw new Error('Give at least one item');
+    if (items.length > FUEL_LIMITS.itemsPerLog)
+      throw new Error(`At most ${FUEL_LIMITS.itemsPerLog} items per call`);
+    const dsh = await this.ctx.dayStartHour();
+    const first = items[0]!.eatenAt;
+    const day =
+      input.day ?? (first != null ? entryDay(first, this.ctx.timeZone, dsh) : await this.today());
+    checkDay(day);
+    const loggedBy = input.loggedBy ?? 'app';
+    const { foods, profile } = await this.libraryAndProfile();
+    const byId = new Map(foods.map((f) => [f.id, f]));
+    const rows = await this.store.dayRows(day, this.strong);
+    const existing = live(rows.entries);
+    if (existing.length + items.length > FUEL_LIMITS.entriesPerDay)
+      throw new Error(`At most ${FUEL_LIMITS.entriesPerDay} entries a day`);
+    const now = this.ctx.now();
+    let seq = rows.entries.reduce((m, e) => Math.max(m, e.seq + 1), 0);
+    // Validate the whole batch before the first write.
+    const planned: FoodEntry[] = [];
+    const warnings: FuelWarning[] = [];
+    for (const raw of items) {
+      const it = { ...raw };
+      if (it.id != null && !isUlid(it.id)) throw new Error(`Invalid entry id "${it.id}"`);
+      if (it.eatenAt != null && !(Number.isFinite(it.eatenAt) && it.eatenAt > 0))
+        throw new Error('Invalid eatenAt');
+      const hasMacros =
+        it.cal != null && it.proteinG != null && it.fatG != null && it.carbsG != null;
+      let matched = false;
+      if (!it.foodId && !hasMacros && it.name) {
+        const m = matchFood(
+          it.name.replace(/^(?:my\s+)?usual\s+/i, ''),
+          foods,
+          /^(?:my\s+)?usual\s/i.test(it.name),
+        );
+        if (m.food && m.confidence !== 'low') {
+          it.foodId = m.food.id;
+          matched = true;
+        }
+      }
+      checkLogItem(it);
+      let food: Food | undefined;
+      if (it.foodId) {
+        food = byId.get(it.foodId);
+        if (!food) throw new Error(`No food ${it.foodId} in the library`);
+      }
+      let macros = {
+        cal: it.cal ?? 0,
+        proteinG: it.proteinG ?? 0,
+        fatG: it.fatG ?? 0,
+        carbsG: it.carbsG ?? 0,
+      };
+      let amount = it.amount ?? null;
+      let unit = it.unit ?? null;
+      let scaledLow = false;
+      if (food) {
+        const s = scaleFood(food, amount, unit);
+        macros = s.macros;
+        amount = s.amount;
+        unit = s.unit;
+        scaledLow = s.low; // an assumed amount or a unit read across (ml as g) lowers the entry
+      }
+      const name = ((!matched && it.name?.trim()) || food?.name || '').slice(0, FUEL_LIMITS.name);
+      const tags = it.allergens ?? food?.allergens ?? null;
+      const entry: FoodEntry = {
+        id: it.id ?? this.ctx.newId(),
+        userId: this.ctx.userId,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+        day,
+        eatenAt: it.eatenAt ?? null,
+        meal: it.meal ?? (it.eatenAt != null ? mealOf(it.eatenAt, this.ctx.timeZone) : null),
+        foodId: food?.id ?? null,
+        name,
+        amountText: it.amountText ?? (amount != null && unit ? fmtAmount(amount, unit) : ''),
+        amount,
+        unit,
+        fractionEaten: it.fractionEaten ?? 1,
+        ...macros,
+        source: it.source ?? food?.source ?? 'estimate',
+        confidence: it.confidence ?? (scaledLow ? 'low' : food?.confidence) ?? 'medium',
+        loggedBy,
+        seq: seq++,
+        transactionId: null,
+        note: it.note ?? '',
+        allergens: tags,
+      };
+      if (!raw.id) {
+        const dup = existing.find(
+          (e) =>
+            normText(e.name) === normText(entry.name) &&
+            e.amount === entry.amount &&
+            Math.round(e.cal) === Math.round(entry.cal) &&
+            now - e.createdAt < DUP_WINDOW_MS,
+        );
+        if (dup)
+          warnings.push({
+            kind: 'duplicate',
+            id: dup.id,
+            name: dup.name,
+            text: `${dup.name} was already logged on ${day} moments ago (${dup.id}); delete one if this is a retry`,
+          });
+      }
+      warnings.push(...allergenWarnings(entry.name, tags, profile.allergens, entry.id));
+      planned.push(entry);
+    }
+    const created: string[] = [];
+    for (const e of planned) if (await this.store.putEntryIfAbsent(e)) created.push(e.id);
+    return this.result(day, created, warnings);
+  }
+
+  private async liveEntry(day: string, id: string): Promise<FoodEntry> {
+    checkDay(day);
+    const e = (await this.store.dayRows(day, this.strong)).entries.find((x) => x.id === id);
+    if (!e || e.deletedAt != null) throw new Error(`No entry ${id} on ${day}`);
+    return e;
+  }
+
+  async updateFoodEntry(day: string, id: string, patch: FoodEntryPatch): Promise<FuelWriteResult> {
+    this.strong = true;
+    const warnings: FuelWarning[] = [];
+    await cas(async () => {
+      const cur = await this.liveEntry(day, id);
+      const next: FoodEntry = { ...cur };
+      for (const k of [
+        'name',
+        'amount',
+        'unit',
+        'amountText',
+        'fractionEaten',
+        'cal',
+        'proteinG',
+        'fatG',
+        'carbsG',
+        'confidence',
+        'note',
+        'eatenAt',
+        'meal',
+      ] as const)
+        if (patch[k] !== undefined) (next as unknown as Record<string, unknown>)[k] = patch[k];
+      if (
+        patch.rescale ||
+        ((patch.amount !== undefined || patch.unit !== undefined) &&
+          cur.foodId &&
+          patch.cal === undefined)
+      ) {
+        const f = cur.foodId
+          ? resolveFoods(live(await this.store.foods(this.strong))).find((x) => x.id === cur.foodId)
+          : undefined;
+        if (f) {
+          const s = scaleFood(f, next.amount, next.unit);
+          Object.assign(next, s.macros, { amount: s.amount, unit: s.unit });
+          // The rescaled numbers carry the scale's confidence, unless the patch names one.
+          if (patch.confidence === undefined) next.confidence = s.low ? 'low' : f.confidence;
+          if (patch.amountText === undefined && next.amount != null && next.unit)
+            next.amountText = fmtAmount(next.amount, next.unit);
+        } else if (patch.rescale)
+          warnings.push({ kind: 'note', text: 'The library food is gone: the snapshot was kept' });
+      }
+      checkLogItem({
+        ...next,
+        foodId: next.foodId ?? undefined,
+        amount: next.amount ?? undefined,
+        unit: next.unit ?? undefined,
+        eatenAt: next.eatenAt ?? undefined,
+        meal: next.meal ?? undefined,
+        allergens: next.allergens ?? undefined,
+      });
+      next.updatedAt = Math.max(this.ctx.now(), cur.updatedAt + 1);
+      return this.store.replaceEntry(next, cur.updatedAt);
+    }, 'The entry');
+    return this.result(day, [], warnings);
+  }
+
+  async deleteFoodEntry(day: string, id: string): Promise<FuelWriteResult> {
+    this.strong = true;
+    checkDay(day);
+    await cas(async () => {
+      const cur = (await this.store.dayRows(day, this.strong)).entries.find((x) => x.id === id);
+      if (!cur || cur.deletedAt != null) return true; // a second delete changes nothing
+      const t = Math.max(this.ctx.now(), cur.updatedAt + 1);
+      return this.store.replaceEntry({ ...cur, deletedAt: t, updatedAt: t }, cur.updatedAt);
+    }, 'The entry');
+    return this.result(day, [], []);
+  }
+
+  async setFoodDay(day: string, patch: FoodDayPatch): Promise<FuelWriteResult> {
+    this.strong = true;
+    checkDay(day);
+    if (patch.note != null && patch.note.length > FUEL_LIMITS.note)
+      throw new Error(`Note over ${FUEL_LIMITS.note} characters`);
+    if (
+      patch.hunger != null &&
+      !(Number.isInteger(patch.hunger) && patch.hunger >= 1 && patch.hunger <= 5)
+    )
+      throw new Error('hunger must be 1 to 5');
+    if (patch.partial !== undefined && patch.partial !== null && typeof patch.partial !== 'boolean')
+      throw new Error('partial must be true, false or null');
+    const steps =
+      patch.steps === undefined || patch.steps === null ? patch.steps : checkSteps(patch.steps);
+    if (patch.partial !== undefined || patch.note !== undefined || patch.hunger !== undefined)
+      await cas(async () => {
+        const cur = (await this.store.dayRows(day, this.strong)).meta;
+        const next: FoodDay = {
+          day,
+          partial: patch.partial !== undefined ? patch.partial : (cur?.partial ?? null),
+          note: patch.note !== undefined ? patch.note.trim() : (cur?.note ?? ''),
+          hunger: patch.hunger !== undefined ? patch.hunger : (cur?.hunger ?? null),
+          updatedAt: Math.max(this.ctx.now(), (cur?.updatedAt ?? 0) + 1),
+        };
+        const empty = next.partial === null && !next.note && next.hunger === null;
+        if (!cur && empty) return true;
+        if (
+          cur &&
+          cur.partial === next.partial &&
+          cur.note === next.note &&
+          cur.hunger === next.hunger
+        )
+          return true;
+        return this.store.replaceMeta(day, next, cur?.updatedAt ?? null);
+      }, 'The day');
+    if (steps !== undefined) await this.store.setSteps(day, steps, this.ctx.now());
+    return this.result(day, [], []);
+  }
+
+  // The Shortcut's post: a day's total only grows, so a retried or late post never lowers it. What the post
+  // says is checked first (FuelInputError), then `admit` runs (the route's per-token count), then the write:
+  // a refused post is never counted.
+  async recordSteps(
+    day: unknown,
+    steps: unknown,
+    admit: () => Promise<void> = async () => {},
+  ): Promise<PostedSteps> {
+    this.strong = true;
+    if (typeof day !== 'string' || !isDayKey(day))
+      throw new FuelInputError('date must be YYYY-MM-DD');
+    let n: number;
+    try {
+      n = checkSteps(steps);
+    } catch (err) {
+      throw new FuelInputError(err instanceof Error ? err.message : 'bad steps');
+    }
+    const today = await this.today();
+    const cal = entryDay(this.ctx.now(), this.ctx.timeZone, 0);
+    if (day < addDays(today, -7) || day > addDays(cal, 1))
+      throw new FuelInputError('date must be within the last week');
+    await admit();
+    return this.store.raiseSteps(day, n, this.ctx.now());
+  }
+
+  // --- foods ---------------------------------------------------------------
+
+  async upsertFood(
+    input: FoodInput,
+  ): Promise<{ food: Food; created: boolean; warnings: FuelWarning[] }> {
+    this.strong = true;
+    checkFoodInput(input);
+    return this.writeFood(input, false);
+  }
+
+  private async writeFood(
+    input: FoodInput,
+    fromImport: boolean,
+    dryRun = false,
+  ): Promise<{ food: Food; created: boolean; changed: boolean; warnings: FuelWarning[] }> {
+    let out!: { food: Food; created: boolean; changed: boolean; warnings: FuelWarning[] };
+    await cas(async () => {
+      const all = await this.store.foods(this.strong);
+      const liveFoods = live(all);
+      const cur = input.id
+        ? all.find((f) => f.id === input.id)
+        : liveFoods.find(
+            (f) => foodKey(f.name, f.brand) === foodKey(input.name, input.brand ?? null),
+          );
+      if (input.id && (!cur || cur.deletedAt != null))
+        throw new Error(`No food ${input.id} in the library`);
+      if (input.components?.length) {
+        if (input.components.some((c) => c.foodId === cur?.id))
+          throw new Error('A combo cannot contain itself');
+        for (const c of input.components) {
+          const f = liveFoods.find((x) => x.id === c.foodId);
+          if (!f) throw new Error(`No food ${c.foodId} for the combo`);
+          if (f.components?.length) throw new Error('A combo component cannot be a combo');
+        }
+      }
+      const now = this.ctx.now();
+      const profile = (await this.store.profile(this.strong)) ?? EMPTY_PROFILE;
+      if (!cur) {
+        if (liveFoods.length >= FUEL_LIMITS.foods)
+          throw new Error(`The library holds at most ${FUEL_LIMITS.foods} foods`);
+        const food = newFoodRow(input, { id: this.ctx.newId(), userId: this.ctx.userId, now });
+        out = {
+          food,
+          created: true,
+          changed: true,
+          warnings: allergenWarnings(food.name, food.allergens, profile.allergens, food.id),
+        };
+        return dryRun ? true : this.store.replaceFood(food, null);
+      }
+      // An update writes only the fields the input carries; an import never moves the usual flags.
+      const carried: Partial<Food> = {};
+      const PROTECTED = new Set(['isUsual', 'usualOrder', 'defaultAmount', 'archived']);
+      for (const k of FOOD_INPUT_KEYS)
+        if (input[k] !== undefined && !(fromImport && PROTECTED.has(k)))
+          (carried as Record<string, unknown>)[k] = input[k];
+      if (carried.components !== undefined) {
+        carried.components = carried.components?.length ? carried.components : null;
+        if (carried.components) carried.basis = 'per_serving';
+      }
+      if (carried.name) carried.name = carried.name.trim();
+      const next: Food = { ...cur, ...carried };
+      const changed = Object.keys(carried).some(
+        (k) =>
+          JSON.stringify((cur as unknown as Record<string, unknown>)[k]) !==
+          JSON.stringify((next as unknown as Record<string, unknown>)[k]),
+      );
+      out = {
+        food: next,
+        created: false,
+        changed,
+        warnings: allergenWarnings(next.name, next.allergens, profile.allergens, next.id),
+      };
+      if (!changed || dryRun) return true;
+      next.updatedAt = Math.max(now, cur.updatedAt + 1);
+      return this.store.replaceFood(next, cur.updatedAt);
+    }, 'The food');
+    return out;
+  }
+
+  async deleteFood(id: string): Promise<void> {
+    this.strong = true;
+    await cas(async () => {
+      const cur = (await this.store.foods(this.strong)).find((f) => f.id === id);
+      if (!cur || cur.deletedAt != null) return true;
+      const t = Math.max(this.ctx.now(), cur.updatedAt + 1);
+      return this.store.replaceFood({ ...cur, deletedAt: t, updatedAt: t }, cur.updatedAt);
+    }, 'The food');
+  }
+
+  // --- targets and profile -------------------------------------------------
+
+  async setNutritionTargets(
+    input: TargetsInput & { id?: string },
+  ): Promise<{ targets: NutritionTargets; created: boolean }> {
+    this.strong = true;
+    const all = await this.store.targets(this.strong);
+    if (input.id) {
+      const same = all.find((t) => t.id === input.id);
+      if (same) return { targets: same, created: false };
+    }
+    const cur = targetsOn(all, input.effectiveFrom ?? '');
+    const m = checkTargetsInput(input, cur);
+    const steps = input.steps !== undefined ? input.steps : (cur?.steps ?? null);
+    const note = input.note ?? '';
+    if (
+      cur &&
+      cur.effectiveFrom === input.effectiveFrom &&
+      cur.cal === m.cal &&
+      cur.proteinG === m.proteinG &&
+      cur.fatG === m.fatG &&
+      cur.carbsG === m.carbsG &&
+      cur.steps === steps
+    )
+      return { targets: cur, created: false };
+    const now = this.ctx.now();
+    const t: NutritionTargets = {
+      id: input.id ?? this.ctx.newId(),
+      userId: this.ctx.userId,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+      effectiveFrom: input.effectiveFrom,
+      ...m,
+      steps,
+      note,
+    };
+    const created = await this.store.putTargetsIfAbsent(t);
+    return { targets: t, created };
+  }
+
+  async deleteNutritionTargets(id: string): Promise<void> {
+    this.strong = true;
+    await cas(async () => {
+      const cur = (await this.store.targets(this.strong)).find((t) => t.id === id);
+      if (!cur || cur.deletedAt != null) return true;
+      const t = Math.max(this.ctx.now(), cur.updatedAt + 1);
+      return this.store.replaceTargets({ ...cur, deletedAt: t, updatedAt: t }, cur.updatedAt);
+    }, 'The targets');
+  }
+
+  async setNutritionProfile(input: ProfileInput): Promise<NutritionProfile> {
+    this.strong = true;
+    checkTags(input.allergens);
+    for (const k of ['allergenNotes', 'dietNotes', 'activityNote'] as const)
+      if ((input[k] ?? '').length > FUEL_LIMITS.note)
+        throw new Error(`${k} over ${FUEL_LIMITS.note} characters`);
+    const cur = (await this.store.profile(this.strong)) ?? EMPTY_PROFILE;
+    const next: NutritionProfile = { ...cur, updatedAt: this.ctx.now() };
+    for (const [k, v] of Object.entries(input))
+      if (v !== undefined) (next as unknown as Record<string, unknown>)[k] = v;
+    next.allergens = [...new Set((next.allergens ?? []).map((a) => a.trim()).filter(Boolean))];
+    await this.store.putProfile(next);
+    return next;
+  }
+
+  // --- import --------------------------------------------------------------
+
+  async importFuel(chunk: FuelImportChunk): Promise<FuelImportResult> {
+    this.strong = true;
+    const rows =
+      (chunk.foods?.length ?? 0) +
+      (chunk.entries?.length ?? 0) +
+      (chunk.days?.length ?? 0) +
+      (chunk.targets?.length ?? 0);
+    if (rows > FUEL_LIMITS.importRows)
+      throw new Error(`At most ${FUEL_LIMITS.importRows} rows per import call`);
+    const dry = !!chunk.dryRun;
+    const res: FuelImportResult = {
+      foods: { created: 0, updated: 0, unchanged: 0 },
+      entries: { created: 0, unchanged: 0, deletedEarlier: 0 },
+      days: { written: 0, unchanged: 0 },
+      targets: { created: 0, unchanged: 0 },
+      profile: 'none',
+      created: { foods: [], targets: [], entries: [] },
+      warnings: [],
+    };
+    // Validate everything before the first write.
+    for (const f of chunk.foods ?? []) checkFoodInput(f);
+    for (const e of chunk.entries ?? []) {
+      checkDay(e.day);
+      if (!isUlid(e.id)) throw new Error(`Invalid entry id "${e.id}"`);
+      checkLogItem({ ...e, foodId: undefined });
+    }
+    for (const d of chunk.days ?? []) checkDay(d.day);
+    if (chunk.profile) checkTags(chunk.profile.allergens);
+    if (chunk.profile) {
+      if (!dry) await this.setNutritionProfile(chunk.profile);
+      res.profile = 'written';
+    }
+    for (const f of chunk.foods ?? []) {
+      const r = await this.writeFood({ ...f, id: undefined }, true, dry);
+      if (r.created) {
+        res.foods.created++;
+        if (!dry) res.created.foods.push(r.food.id);
+      } else if (r.changed) res.foods.updated++;
+      else res.foods.unchanged++;
+      res.warnings.push(...r.warnings);
+    }
+    for (const t of chunk.targets ?? []) {
+      const exists = (await this.store.targets(this.strong)).some((x) => x.id === t.id);
+      if (exists) res.targets.unchanged++;
+      else {
+        if (!dry) await this.setNutritionTargets(t);
+        res.targets.created++;
+        if (!dry) res.created.targets.push(t.id);
+      }
+    }
+    for (const d of chunk.days ?? []) {
+      const cur = (await this.store.dayRows(d.day, this.strong)).meta;
+      if (cur && cur.partial === d.partial && cur.note === d.note) res.days.unchanged++;
+      else {
+        if (!dry) await this.setFoodDay(d.day, { partial: d.partial, note: d.note });
+        res.days.written++;
+      }
+    }
+    if (chunk.entries?.length) {
+      const foods = resolveFoods(live(await this.store.foods(this.strong)));
+      const byName = new Map<string, Food | null>();
+      for (const f of foods) {
+        const k = normText(f.name);
+        byName.set(k, byName.has(k) ? null : f);
+      }
+      const byDay = new Map<string, FuelDayRows>();
+      const now = this.ctx.now();
+      for (const e of chunk.entries) {
+        const rows = byDay.get(e.day) ?? (await this.store.dayRows(e.day, this.strong));
+        byDay.set(e.day, rows);
+        const prior = rows.entries.find((x) => x.id === e.id);
+        if (prior) {
+          if (prior.deletedAt != null) res.entries.deletedEarlier++;
+          else res.entries.unchanged++;
+          continue;
+        }
+        const food = byName.get(normText(e.name ?? '')) ?? null;
+        const entry: FoodEntry = {
+          id: e.id,
+          userId: this.ctx.userId,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+          day: e.day,
+          eatenAt: null,
+          meal: null,
+          foodId: food?.id ?? null,
+          name: (e.name ?? '').slice(0, FUEL_LIMITS.name),
+          amountText: e.amountText ?? '',
+          amount: e.amount ?? null,
+          unit: e.unit ?? null,
+          fractionEaten: e.fractionEaten ?? 1,
+          cal: e.cal ?? 0,
+          proteinG: e.proteinG ?? 0,
+          fatG: e.fatG ?? 0,
+          carbsG: e.carbsG ?? 0,
+          source: 'import',
+          confidence: e.confidence ?? 'medium',
+          loggedBy: 'import',
+          seq: e.seq,
+          transactionId: null,
+          note: e.note ?? '',
+          allergens: food?.allergens ?? null,
+        };
+        if (dry || (await this.store.putEntryIfAbsent(entry))) {
+          res.entries.created++;
+          if (!dry) res.created.entries.push({ day: e.day, id: e.id });
+        } else res.entries.unchanged++;
+      }
+    }
+    return res;
+  }
+}

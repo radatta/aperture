@@ -10,6 +10,7 @@ import { addDays, dayKeyInZone, USER_TIME_ZONE } from './dates';
 import { fluxWeekStart } from './flux/history';
 import { REP_NO_SPLIT_ERROR } from './split';
 import { financeSplitContract } from './financeSplitContract';
+import { fuelContract } from './fuel/contract';
 import { FUTURE_DAY_ERROR, TIMED_NO_PLAN_ERROR } from './machines';
 import { PULSE_GRACE_MIN, PULSE_PARENT_ERROR, PULSE_WINDOW_MIN } from './pulse';
 import {
@@ -188,6 +189,8 @@ export function runApiContract(
     const at = (day: string) => {
       clock = Date.parse(`${day}T20:00:00Z`);
     };
+
+    fuelContract({ api: () => api, at, advance });
 
     it('logs: create is retrievable by its own day, and updates', async () => {
       const e = await api.createLogEntry('shipped it', '2026-08-04');
@@ -2602,6 +2605,9 @@ export function runApiContract(
           'financeSyncStates',
           'financeTransactions',
           'fluxSets',
+          'foodDays',
+          'foodEntries',
+          'foods',
           'gcalSyncStates',
           'habitChecks',
           'habits',
@@ -2610,6 +2616,8 @@ export function runApiContract(
           'legacyLeetcodeAttempts',
           'logEntries',
           'mocks',
+          'nutritionProfile',
+          'nutritionTargets',
           'places',
           'plans',
           'rolls',
@@ -2619,6 +2627,7 @@ export function runApiContract(
           'sittingHeadRows',
           'sittingLive',
           'sittings',
+          'stepsDays',
           'stories',
           'tasks',
           'userId',

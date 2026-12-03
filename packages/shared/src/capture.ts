@@ -7,15 +7,16 @@
 import { fmtClockSpoken, fmtSpokenDay } from './dates';
 
 // --- Scoped tokens ---------------------------------------------------------
-// A single-purpose device credential: one scope, one route. Only `capture` exists; later ones (a Health
-// ingest, an error beacon) add a scope + a prefix + their own route, never an RPC method. Unlike the place
+// A single-purpose device credential: one scope, one route: `capture` (POST /api/capture) and `health` (the
+// steps Shortcut, POST /api/steps — docs/areas/fuel/steps-shortcut.md). A later one (an error beacon) adds a
+// scope + a prefix + its own route, never an RPC method. Unlike the place
 // token (one per user, rotated), these are named and several per scope, so the phone and the Mac can be
 // revoked separately.
-export const TOKEN_SCOPES = ['capture'] as const;
+export const TOKEN_SCOPES = ['capture', 'health'] as const;
 export type TokenScope = (typeof TOKEN_SCOPES)[number];
 export const isTokenScope = (s: unknown): s is TokenScope =>
   typeof s === 'string' && (TOKEN_SCOPES as readonly string[]).includes(s);
-export const SCOPED_TOKEN_PREFIX: Record<TokenScope, string> = { capture: 'apc_' };
+export const SCOPED_TOKEN_PREFIX: Record<TokenScope, string> = { capture: 'apc_', health: 'aph_' };
 export const SCOPED_TOKENS_MAX = 5; // live tokens per scope
 export const SCOPED_TOKEN_NAME_MAX = 40;
 
