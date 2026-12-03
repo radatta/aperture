@@ -100,7 +100,9 @@ describe('body MCP tools (T14)', () => {
       expect(t.description.replace('Energy is "cal", never kcal.', '')).not.toMatch(/kcal/i);
       expect(t.description).not.toContain('Fixture activity note');
       expect(t.annotations?.readOnlyHint).toBe(t.name === 'list_weights');
-      expect(t.annotations?.destructiveHint ?? false).toBe(t.name === 'delete_activity');
+      expect(t.annotations?.destructiveHint ?? false).toBe(
+        ['delete_activity', 'log_weight'].includes(t.name),
+      );
     }
     expect(tool('log_weight').description).toContain('convert pounds first');
   });

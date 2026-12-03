@@ -1,5 +1,11 @@
 import type { ApiMethod, FuelDayView } from '@aperture/shared';
-import { BODY_LIMITS, bodyOf } from '@aperture/shared/fuel-body';
+import {
+  ACTIVITY_INTENSITIES,
+  ACTIVITY_KINDS,
+  BODY_LIMITS,
+  CHECKIN_FIELDS,
+  bodyOf,
+} from '@aperture/shared/fuel-body';
 import type { BodyDayView, WeighIn, WeightSeries } from '@aperture/shared/fuel-body';
 import { fuelDayOut } from './fuelTools';
 import { RpcParamError } from './types';
@@ -18,6 +24,9 @@ const WRITE =
 const READ = { readOnlyHint: true, openWorldHint: false } as const;
 const WRITES = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
 const DELETES = { readOnlyHint: false, destructiveHint: true, openWorldHint: false } as const;
+// log_weight replaces or clears the day's one weigh-in, so a client confirms it; log_checkin only sets the
+// fields it is given and stays a plain write.
+const REPLACES = DELETES;
 
 const DAY = { type: 'string', description: 'YYYY-MM-DD, the app day; omit for today' };
 const DAY_REQ = { type: 'string', description: 'YYYY-MM-DD, the app day' };
@@ -26,10 +35,10 @@ const scale = (lo: number, hi: number, what: string) =>
   nullable({ type: 'integer', minimum: lo, maximum: hi, description: `${what}; null clears` });
 const KIND = {
   type: 'string',
-  enum: ['walk', 'light_gym', 'sport', 'other'],
+  enum: ACTIVITY_KINDS,
   description: 'Flux sessions are not activities: they come from Flux and join on read',
 };
-const INTENSITY = { type: 'string', enum: ['easy', 'moderate'] };
+const INTENSITY = { type: 'string', enum: ACTIVITY_INTENSITIES };
 const ACTIVITY_PROPS = {
   minutes: {
     type: 'integer',
@@ -75,22 +84,14 @@ const writeOut = (r: unknown) => {
   return { day: bodyDayOut(w.view), created: w.created, warnings: w.warnings };
 };
 
-const CHECKIN_KEYS = [
-  'sleepHours',
-  'sleepQuality',
-  'energy',
-  'neckPain',
-  'stomach',
-  'mood',
-  'note',
-] as const;
+const CHECKIN_KEYS = CHECKIN_FIELDS;
 
 export const BODY_TOOLS: Tool[] = [
   {
     name: 'log_checkin',
     description: [
       "Sets fields of the day's check-in: sleep last night, sleep quality, energy, neck pain, stomach, mood, a note.",
-      'Only the fields given change; null clears one, and a check-in left with nothing is removed. Scales: sleepQuality, energy and mood 1–5 (5 best), neckPain 0–10 (0 none).',
+      'Only the fields given change; null clears one, and a check-in left with nothing reads as none. Scales: sleepQuality, energy and mood 1–5 (5 best), neckPain 0–10 (0 none).',
       WRITE,
       RULES,
     ].join(' '),
@@ -131,7 +132,7 @@ export const BODY_TOOLS: Tool[] = [
       WRITE,
       RULES,
     ].join(' '),
-    annotations: WRITES,
+    annotations: REPLACES,
     inputSchema: {
       type: 'object',
       properties: {
