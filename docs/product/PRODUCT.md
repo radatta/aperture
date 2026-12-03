@@ -101,7 +101,7 @@ Plus, once a bank is connected, a single **finance line** (budget left · N to s
 3. Habits check — mark today's
 4. One reflection prompt — single rotating question, non-cringe, fully skippable
 
-Plus a **Fuel card** — cal and protein against target, steps, days since Flux (see 4b) — and the **finance line** only while charges wait to be sorted ("N charges to sort", see 4b), and a **Flux line** only on a day with Flux sets ("Flux · 2 sets rotation, 1 upper trap", linking to its History — [flux](../areas/flux/index.md) D51). Lines, not elements.
+Plus a **Fuel card** — cal and protein against target, steps, days since Flux (see 4b); at night it also holds the day's status, the "did you log everything?" ask (under 1,000 cal, from 21:30) and the one-tap night check-in ([body](../areas/fuel/body.md)), inside the same card — and the **finance line** only while charges wait to be sorted ("N charges to sort", see 4b), and a **Flux line** only on a day with Flux sets ("Flux · 2 sets rotation, 1 upper trap", linking to its History — [flux](../areas/flux/index.md) D51). Lines, not elements.
 
 ### Deliberately kept off the daily home
 
