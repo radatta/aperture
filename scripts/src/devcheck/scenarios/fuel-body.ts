@@ -199,9 +199,12 @@ async function neckOnPage(ctx: Ctx, sets: [string, number][], goal: number) {
   expect(((await neck.textContent()) ?? '').includes(line), 'the Flux line reads the goal', line);
   await ctx.shot('body-neck');
   await ctx.ui.goto('/flux/history');
+  // The disclaimer (first visit for the user) or the page, whichever renders: it can land after the first paint.
   const gate = ctx.page.getByRole('button', { name: /I understand/ });
-  if (await gate.isVisible().catch(() => false)) await gate.click();
-  await ctx.page.getByRole('group', { name: 'Exercise' }).waitFor({ timeout: 15_000 });
+  const exercise = ctx.page.getByRole('group', { name: 'Exercise' });
+  await gate.or(exercise).first().waitFor({ timeout: 15_000 });
+  if (await gate.isVisible()) await gate.click();
+  await exercise.waitFor({ timeout: 15_000 });
   await ctx.page.getByRole('button', { name: 'rotation', exact: true }).click();
   const spark = ctx.page.getByRole('img', { name: /^rotation · avg peak/ });
   await spark.waitFor({ timeout: 15_000 });
@@ -322,7 +325,7 @@ export const fuelBody: Scenario = {
       id: 'ui-body-weigh',
       entry: 'ui',
       kind: 'nominal',
-      what: 'A weigh-in for today survives a reload and the chart counts one more; a bad kg and one the server refuses keep the text with an inline error and write nothing; Yesterday writes yesterday and leaves today; Clear takes it out',
+      what: 'A weigh-in for today survives a reload and the chart counts one more; a bad kg and a refused save (the server’s 400, injected) keep the text with an inline error and write nothing; Yesterday writes yesterday and leaves today; Clear takes it out',
     },
     {
       id: 'ui-body-activity',
@@ -1044,11 +1047,20 @@ export const fuelBody: Scenario = {
           // A bad value stays in the field with an inline error and writes nothing; so does the server's refusal.
           const kg = weight.getByLabel('kg', { exact: true });
           const save = weight.getByRole('button', { name: 'Save', exact: true });
-          for (const [typed, says] of [
-            ['7o', /^Enter a weight in kg, like 72\.5$/],
-            ['900', /^kg must be a number from 20 to 400/],
+          // The server's refusal is injected (its real 400 would trip the console guard; api-weigh-in proves the
+          // real one), once, with the server's own reason.
+          for (const [typed, says, refused] of [
+            ['7o', /^Enter a weight in kg, like 72\.5$/, false],
+            ['74.9', /devcheck refused this weigh-in/, true],
           ] as const) {
             await kg.fill(typed);
+            const refuse = refused
+              ? await ctx.intercept('setWeighIn', {
+                  status: 400,
+                  times: 1,
+                  body: { error: 'devcheck refused this weigh-in' },
+                })
+              : null;
             await save.click();
             // Polled for this value's message: the last one's alert may still be up while the save runs.
             const alert = weight.getByRole('alert');
@@ -1062,6 +1074,7 @@ export const fuelBody: Scenario = {
               `${typed}: the text stays`,
               await kg.inputValue(),
             );
+            await refuse?.release();
           }
           expect((await bodyOf(ctx, made.today)).weighIn?.kg === 74.5, 'neither wrote', made.today);
           // Yesterday writes yesterday and leaves today's weigh-in as it was.

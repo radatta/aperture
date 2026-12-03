@@ -46,7 +46,7 @@ import { LockIcon } from '../../components/icons';
 // budget / estimate-vs-actual slots; the rest stay honest placeholders until their phases land.
 export function HomePage() {
   const { mode } = useHomeMode();
-  // On the minute clock: a pinned mode never re-renders Home at the day's start, and FuelCard writes to `today`.
+  // The app day on the minute clock, as Fuel's pages read it (FuelCard writes to `today`).
   const today = useFuelToday();
 
   return (
