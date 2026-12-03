@@ -137,6 +137,8 @@ the error with Retry, never empty charts.
 - `log_activity`
 - `update_activity`
 - `delete_activity`
+- `body_summary` (read-only): the §3 summary as the engine returns it, 7 to 92 days ending `to`; its
+  description says the patterns show what moved together, never a cause
 
 Every write answers the fuel day (totals, target, remaining, status) with its `body` block. The descriptions
 are static, and each one says the same things:
@@ -184,7 +186,8 @@ The body rows are part of Fuel, not a module beside it:
   export, the weights range's bounds, and each compare-and-set.
 - `app/src/modules/fuel/*.test.tsx`: taps, order, clear, failure and Retry, keyboard, and the partial ask.
 - `lambdas/src/mcp/bodyTools.test.ts`: each tool, its refusals and its descriptions; `logTools.test.ts`:
-  `get_day`'s body block from the one Fuel day read.
+  `get_day`'s body block from the one Fuel day read; `body_summary` equals
+  the engine's summary and stays under 100,000 characters at 92 days (T44).
 - `app/src/pages/Home/Home.test.tsx` and `failedReads.test.tsx`: the night card's pill, the ask, the
   check-in's single patch, the cache keeping its food half, focus after Edit and after the ask, and no form
   over a failed read.
