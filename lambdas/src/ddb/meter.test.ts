@@ -207,6 +207,7 @@ describe('bffOp', () => {
     expect(bffOp(ev('/api/google/callback', 'GET'))).toBe('google');
     expect(bffOp(ev('/api/places/my-slug/tasks', 'GET'))).toBe('places');
     expect(bffOp(ev('/api/capture'))).toBe('capture');
+    expect(bffOp(ev('/api/steps'))).toBe('steps');
     expect(bffOp(ev('/api/listTasks', 'OPTIONS'))).toBe('options');
     expect(bffOp(ev('/api/secret-text-here'))).toBe('unknown');
     expect(bffOp(ev('/elsewhere'))).toBe('unknown');

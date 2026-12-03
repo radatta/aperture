@@ -21,9 +21,11 @@ import type {
   Sitting,
   Task,
   TaskPlan,
+  FuelDayView,
 } from '@aperture/shared';
 import { summarizeSets } from '@aperture/shared/flux';
 import { setRow } from './fluxTools';
+import { fuelDayOut } from './fuelTools';
 import { RpcParamError } from './types';
 import type { Tool, ToolContext } from './types';
 
@@ -175,7 +177,7 @@ async function composeDay(day: string, ctx: ToolContext) {
   const windowStartMs = zonedEpoch(day, hour(settings.dayFocusStart), USER_TIME_ZONE);
   const windowEndMs = zonedEpoch(day, hour(settings.dayEndHour), USER_TIME_ZONE);
   const hasCalendars = settings.calendarShapeRefs.length > 0;
-  const [dayRow, log, tasks, points, plans, busy, flux, sittings] = (await Promise.all([
+  const [dayRow, log, tasks, points, plans, busy, flux, sittings, fuel] = (await Promise.all([
     ctx.dispatch('peekDay', [day]),
     ctx.dispatch('listLogEntries', [day]),
     ctx.dispatch('listTasks', []),
@@ -186,6 +188,7 @@ async function composeDay(day: string, ctx: ToolContext) {
       : Promise.resolve(null),
     ctx.dispatch('listFluxSets', [{ from: day, to: day }]),
     ctx.dispatch('listSittings', [{ from: day, to: day }]),
+    ctx.dispatch('getFuelDay', [{ day }]),
   ])) as [
     Day | null,
     LogEntry[],
@@ -195,6 +198,7 @@ async function composeDay(day: string, ctx: ToolContext) {
     CalendarBusy | null,
     FluxSet[],
     Sitting[],
+    FuelDayView,
   ];
 
   const parentIds = new Set(tasks.map((t) => t.parentId).filter((id): id is string => !!id));
@@ -287,6 +291,7 @@ async function composeDay(day: string, ctx: ToolContext) {
       daySummary: flux.length > 0 ? summarizeSets(flux) : 'No sets.',
     },
     leetcode: sittings.map(sittingRow),
+    fuel: fuelDayOut(fuel),
   };
 }
 
@@ -350,7 +355,7 @@ export const LOG_TOOLS: Tool[] = [
   },
   {
     name: 'get_day',
-    description: `One day as data — the Log page and the night review in one call. day is an ISO date (an app day: it runs from the user's day-start hour, 4am by default, to the next, Pacific time — see window). Returns: dayPlan (intent, capacity, reflection — null if the app never opened that day); log (that day's entries, in capture order); tasks.done (finished that day: estimateLockedMin vs actualMin, deltaMin for a scored calibration point — a backfilled ticket, closed after the fact, has backfilled: true and no delta; a parent's parts are points of their own, so don't total a parent with its parts); tasks.planned (timed tasks whose deadline falls on the day, byTime, then the day's plan rows) and stillOpen; tasks.due (dueDay is this date — by date, so a 00:30 deadline tomorrow is due tomorrow yet planned tonight); calendar (busy time and the day's shape over the focus window, or a reason; an account whose Google sign-in lapsed reads as free — list_calendars shows reconnectRequired); flux (sets and a summary); leetcode (sittings started that day — get_sitting reads one in full). Read-only: it never spawns recurring tasks or moves stale plans (the app does that when opened). ${PRIVACY}`,
+    description: `One day as data — the Log page and the night review in one call. day is an ISO date (an app day: it runs from the user's day-start hour, 4am by default, to the next, Pacific time — see window). Returns: dayPlan (intent, capacity, reflection — null if the app never opened that day); log (that day's entries, in capture order); tasks.done (finished that day: estimateLockedMin vs actualMin, deltaMin for a scored calibration point — a backfilled ticket, closed after the fact, has backfilled: true and no delta; a parent's parts are points of their own, so don't total a parent with its parts); tasks.planned (timed tasks whose deadline falls on the day, byTime, then the day's plan rows) and stillOpen; tasks.due (dueDay is this date — by date, so a 00:30 deadline tomorrow is due tomorrow yet planned tonight); calendar (busy time and the day's shape over the focus window, or a reason; an account whose Google sign-in lapsed reads as free — list_calendars shows reconnectRequired); flux (sets and a summary); leetcode (sittings started that day — get_sitting reads one in full); fuel (the food day as get_fuel_day gives it: totals against target, entries, steps — call get_nutrition_profile before advising on food). Read-only: it never spawns recurring tasks or moves stale plans (the app does that when opened). ${PRIVACY}`,
     inputSchema: {
       type: 'object',
       properties: { day: { type: 'string', description: 'YYYY-MM-DD' } },

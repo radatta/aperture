@@ -1,0 +1,179 @@
+import type {
+  Food,
+  FoodDay,
+  FoodEntry,
+  FuelDayRows,
+  FuelExport,
+  FuelStore,
+  FluxSet,
+  NutritionProfile,
+  NutritionTargets,
+  PostedSteps,
+  StepsDay,
+} from '@aperture/shared';
+import { ConditionFailedError, SK_END } from './DocClient';
+import type { DocClient, Item } from './DocClient';
+import type { Writes } from './writes';
+import { pk, sk } from './keys';
+import { entityItem, toEntity } from './mapping';
+
+// Fuel's storage on the single table (keys.ts → fuel#). The rules live in the shared engine; this holds only
+// reads and conditional writes, every write through `writes`. A `replace*` is a compare-and-set on updatedAt
+// (null = the row must not exist) and answers whether it won.
+const won = async (write: () => Promise<void>): Promise<boolean> => {
+  try {
+    await write();
+    return true;
+  } catch (err) {
+    if (err instanceof ConditionFailedError) return false;
+    throw err;
+  }
+};
+
+// A row under `fuel#d#<day>#`: an entry (`e#<id>`), the meta row (`m`) or the steps row (`s`).
+function dayOf(items: Item[], rows: Map<string, FuelDayRows>): void {
+  for (const it of items) {
+    const m = /^fuel#d#(\d{4}-\d{2}-\d{2})#(e#|m$|s$)/.exec(it.SK);
+    if (!m) continue;
+    const d = m[1]!;
+    const r = rows.get(d) ?? { day: d, entries: [], meta: null, steps: null };
+    rows.set(d, r);
+    if (m[2] === 'e#') r.entries.push(toEntity<FoodEntry>(it));
+    else if (m[2] === 'm') r.meta = toEntity<FoodDay>(it);
+    else r.steps = toEntity<StepsDay>(it);
+  }
+}
+
+export class DynamoFuelStore implements FuelStore {
+  constructor(
+    private readonly doc: DocClient,
+    private readonly writes: Writes,
+    private readonly userId: string,
+  ) {}
+
+  private p() {
+    return pk(this.userId);
+  }
+
+  async dayRows(day: string, consistent?: boolean): Promise<FuelDayRows> {
+    const items = await this.doc.query(this.p(), sk.fuelDay(day), { consistent });
+    const rows = new Map<string, FuelDayRows>();
+    dayOf(items, rows);
+    return rows.get(day) ?? { day, entries: [], meta: null, steps: null };
+  }
+  async rangeRows(from: string, to: string, consistent?: boolean): Promise<FuelDayRows[]> {
+    const items = await this.doc.query(this.p(), sk.fuelDaysPrefix(), {
+      consistent,
+      from: sk.fuelDay(from),
+      to: `${sk.fuelDay(to)}${SK_END}`,
+    });
+    const rows = new Map<string, FuelDayRows>();
+    dayOf(items, rows);
+    return [...rows.values()].sort((a, b) => a.day.localeCompare(b.day));
+  }
+  async foods(consistent?: boolean): Promise<Food[]> {
+    return (await this.doc.query(this.p(), sk.fuelFoodPrefix(), { consistent })).map((i) =>
+      toEntity<Food>(i),
+    );
+  }
+  async targets(consistent?: boolean): Promise<NutritionTargets[]> {
+    return (await this.doc.query(this.p(), sk.fuelTargetPrefix(), { consistent })).map((i) =>
+      toEntity<NutritionTargets>(i),
+    );
+  }
+  async profile(consistent?: boolean): Promise<NutritionProfile | null> {
+    const it = await this.doc.get(this.p(), sk.fuelProfile(), { consistent });
+    return it ? toEntity<NutritionProfile>(it) : null;
+  }
+  // One bounded read over the lookback, never the whole `flux#` history (a Home load makes it).
+  async lastFluxDay(onOrBefore: string, earliest: string): Promise<string | null> {
+    const items = await this.doc.query(this.p(), sk.fluxAllPrefix(), {
+      from: `flux#${earliest}#`,
+      to: `flux#${onOrBefore}#${SK_END}`,
+    });
+    let last: string | null = null;
+    for (const it of items) {
+      const f = toEntity<FluxSet>(it);
+      if (f.deletedAt === null && (last === null || f.day > last)) last = f.day;
+    }
+    return last;
+  }
+
+  putEntryIfAbsent(e: FoodEntry) {
+    return won(() =>
+      this.writes.putIf(entityItem(this.userId, sk.fuelEntry(e.day, e.id), e), null),
+    );
+  }
+  replaceEntry(e: FoodEntry, expectedUpdatedAt: number) {
+    return won(() =>
+      this.writes.putIf(entityItem(this.userId, sk.fuelEntry(e.day, e.id), e), expectedUpdatedAt),
+    );
+  }
+  replaceMeta(day: string, next: FoodDay, expectedUpdatedAt: number | null) {
+    return won(() =>
+      this.writes.putIf(entityItem(this.userId, sk.fuelMeta(day), next), expectedUpdatedAt),
+    );
+  }
+  // max(stored, posted) under a compare-and-set, so a late or retried post never lowers the day.
+  async raiseSteps(day: string, steps: number, now: number): Promise<PostedSteps> {
+    for (let i = 0; i < 4; i++) {
+      const it = await this.doc.get(this.p(), sk.fuelSteps(day), { consistent: true });
+      const cur = it ? toEntity<StepsDay>(it) : null;
+      if (cur && cur.steps !== null && cur.steps >= steps) return { ...cur, steps: cur.steps };
+      const next: PostedSteps = { day, steps, updatedAt: Math.max(now, (cur?.updatedAt ?? 0) + 1) };
+      if (
+        await won(() =>
+          this.writes.putIf(
+            entityItem(this.userId, sk.fuelSteps(day), next),
+            cur?.updatedAt ?? null,
+          ),
+        )
+      )
+        return next;
+    }
+    throw new Error('The steps changed under this write — try again');
+  }
+  async setSteps(day: string, steps: number | null, now: number): Promise<void> {
+    await this.writes.put(entityItem(this.userId, sk.fuelSteps(day), { day, steps, updatedAt: now }));
+  }
+  replaceFood(f: Food, expectedUpdatedAt: number | null) {
+    return won(() =>
+      this.writes.putIf(entityItem(this.userId, sk.fuelFood(f.id), f), expectedUpdatedAt),
+    );
+  }
+  putTargetsIfAbsent(t: NutritionTargets) {
+    return won(() =>
+      this.writes.putIf(entityItem(this.userId, sk.fuelTarget(t.effectiveFrom, t.id), t), null),
+    );
+  }
+  replaceTargets(t: NutritionTargets, expectedUpdatedAt: number) {
+    return won(() =>
+      this.writes.putIf(
+        entityItem(this.userId, sk.fuelTarget(t.effectiveFrom, t.id), t),
+        expectedUpdatedAt,
+      ),
+    );
+  }
+  async putProfile(p: NutritionProfile): Promise<void> {
+    await this.writes.put(entityItem(this.userId, sk.fuelProfile(), p));
+  }
+  async all(): Promise<FuelExport> {
+    const [days, foods, targets, profile] = await Promise.all([
+      this.doc.query(this.p(), sk.fuelDaysPrefix()),
+      this.foods(),
+      this.targets(),
+      this.profile(),
+    ]);
+    const rows = new Map<string, FuelDayRows>();
+    dayOf(days, rows);
+    const r = [...rows.values()];
+    return {
+      foods,
+      foodEntries: r.flatMap((x) => x.entries),
+      foodDays: r.flatMap((x) => (x.meta ? [x.meta] : [])),
+      stepsDays: r.flatMap((x) => (x.steps ? [x.steps] : [])),
+      nutritionTargets: targets,
+      nutritionProfile: profile,
+    };
+  }
+}

@@ -321,6 +321,7 @@ import {
   newScopedToken,
   recordCaptureTask,
   reserveCapture,
+  reserveUse,
   sha256Hex,
   usesToday,
 } from './auth/scopedToken';
@@ -358,6 +359,27 @@ import type { CatalogStore } from './catalog/store';
 import type { CatalogImportInput, CatalogStatus } from '@aperture/shared';
 import type { AnthropicGateway } from './anthropic/gateway';
 import { isThrottle } from './rpc/failure';
+import { FuelEngine, STEPS_DAILY_CAP } from '@aperture/shared';
+import type {
+  Food,
+  FoodDayPatch,
+  FoodEntryPatch,
+  FoodInput,
+  FoodSearch,
+  FuelDaySummary,
+  FuelDayView,
+  FuelImportChunk,
+  FuelImportResult,
+  FuelWarning,
+  FuelWriteResult,
+  LogFoodInput,
+  NutritionProfile,
+  NutritionTargets,
+  ParseFoodResult,
+  ProfileInput,
+  PostedSteps,
+  TargetsInput,
+} from '@aperture/shared';
 import { SITTING_DRAFT_TIMEOUT_MS, sittingDraftData } from './anthropic/sittingReviewPrompt';
 
 export interface BackendOptions {
@@ -518,6 +540,7 @@ export class BackendClient implements ApiClient {
   private readonly presigner: Presigner;
   private readonly objects: ObjectStore;
   private readonly finance: FinanceService;
+  private readonly fuel: FuelEngine;
   private readonly sessions: SessionService;
   private readonly pulses: PulseService;
   private readonly anthropic: AnthropicGateway;
@@ -560,6 +583,14 @@ export class BackendClient implements ApiClient {
       plaid: opts.plaid ?? noopPlaid(),
       invoker: opts.financeInvoker ?? noopInvoker(),
       settings: () => this.ensureSettings(),
+    });
+    // Fuel's rules live once in the shared engine (packages/shared/src/fuel/engine.ts); this supplies the table.
+    this.fuel = new FuelEngine(repo.fuelStore(), {
+      now: this.now,
+      newId: this.ulid,
+      userId: this.userId,
+      timeZone: USER_TIME_ZONE,
+      dayStartHour: async () => (await this.ensureSettings()).dayStartHour,
     });
     this.sessions = new SessionService({ repo, now: this.now, base: () => this.base() });
     this.pulses = new PulseService({
@@ -3790,8 +3821,77 @@ export class BackendClient implements ApiClient {
       fluxSets: inRange(await this.repo.listAllFluxSets()),
       ...(await this.finance.exportCollections()),
       gcalSyncStates: await this.repo.listGcalSyncStates(),
+      ...(await this.fuel.exportAll()),
       settings: await this.ensureSettings(),
     };
+  }
+
+  // --- Fuel (the shared engine) ---
+  // The Shortcut's steps post (index.ts → /api/steps), not an RPC method: checked, then counted on the
+  // token's row (STEPS_DAILY_CAP), then the day's total raised.
+  stepsForToken(day: unknown, steps: unknown, auth: ScopedAuth): Promise<PostedSteps> {
+    if (auth.userId !== this.userId) throw new Error('Unauthorized: token is for another user');
+    return this.fuel.recordSteps(day, steps, () =>
+      reserveUse(this.scopedTokens, auth, this.now(), STEPS_DAILY_CAP),
+    );
+  }
+  getFuelDay(input?: { day?: string; stats?: boolean }): Promise<FuelDayView> {
+    return this.fuel.getFuelDay(input);
+  }
+  listFuelDays(range: DateRange): Promise<FuelDaySummary[]> {
+    return this.fuel.listFuelDays(range);
+  }
+  logFood(input: LogFoodInput): Promise<FuelWriteResult> {
+    return this.fuel.logFood(input);
+  }
+  updateFoodEntry(day: string, id: string, patch: FoodEntryPatch): Promise<FuelWriteResult> {
+    return this.fuel.updateFoodEntry(day, id, patch);
+  }
+  deleteFoodEntry(day: string, id: string): Promise<FuelWriteResult> {
+    return this.fuel.deleteFoodEntry(day, id);
+  }
+  setFoodDay(day: string, patch: FoodDayPatch): Promise<FuelWriteResult> {
+    return this.fuel.setFoodDay(day, patch);
+  }
+  searchFoods(q?: FoodSearch): Promise<Food[]> {
+    return this.fuel.searchFoods(q);
+  }
+  async upsertFood(
+    input: FoodInput,
+  ): Promise<{ food: Food; created: boolean; warnings: FuelWarning[] }> {
+    const { food, created, warnings } = await this.fuel.upsertFood(input);
+    return { food, created, warnings };
+  }
+  deleteFood(id: string): Promise<void> {
+    return this.fuel.deleteFood(id);
+  }
+  listUsuals(): Promise<Food[]> {
+    return this.fuel.listUsuals();
+  }
+  parseFood(text: string): Promise<ParseFoodResult> {
+    return this.fuel.parseFood(text);
+  }
+  getNutritionTargets(
+    day?: string,
+  ): Promise<{ live: NutritionTargets | null; versions: NutritionTargets[] }> {
+    return this.fuel.getNutritionTargets(day);
+  }
+  setNutritionTargets(
+    input: TargetsInput & { id?: string },
+  ): Promise<{ targets: NutritionTargets; created: boolean }> {
+    return this.fuel.setNutritionTargets(input);
+  }
+  deleteNutritionTargets(id: string): Promise<void> {
+    return this.fuel.deleteNutritionTargets(id);
+  }
+  getNutritionProfile(): Promise<NutritionProfile> {
+    return this.fuel.getNutritionProfile();
+  }
+  setNutritionProfile(input: ProfileInput): Promise<NutritionProfile> {
+    return this.fuel.setNutritionProfile(input);
+  }
+  importFuel(chunk: FuelImportChunk): Promise<FuelImportResult> {
+    return this.fuel.importFuel(chunk);
   }
 
   // --- Finances (finance/service.ts) ---

@@ -9,6 +9,7 @@ exports[`kinds never carry an id > skKind over every sort-key builder 1`] = `
   "fin",
   "flux",
   "fluxnote",
+  "fuel",
   "gcal",
   "habit",
   "hcheck",
