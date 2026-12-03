@@ -93,12 +93,9 @@ describe('create_series / list_series', () => {
     });
     expect(other).toEqual([]);
     const tool = TOOLS.find((t) => t.name === 'create_series');
-    const ruleSchema = (
-      tool?.inputSchema.properties as Record<
-        string,
-        { properties: Record<string, { enum?: string[] }> }
-      >
-    ).rule;
+    const { rule: ruleSchema } = tool?.inputSchema.properties as {
+      rule: { properties: { kind: { enum: string[] }; day: unknown } };
+    };
     expect(ruleSchema.properties.kind.enum).toContain('monthly');
     expect(ruleSchema.properties.day).toMatchObject({ type: 'integer', minimum: 1, maximum: 31 });
   });
