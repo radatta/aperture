@@ -20,12 +20,16 @@ import {
   FUEL_VIA,
   fuelEntryId,
   fuelFoodId,
+  fuelActivityId,
+  fuelBodyId,
   fuelMetaId,
   fuelProfileId,
   fuelTargetsId,
   type ApiClient,
+  type DevActivity,
   type DevFood,
   type DevFuelDay,
+  type DevWeighIn,
   type DevTargets,
   type DevCategory,
   type DevFinanceRule,
@@ -139,6 +143,8 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
     targets: new Set<string>(),
     notes: new Map<string, string>(),
     allergens: [] as string[],
+    activities: new Set<string>(), // `day:id`
+    weighed: new Set<string>(), // days with a weigh-in (or a check-in: one body row a day here)
     removed: [] as string[],
   };
   const unused = async (): Promise<never> => {
@@ -158,6 +164,15 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
     note: fuel.notes.get(day) ?? '',
     hunger: null,
     steps: { count: null, target: null },
+    body: {
+      weighIn: fuel.weighed.has(day)
+        ? { day, kg: 74, context: '', deletedAt: null }
+        : (null as DevWeighIn | null),
+      checkin: null,
+      activities: [...fuel.activities]
+        .filter((k) => k.startsWith(`${day}:`))
+        .map((k) => ({ id: k.slice(day.length + 1) }) as DevActivity),
+    },
   });
   // The fixture bank's rows and the run's rules: cleanup clears a bucket / a link / a mark, deletes a rule.
   const finance = {
@@ -460,6 +475,7 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
         allergenNotes: '',
         dietNotes: '',
       }),
+      listWeights: unused,
       getPushStatus: async () => ({
         configured: true,
         vapidPublicKey: 'B',
@@ -666,6 +682,20 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
       stepsRaw: unused,
       recordFuelDay: () => undefined,
       recordFuelProfile: () => undefined,
+      recordFuelBody: () => undefined,
+      setCheckin: unused,
+      setWeighIn: unused,
+      logActivity: unused,
+      updateActivity: unused,
+      deleteActivity: async (id) => {
+        fuel.removed.push(id);
+        fuel.activities.delete(id.split(':').slice(1).join(':'));
+        return { view: fuelView(id.split(':')[1]!), created: [], warnings: [] };
+      },
+      clearFuelBody: async (id) => {
+        fuel.removed.push(id);
+        fuel.weighed.delete(id.slice(id.lastIndexOf(':') + 1));
+      },
       deleteFoodEntry: async (id) => {
         fuel.removed.push(id);
         fuel.entries.delete(id.split(':').slice(1).join(':'));
@@ -1973,6 +2003,12 @@ describe('runPipeline', () => {
       x.fuel.targets.add('T1');
       x.fuel.notes.set('2026-01-05', 'synthetic');
       x.fuel.allergens = ['allergen_x'];
+      x.fuel.activities.add('2026-01-05:A1');
+      x.fuel.activities.add('2026-01-05:THEIRS_A'); // the user's own: never recorded
+      x.fuel.weighed.add('2026-01-06');
+      x.fuel.weighed.add('2026-01-07'); // the user's own day: never recorded
+      rec(fuelActivityId('2026-01-05', 'A1'));
+      rec(fuelBodyId('run1', '2026-01-06'));
       rec(fuelEntryId('2026-01-05', 'E1'));
       rec(fuelFoodId('F1'));
       rec(fuelTargetsId('T1'));
@@ -1982,6 +2018,8 @@ describe('runPipeline', () => {
     const r = await runPipeline(deps(w, [sc], ledger));
     expect(w.fuel.removed.sort()).toEqual(
       [
+        'fuel-activity:2026-01-05:A1',
+        'fuel-body:run1:2026-01-06',
         'fuel-entry:2026-01-05:E1',
         'fuel-food:F1',
         'fuel-meta:run1:2026-01-05',
@@ -1992,6 +2030,8 @@ describe('runPipeline', () => {
     expect([...w.fuel.entries]).toEqual(['2026-01-05:THEIRS']);
     expect([w.fuel.foods.size, w.fuel.targets.size, w.fuel.notes.size]).toEqual([0, 0, 0]);
     expect(w.fuel.allergens).toEqual([]);
+    expect([...w.fuel.activities]).toEqual(['2026-01-05:THEIRS_A']);
+    expect([...w.fuel.weighed]).toEqual(['2026-01-07']);
     expect(w.deleted).toEqual([]); // never through the task methods
     expect(r.status).toBe('PASS');
   });

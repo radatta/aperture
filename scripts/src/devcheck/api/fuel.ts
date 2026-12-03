@@ -2,12 +2,16 @@
 // steps route (docs/areas/fuel). Every row a write makes is ledgered from the answer's `created` list — never
 // read back off a day view — under a kind-prefixed id (core.ts FUEL_VIA): an entry with its day, a food, a
 // targets version. A day's flags/note/steps and the profile have no id: `fuel-meta:<run>:<day>` and
-// `fuel-profile:<run>` are recorded before the first write that touches them, and cleanup blanks them.
+// `fuel-profile:<run>` are recorded before the first write that touches them, and cleanup blanks them. The body
+// rows likewise: an activity from `created` (`fuel-activity:<day>:<id>`), a day's check-in and weigh-in
+// recorded first (`fuel-body:<run>:<day>`) and emptied at cleanup.
 import { AUTH_HEADER, assertDevOrigin, targetOrigin } from '../config';
 import { pendingIds } from '../ledger';
 import {
   bffError,
   FUEL_VIA,
+  fuelActivityId,
+  fuelBodyId,
   fuelEntryId,
   fuelFoodId,
   fuelMetaId,
@@ -49,7 +53,51 @@ export interface DevFuelDay {
   note: string;
   hunger: number | null;
   steps: { count: number | null; target: number | null };
+  body?: DevBodyDay; // absent from an older Lambda
 }
+// The body block (shared bodyTypes.ts): the fields the scenario and cleanup read.
+export interface DevWeighIn {
+  day: string;
+  kg: number;
+  context: string;
+  deletedAt: number | null;
+}
+export interface DevActivity {
+  id: string;
+  day: string;
+  kind: string;
+  minutes: number;
+  neckOk: boolean | null;
+  note: string;
+  deletedAt: number | null;
+}
+export interface DevCheckin {
+  day: string;
+  sleepHours: number | null;
+  sleepQuality: number | null;
+  energy: number | null;
+  neckPain: number | null;
+  stomach: string | null;
+  mood: number | null;
+  note: string;
+}
+export interface DevBodyDay {
+  weighIn: DevWeighIn | null;
+  checkin: DevCheckin | null;
+  activities: DevActivity[];
+}
+export interface DevWeightSeries {
+  from: string;
+  to: string;
+  points: { day: string; kg: number; trend: number }[];
+  latest: { day: string; kg: number } | null;
+  trend: number | null;
+  ratePerWeek: number | null;
+}
+export type DevWeighInWrite = DevFuelWrite & {
+  replaced: DevWeighIn | null;
+  weights: DevWeightSeries;
+};
 // One day of listFuelDays (shared FuelDaySummary): status is null with no target.
 export interface DevFuelDaySummary {
   day: string;
@@ -85,6 +133,7 @@ export interface DevNutritionProfile {
   allergens: string[];
   allergenNotes: string;
   dietNotes: string;
+  activityNote?: string; // absent from an older Lambda
 }
 export interface DevFuelImportResult {
   foods: { created: number; updated: number; unchanged: number; deletedEarlier: number };
@@ -102,12 +151,30 @@ export function isCalendarDay(s: string): boolean {
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === s;
 }
 
-export const BLANK_FUEL_PROFILE = { allergens: [], allergenNotes: '', dietNotes: '' } as const;
+export const BLANK_FUEL_PROFILE = {
+  allergens: [],
+  allergenNotes: '',
+  dietNotes: '',
+  activityNote: '',
+} as const;
+// Every check-in field cleared: the row stays, all null, and reads as none.
+export const BLANK_CHECKIN = {
+  sleepHours: null,
+  sleepQuality: null,
+  energy: null,
+  neckPain: null,
+  stomach: null,
+  mood: null,
+  note: null,
+} as const;
 export const BLANK_FUEL_DAY = { partial: null, note: '', hunger: null, steps: null } as const;
 
 // The ledger ids one answer's `created` names — the recorder (UI) and the API/MCP wrappers share these.
 export const ledgerIdsOfWrite = (r: { view: { day: string }; created: string[] }): string[] =>
   r.created.map((id) => fuelEntryId(r.view.day, id));
+// A body write's `created` names activities.
+export const ledgerIdsOfActivity = (r: { view: { day: string }; created: string[] }): string[] =>
+  r.created.map((id) => fuelActivityId(r.view.day, id));
 export const ledgerIdsOfImport = (r: Pick<DevFuelImportResult, 'created'>): string[] => [
   ...r.created.foods.map(fuelFoodId),
   ...r.created.targets.map(fuelTargetsId),
@@ -126,6 +193,7 @@ export function fuelReads(c: Core) {
     getNutritionTargets: () =>
       call<{ live: DevTargets | null; versions: DevTargets[] }>('getNutritionTargets', []),
     getNutritionProfile: () => call<DevNutritionProfile>('getNutritionProfile', []),
+    listWeights: (from: string, to: string) => call<DevWeightSeries>('listWeights', [{ from, to }]),
   };
   return reads;
 }
@@ -222,6 +290,40 @@ export function fuelWrites(c: Core) {
     blankFuelProfile: async (ledgerId: string) => {
       assertLedger(ledgerId, 'fuelProfile');
       await call<DevNutritionProfile>('setNutritionProfile', [BLANK_FUEL_PROFILE]);
+    },
+    // The body rows (docs/areas/fuel/body.md). A day's check-in and weigh-in are recorded first and emptied at
+    // cleanup; an activity is ledgered from the answer's `created`. Every write names its day: an omitted one is
+    // the server's today, which the recorded id couldn't name.
+    recordFuelBody: (day: string) => recordOnce(fuelBodyId(run, day), `fuel body ${day}`),
+    setCheckin: async (day: string, patch: Record<string, unknown>) => {
+      writes.recordFuelBody(day);
+      return call<DevFuelWrite>('setCheckin', [day, patch]);
+    },
+    setWeighIn: async (day: string, input: Record<string, unknown> | null) => {
+      writes.recordFuelBody(day);
+      return call<DevWeighInWrite>('setWeighIn', [day, input]);
+    },
+    clearFuelBody: async (ledgerId: string) => {
+      assertLedger(ledgerId, 'fuelBody');
+      const { day } = fuelRowOf(ledgerId);
+      await call<DevFuelWrite>('setCheckin', [day, BLANK_CHECKIN]);
+      await call<DevWeighInWrite>('setWeighIn', [day, null]);
+    },
+    logActivity: (input: Record<string, unknown> & { day: string }) =>
+      making(
+        `fuel activity ${input.day}`,
+        () => call<DevFuelWrite>('logActivity', [input]),
+        ledgerIdsOfActivity,
+      ),
+    updateActivity: async (ledgerId: string, patch: Record<string, unknown>) => {
+      assertLedger(ledgerId, 'fuelActivity');
+      const { day, id } = fuelRowOf(ledgerId);
+      return call<DevFuelWrite>('updateActivity', [day, id, patch]);
+    },
+    deleteActivity: async (ledgerId: string) => {
+      assertLedger(ledgerId, 'fuelActivity');
+      const { day, id } = fuelRowOf(ledgerId);
+      return call<DevFuelWrite>('deleteActivity', [day, id]);
     },
     // One chunk; a dry run writes nothing and records nothing. Every day a chunk's days or entries touch is
     // recorded first: a seed sets day flags and notes, which have no id.

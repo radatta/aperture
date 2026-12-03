@@ -33,6 +33,7 @@ import {
   harnessPushEndpoint,
   harnessPushId,
   isHarnessPushId,
+  BLANK_CHECKIN,
   createApiClient,
   financeRowOf,
   isGone,
@@ -166,6 +167,48 @@ describe('createApiClient', () => {
     expect(ledger.entries.slice(before).filter((e) => e.op === 'created')).toEqual([]);
   });
 
+  it('Fuel body: a day is recorded before its write, an activity from `created`; cleanup names recorded ids', async () => {
+    const ledger = memLedger();
+    const view = { view: { day: '2026-01-05' }, created: [], warnings: [] };
+    const answers: Record<string, unknown> = {
+      setCheckin: view,
+      setWeighIn: { ...view, replaced: null, weights: {} },
+      logActivity: { ...view, created: ['A1'] },
+      deleteActivity: view,
+    };
+    const fetch = vi.fn<FetchLike>(async (url) =>
+      reply(200, answers[url.split('/').pop()!] ?? null),
+    );
+    const api = createApiClient({ fetch, token: () => 't', ledger, run: 'r1' });
+    await api.writes.setCheckin('2026-01-05', { energy: 3 });
+    await api.writes.setWeighIn('2026-01-05', { kg: 74 }); // the same day: recorded once
+    await api.writes.logActivity({ day: '2026-01-05', kind: 'walk', minutes: 30 });
+    expect(ledger.entries.filter((e) => e.op === 'created').map((e) => e.id)).toEqual([
+      'fuel-body:r1:2026-01-05',
+      'fuel-activity:2026-01-05:A1',
+    ]);
+    await api.writes.deleteActivity('fuel-activity:2026-01-05:A1');
+    expect(JSON.parse(fetch.mock.lastCall![1].body as string)).toEqual({
+      args: ['2026-01-05', 'A1'],
+    });
+    await expect(api.writes.deleteActivity('fuel-activity:2026-01-05:THEIRS')).rejects.toThrow(
+      /ledger never recorded/,
+    );
+    await expect(api.writes.clearFuelBody('fuel-body:r1:2026-01-09')).rejects.toThrow(
+      /ledger never recorded/,
+    );
+    const calls = fetch.mock.calls.length;
+    await api.writes.clearFuelBody('fuel-body:r1:2026-01-05');
+    expect(
+      fetch.mock.calls
+        .slice(calls)
+        .map((c) => [c[0].split('/').pop(), JSON.parse(c[1].body as string).args]),
+    ).toEqual([
+      ['setCheckin', ['2026-01-05', BLANK_CHECKIN]],
+      ['setWeighIn', ['2026-01-05', null]],
+    ]);
+  });
+
   it('exposes exactly the declared reads and writes', () => {
     const api = createApiClient({
       fetch: vi.fn(),
@@ -226,6 +269,7 @@ describe('createApiClient', () => {
       'listStories',
       'listTasks',
       'listUsuals',
+      'listWeights',
       'parseTask',
       'placeDigestRaw',
       'probePresigned',
@@ -240,6 +284,7 @@ describe('createApiClient', () => {
       'checkHabit',
       'clearCoachFloor',
       'clearCoachFocus',
+      'clearFuelBody',
       'clearFuelDay',
       'createAttachment',
       'createLogEntry',
@@ -248,6 +293,7 @@ describe('createApiClient', () => {
       'createStory',
       'createTask',
       'createTaskExpectingRefusal',
+      'deleteActivity',
       'deleteAttachment',
       'deleteCategory',
       'deleteCoachAttempt',
@@ -270,6 +316,7 @@ describe('createApiClient', () => {
       'lcSittingStart',
       'linkFinanceRefund',
       'linkLeetcodeRoll',
+      'logActivity',
       'logCoachAttempts',
       'logFood',
       'mintScopedToken',
@@ -282,6 +329,7 @@ describe('createApiClient', () => {
       'recordFinanceRuleIntent',
       'recordFinanceSplit',
       'recordFluxSet',
+      'recordFuelBody',
       'recordFuelDay',
       'recordFuelProfile',
       'recordPlaceTokenMint',
@@ -301,6 +349,7 @@ describe('createApiClient', () => {
       'rpcRaw',
       'sendTestPush',
       'setCategoryArea',
+      'setCheckin',
       'setCoachFloor',
       'setCoachFocus',
       'setDayCapacity',
@@ -317,6 +366,7 @@ describe('createApiClient', () => {
       'setTaskActual',
       'setTaskDue',
       'setTaskEstimate',
+      'setWeighIn',
       'startCatalogImport',
       'startCoachPick',
       'startSession',
@@ -332,6 +382,7 @@ describe('createApiClient', () => {
       'unsetFinanceBucket',
       'unsetFinanceSplit',
       'unsubscribePush',
+      'updateActivity',
       'updateFoodEntry',
       'updateLogEntry',
       'updateSettings',

@@ -1,9 +1,16 @@
 import { Link } from 'react-router';
-import { toGoText } from '@aperture/shared';
+import { bodyOf, hhmmOfEpoch, toGoText } from '@aperture/shared';
 import type { FuelDayView } from '@aperture/shared';
 import { LoadError } from '../../components/LoadError';
 import { Text } from '../../components/Text';
-import { useFuelDay } from '../../data/hooks/useFuel';
+import { useSetCheckin } from '../../data/hooks/useBody';
+import { useFuelDay, useSetFoodDay } from '../../data/hooks/useFuel';
+import { useSettings } from '../../data/hooks/useSettings';
+import { useNow } from '../../lib/useNow';
+import { CheckinForm } from '../../modules/fuel/CheckinForm';
+import { PartialAsk } from '../../modules/fuel/PartialAsk';
+import { StatusPill } from '../../modules/fuel/StatusPill';
+import { showPartialAsk } from '../../modules/fuel/nightRules';
 import { CardLink, HomeCard } from './HomeCard';
 
 const n = (x: number) => Math.round(x).toLocaleString('en-US');
@@ -29,7 +36,8 @@ const fluxText = (v: FuelDayView) =>
 
 // Fuel on the home. Day and night: a compact card (cal and protein against target, steps, days since Flux).
 // Morning is at its element cap (PRODUCT §3), so there it is one line in FinanceGlance's posture.
-// A failed read says so — never a confident "0 cal".
+// A failed read says so — never a confident "0 cal". Night adds the day's status pill, the partial ask and the
+// check-in, inside this one card (the night home keeps its card count).
 export function FuelCard({ today, mode }: { today: string; mode: 'morning' | 'day' | 'night' }) {
   const q = useFuelDay(today);
   const v = q.data;
@@ -86,8 +94,35 @@ export function FuelCard({ today, mode }: { today: string; mode: 'morning' | 'da
           <Text size="sm" tone="muted" tabular>
             {[proteinText(v), stepsText(v), fluxText(v)].filter(Boolean).join(' · ')}
           </Text>
+          {mode === 'night' && <NightFuel key={today} view={v} />}
         </div>
       )}
     </HomeCard>
+  );
+}
+
+// Keyed by the day, so a rollover never carries a failed tap's Retry or a draft onto the next day.
+function NightFuel({ view }: { view: FuelDayView }) {
+  const { data: settings } = useSettings();
+  const now = useNow();
+  const setCheckin = useSetCheckin(view.day);
+  const setDay = useSetFoodDay(view.day);
+  const ask = showPartialAsk({
+    today: view.today,
+    partialFlag: view.partial.flag,
+    totalCal: view.totals.cal,
+    hhmm: hhmmOfEpoch(now),
+    dayStartHour: settings?.dayStartHour ?? 4,
+  });
+  return (
+    <div className="mt-2 flex flex-col gap-3">
+      {view.status && (
+        <div>
+          <StatusPill status={view.status} />
+        </div>
+      )}
+      {ask && <PartialAsk onAnswer={(partial) => setDay.mutateAsync({ partial })} />}
+      <CheckinForm checkin={bodyOf(view).checkin} onPatch={(p) => setCheckin.mutateAsync(p)} />
+    </div>
   );
 }

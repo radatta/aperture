@@ -424,10 +424,10 @@ spawned for it — the series id is their record, [tasks/recurring](../areas/tas
 at cleanup; the row itself is the fixture's and stays. The LeetCode coach's: an attempt (`coach:attempt`, its id from
 the answer, deleted), and, with no id of their own, a slot change (`coach-slot:<run>:<day>:<slug>`, restored), the
 floor (`coach-floor:<run>:<day>`, turned off) and the focus override (`coach-focus:<run>`, cleared) — each recorded
-before its call; a past day's slot change or floor reads as gone. Fuel's five kinds are told apart by id prefix, not `via`
+before its call; a past day's slot change or floor reads as gone. Fuel's seven kinds are told apart by id prefix, not `via`
 (`ledgerKind`): an entry (`fuel-entry:<day>:<id>`), a food (`fuel-food:<id>`) and a targets version
-(`fuel-targets:<id>`), each from its answer's `created` and deleted; and, with no id of their own, a day's flag,
-note and steps (`fuel-meta:<run>:<day>`) and the profile (`fuel-profile:<run>`), recorded before the first write
+(`fuel-targets:<id>`) and a body activity (`fuel-activity:<day>:<id>`), each from its answer's `created` and deleted; and, with no id of their own, a day's flag,
+note and steps (`fuel-meta:<run>:<day>`), a day's check-in and weigh-in (`fuel-body:<run>:<day>`) and the profile (`fuel-profile:<run>`), recorded before the first write
 and blanked at cleanup — an overwrite, not a delete, so dev's TTL never removes those rows (a few a run;
 negligible). `lc-coach-ai` records `coach-focus:<run>` before every `startCoachPick` that could move the focus (an AI pick may; a start with the setting off can't); the day row's pick itself isn't ledgered — it can't be
 deleted or redone (one a day, coach.md → _The AI pick_). `lc-catalog`'s import (`startCatalogImport`, `import_catalog`) isn't ledgered either: the catalog is stage-wide public metadata, not the test user's data, and stays for the next run, which reuses it (coach.md → _The full LeetCode catalog_). Its model spend is the stage's $0.25 stop (coach.md). Its catalog steps are slow tier: they run on `--feature lc-catalog` or when the catalog's own code moves (the scenario's `slowPaths`). Its `mcp-model` row lives a few runs per slot: dev's capped catalog (300) leaves at most 300 problems to the model, 50 a kick, and the slot's $0.25 stop never resets on its own; after that the row reads _Needs you_ with the reason, and the model path is proven off dev (`lambdas/src/catalog/import.test.ts`) and by the prod import's own status. The MCP hook
