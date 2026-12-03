@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { bodyOf } from '@aperture/shared/fuel-body';
-import type { BodyCheckin, CheckinPatch } from '@aperture/shared/fuel-body';
+import { bodyOf } from '@aperture/shared';
+import type { BodyCheckin, CheckinPatch } from '@aperture/shared';
 import { CheckinForm } from './CheckinForm';
 
 const group = (name: string) => screen.getByRole('radiogroup', { name });

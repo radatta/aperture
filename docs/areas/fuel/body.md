@@ -104,28 +104,23 @@ are static, and each one says the same things:
 - kg to one decimal, with pounds converted first;
 - "on an error, read the day before retrying".
 
-## 5. Wiring (pending fuel-core's review)
+## 5. Wiring
 
-This lane is stacked on `fuel-core`, and it adds only new files until that branch's review settles. Until
-then, three things stand in for the final wiring:
+The body rows are part of Fuel, not a module beside it:
 
-- the body engine (`BodyEngine` over a `BodyStore` port, with `MemoryBodyStore`) runs on its own;
-- the app and the Lambda import it from the temporary subpath `@aperture/shared/fuel-body`;
-- the MCP tools cast their method names.
-
-The wiring:
-
-- `FuelEngine` composes `body` and delegates the 7 methods;
-- `FuelStore` and the DynamoDB store learn the three row kinds;
-- `api.ts`, `rpc.ts` and `argSpecs` take the methods;
-- the stub's day-set includes the body days;
-- `contractTests` runs `bodyContract` on both clients;
-- `tools.ts` spreads `BODY_TOOLS`, and `get_day` gains `body`;
+- `FuelEngine` composes a `BodyEngine` (over the `BodyStore` port, which `FuelStore` extends) and delegates
+  the 6 methods; the two share the store, the clock and the strong-read flag, and every Fuel day view carries
+  `body`;
+- the DynamoDB store keeps the three row kinds under the day's prefix: `fuel#d#<day>#w` (the weigh-in),
+  `#c` (the check-in) and `#a#<id>` (an activity); the food reads skip them, and the reverse;
+- `api.ts`, `rpc.ts` and `argSpecs` take the methods; the check-in patch passes unknown keys through, so the
+  engine names the field on both clients alike;
+- `contractTests` runs `bodyContract` on both clients, and the export carries `weighIns`, `bodyActivities`
+  and `bodyCheckins`;
+- `tools.ts` spreads `BODY_TOOLS`, and `get_fuel_day` and `get_day` carry `body`;
 - the Home card's night state mounts the form and the ask, keyed by the day (`key={day}`), so a rollover
   never carries a failed tap's Retry or the draft onto the next day;
-- the dev check's ledger learns the body kinds;
-- `docs/index.md`, `docs/arch/TECH.md` and `docs/areas/mcp/index.md` get their entries;
-- the subpath folds into `fuel/index.ts`.
+- the dev check's ledger knows the body kinds.
 
 ## 6. Tests
 

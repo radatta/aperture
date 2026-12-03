@@ -1,6 +1,9 @@
 // The in-memory FuelStore: the stub's storage (its tables persist with the rest of the stub's store) and the
 // engine's unit tests. Reads hand back copies, as the Lambda's JSON does, so nothing outside edits a row.
-import type { FuelDayRows, FuelExport, FuelStore } from './engine';
+import type { FoodExport, FuelDayRows, FuelStore } from './engine';
+import { emptyBodyTables, MemoryBodyStore } from './bodyMemoryStore';
+import type { BodyTables } from './bodyMemoryStore';
+import type { Activity, BodyCheckin, WeighIn } from './bodyTypes';
 import type {
   Food,
   FoodDay,
@@ -11,7 +14,7 @@ import type {
   StepsDay,
 } from './types';
 
-export interface FuelTables {
+export interface FuelTables extends BodyTables {
   foods: Food[];
   foodEntries: FoodEntry[];
   foodDays: FoodDay[];
@@ -27,16 +30,43 @@ export const emptyFuelTables = (): FuelTables => ({
   stepsDays: [],
   nutritionTargets: [],
   nutritionProfile: null,
+  ...emptyBodyTables(),
 });
 
 const copy = <T>(x: T): T => structuredClone(x);
 
 export class MemoryFuelStore implements FuelStore {
+  // The body rows live in the same tables; their store (bodyMemoryStore.ts) does the work.
+  private readonly body: MemoryBodyStore;
   constructor(
     private readonly t: () => FuelTables,
     private readonly commit: () => void = () => {},
     private readonly fluxDays: () => { day: string; deletedAt: number | null }[] = () => [],
-  ) {}
+  ) {
+    this.body = new MemoryBodyStore(t, commit);
+  }
+
+  bodyRows(day: string) {
+    return this.body.bodyRows(day);
+  }
+  weighIns(from: string, to: string) {
+    return this.body.weighIns(from, to);
+  }
+  replaceCheckin(day: string, next: BodyCheckin, expectedUpdatedAt: number | null) {
+    return this.body.replaceCheckin(day, next, expectedUpdatedAt);
+  }
+  replaceWeighIn(day: string, next: WeighIn, expectedUpdatedAt: number | null) {
+    return this.body.replaceWeighIn(day, next, expectedUpdatedAt);
+  }
+  putActivityIfAbsent(a: Activity) {
+    return this.body.putActivityIfAbsent(a);
+  }
+  replaceActivity(a: Activity, expectedUpdatedAt: number) {
+    return this.body.replaceActivity(a, expectedUpdatedAt);
+  }
+  bodyAll() {
+    return this.body.bodyAll();
+  }
 
   private rows(day: string): FuelDayRows {
     const t = this.t();
@@ -142,7 +172,7 @@ export class MemoryFuelStore implements FuelStore {
     this.t().nutritionProfile = copy(p);
     this.commit();
   }
-  async all(): Promise<FuelExport> {
+  async all(): Promise<FoodExport> {
     const t = this.t();
     return copy({
       foods: t.foods,

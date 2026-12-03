@@ -4,7 +4,7 @@
 plus steps. Claude logs over MCP and the app logs by quick add, a usuals chip or an entry's sheet. Settings ›
 Fuel holds the targets versions, the food rules (allergen tags and notes), the importer and the steps
 Shortcut's health token. It was built on `fuel-core` in 2026-12. Phase 1 is this doc; the night check-in,
-weigh-ins and history charts are later lanes (_Room for later_).
+weigh-ins and activities are [body.md](body.md), and history charts a later lane (_Room for later_).
 
 **Energy is "cal" in every label, never "kcal". Amounts are stored metric (g, ml).** A food day is the app day:
 `dayKeyInZone` with the `dayStartHour` setting, so an entry at 01:30 lands on the day before.

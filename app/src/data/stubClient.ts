@@ -383,6 +383,13 @@ import {
   type FoodInput,
   type FoodSearch,
   type FuelImportChunk,
+  type Activity,
+  type ActivityInput,
+  type ActivityPatch,
+  type BodyCheckin,
+  type CheckinPatch,
+  type WeighIn,
+  type WeighInInput,
   type LogFoodInput,
   type NutritionProfile,
   type NutritionTargets,
@@ -502,6 +509,10 @@ export interface Store {
   stepsDays: StepsDay[];
   nutritionTargets: NutritionTargets[];
   nutritionProfile: NutritionProfile | null;
+  // Fuel's body rows (bodyMemoryStore.ts), in the same tables.
+  weighIns: WeighIn[];
+  bodyActivities: Activity[];
+  bodyCheckins: BodyCheckin[];
   settings: Settings | null;
 }
 
@@ -3632,6 +3643,24 @@ class StubClient implements ApiClient {
   }
   importFuel(chunk: FuelImportChunk) {
     return this.fuel.importFuel(chunk);
+  }
+  setCheckin(day: string | null | undefined, patch: CheckinPatch) {
+    return this.fuel.setCheckin(day, patch);
+  }
+  setWeighIn(day: string | null | undefined, input: WeighInInput | null) {
+    return this.fuel.setWeighIn(day, input);
+  }
+  listWeights(range: DateRange) {
+    return this.fuel.listWeights(range);
+  }
+  logActivity(input: ActivityInput) {
+    return this.fuel.logActivity(input);
+  }
+  updateActivity(day: string, id: string, patch: ActivityPatch) {
+    return this.fuel.updateActivity(day, id, patch);
+  }
+  deleteActivity(day: string, id: string) {
+    return this.fuel.deleteActivity(day, id);
   }
 
   // Enumerated, not spread. The spread silently tracked whatever Store happened to hold — which hid

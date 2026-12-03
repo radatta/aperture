@@ -4,13 +4,13 @@
 import type { BaseEntity } from '../types';
 import type { FuelDayView, FuelLoggedBy, FuelWarning } from './types';
 
-export type ActivityKind = 'walk' | 'light_gym' | 'sport' | 'other';
-export type ActivityIntensity = 'easy' | 'moderate';
-export type StomachFeel = 'ok' | 'off';
-export const STOMACH_FEELS: readonly StomachFeel[] = ['ok', 'off'];
-
-export const ACTIVITY_KINDS: readonly ActivityKind[] = ['walk', 'light_gym', 'sport', 'other'];
-export const ACTIVITY_INTENSITIES: readonly ActivityIntensity[] = ['easy', 'moderate'];
+// Value lists first, so the type and the runtime check share one list (as Fuel's enums do).
+export const ACTIVITY_KINDS = ['walk', 'light_gym', 'sport', 'other'] as const;
+export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
+export const ACTIVITY_INTENSITIES = ['easy', 'moderate'] as const;
+export type ActivityIntensity = (typeof ACTIVITY_INTENSITIES)[number];
+export const STOMACH_FEELS = ['ok', 'off'] as const;
+export type StomachFeel = (typeof STOMACH_FEELS)[number];
 
 // One a day: a second write replaces the first.
 export interface WeighIn {

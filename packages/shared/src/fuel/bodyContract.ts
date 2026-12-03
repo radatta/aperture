@@ -19,7 +19,7 @@ type View = { day: string; body?: BodyDayView };
 export interface BodyApi {
   getFuelDay(input?: { day?: string }): Promise<View>;
   setNutritionProfile(input: { activityNote?: string }): Promise<unknown>;
-  setCheckin(day: string | undefined, patch: CheckinPatch): Promise<BodyWriteResult<View>>;
+  setCheckin(day: string | null | undefined, patch: CheckinPatch): Promise<BodyWriteResult<View>>;
   setWeighIn(
     day: string | undefined,
     input: WeighInInput | null,

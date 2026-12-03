@@ -6,6 +6,7 @@ import {
   FUEL_MEALS,
   FUEL_PARTIAL_BELOW_CAL,
   SERVING_UNITS,
+  bodyOf,
 } from '@aperture/shared';
 import type { ApiMethod, FuelDayView } from '@aperture/shared';
 import { RpcParamError } from './types';
@@ -157,6 +158,8 @@ export function fuelDayOut(v: FuelDayView) {
     lastFluxDay: v.lastFluxDay,
     daysSinceFlux: v.daysSinceFlux,
     ...(v.stats ? { stats: v.stats } : {}),
+    // The body rows (docs/areas/fuel/body.md); an older view without one reads as empty.
+    body: bodyOf(v),
   };
 }
 const writeOut = (r: unknown) => {
@@ -168,7 +171,7 @@ export const FUEL_TOOLS: Tool[] = [
   {
     name: 'get_fuel_day',
     description: [
-      'One food day: totals against the live target, what remains (negative = over), status (hit, close, under, partial), each entry (its numbers are the portion; eaten = × fractionEaten), the note, steps, and days since the last Flux session (today only).',
+      'One food day: totals against the live target, what remains (negative = over), status (hit, close, under, partial), each entry (its numbers are the portion; eaten = × fractionEaten), the note, steps, days since the last Flux session (today only), and body: the night check-in, the weigh-in and activities (with their ids).',
       'stats: true adds 7- and 30-day averages, hit counts and the streak, ending yesterday for today.',
       RULES,
     ].join(' '),
