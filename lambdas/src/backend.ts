@@ -531,6 +531,8 @@ const REOPEN_REFUSALS = new Set([
 // The note's model budget: well inside the Lambda's 15 s with the reads in front of it (D62).
 const FLUX_NOTE_TIMEOUT_MS = 6_000;
 
+const DEFAULT_DAY_START_HOUR = 4;
+
 export class BackendClient implements ApiClient {
   private readonly userId: string;
   private readonly now: () => number;
@@ -590,7 +592,10 @@ export class BackendClient implements ApiClient {
       newId: this.ulid,
       userId: this.userId,
       timeZone: USER_TIME_ZONE,
-      dayStartHour: async () => (await this.ensureSettings()).dayStartHour,
+      // A read only, never ensureSettings' write: a steps post (a health token, no session) must not
+      // create the settings row.
+      dayStartHour: async () =>
+        (await this.repo.getSettingsRow())?.dayStartHour ?? DEFAULT_DAY_START_HOUR,
     });
     this.sessions = new SessionService({ repo, now: this.now, base: () => this.base() });
     this.pulses = new PulseService({
@@ -693,7 +698,7 @@ export class BackendClient implements ApiClient {
   private async ensureSettings(opts?: { consistent?: boolean }): Promise<Settings> {
     const def: Settings = {
       ...this.base(),
-      dayStartHour: 4,
+      dayStartHour: DEFAULT_DAY_START_HOUR,
       pomodoroWorkMin: 25,
       pomodoroBreakMin: 5,
       theme: 'auto',

@@ -18,7 +18,8 @@ const MACROS = [
 type Manual = Record<(typeof MACROS)[number][0], string>;
 const EMPTY: Manual = { cal: '', proteinG: '', fatG: '', carbsG: '' };
 
-// What the user settled for one parsed line: a pick among candidates, or typed numbers for an unknown food.
+// What the user settled for one parsed line: another pick among a low read's candidates, or typed numbers
+// for an unknown food.
 interface Fix {
   pick: string;
   manual: Manual;
@@ -26,18 +27,24 @@ interface Fix {
 
 const amountOf = (it: ParsedFoodItem) =>
   it.amountText || (it.amount != null && it.unit ? fmtAmount(it.amount, it.unit) : '');
-const known = (it: ParsedFoodItem, fix: Fix | undefined) => it.foodId ?? (fix?.pick || null);
+const known = (it: ParsedFoodItem, fix: Fix | undefined) => fix?.pick || it.foodId;
+const choosable = (it: ParsedFoodItem) =>
+  !!it.foodId && it.confidence === 'low' && it.candidates.length > 1;
 const manualOk = (m: Manual) =>
   MACROS.every(([k]) => m[k].trim() !== '' && Number.isFinite(Number(m[k])) && Number(m[k]) >= 0);
 
-function itemOf(it: ParsedFoodItem, fix: Fix | undefined): LogFoodItem {
+// The id is minted once per parse and passed in, so a retried Log sends the same ids and the engine's
+// add-only-if-new check sees the first attempt.
+function itemOf(it: ParsedFoodItem, fix: Fix | undefined, id: string): LogFoodItem {
+  const foodId = known(it, fix);
+  // A different pick with no amount words of its own takes the pick's default, not the first read's.
+  const repicked = !!foodId && foodId !== it.foodId && !it.amountText;
   const base: LogFoodItem = {
-    id: ulid(),
+    id,
     ...(it.amountText && { amountText: it.amountText }),
     fractionEaten: it.fractionEaten,
-    ...(it.amount != null && it.unit != null && { amount: it.amount, unit: it.unit }),
+    ...(!repicked && it.amount != null && it.unit != null && { amount: it.amount, unit: it.unit }),
   };
-  const foodId = known(it, fix);
   // A low read (a unit taken across, a pick among several) stays low on the entry.
   if (foodId) return { ...base, foodId, ...(it.confidence === 'low' && { confidence: 'low' }) };
   const m = fix!.manual;
@@ -68,6 +75,7 @@ export function QuickAdd({
   const [text, setText] = useState('');
   const [parsedFor, setParsedFor] = useState<string | null>(null);
   const [items, setItems] = useState<ParsedFoodItem[]>([]);
+  const [ids, setIds] = useState<string[]>([]);
   const [fixes, setFixes] = useState<Record<number, Fix>>({});
   const [error, setError] = useState<string | null>(null);
 
@@ -82,6 +90,7 @@ export function QuickAdd({
     parse.mutate(text, {
       onSuccess: (r) => {
         setItems(r.items);
+        setIds(r.items.map(() => ulid()));
         setFixes({});
         setParsedFor(text);
       },
@@ -93,15 +102,16 @@ export function QuickAdd({
     if (!fresh) return check();
     if (unresolved.length > 0)
       return setError(
-        `${unresolved.map((it) => `“${it.name}”`).join(', ')} ${unresolved.length === 1 ? 'isn’t' : 'aren’t'} in your library — pick a match or add the numbers.`,
+        `${unresolved.map((it) => `“${it.name}”`).join(', ')} ${unresolved.length === 1 ? 'isn’t' : 'aren’t'} in your library — add its numbers.`,
       );
     setError(null);
     log.mutate(
-      { day, items: items.map((it, i) => itemOf(it, fixes[i])) },
+      { day, items: items.map((it, i) => itemOf(it, fixes[i], ids[i]!)) },
       {
         onSuccess: (r) => {
           setText('');
           setItems([]);
+          setIds([]);
           setParsedFor(null);
           onLogged(r.warnings);
         },
@@ -127,7 +137,10 @@ export function QuickAdd({
             label="Quick add"
             placeholder="Food and amount: 150 g, 2 servings, half"
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              setError(null);
+            }}
             autoComplete="off"
           />
         </div>
@@ -165,7 +178,7 @@ function ParsedRow({
   const low = it.confidence === 'low';
   if (it.foodId)
     return (
-      <li className="flex flex-col">
+      <li className="flex flex-col gap-1">
         <div className="flex items-baseline justify-between gap-2">
           <Text size="sm">
             {low && (
@@ -192,6 +205,17 @@ function ParsedRow({
             {it.assumptions.join('; ')}
           </Text>
         )}
+        {choosable(it) && (
+          <Select
+            label="Did you mean"
+            value={fix?.pick || it.foodId}
+            onChange={(e) => onFix({ pick: e.target.value })}
+            options={it.candidates.map((c) => ({
+              value: c.id,
+              label: c.brand ? `${c.name} (${c.brand})` : c.name,
+            }))}
+          />
+        )}
       </li>
     );
   return (
@@ -200,35 +224,19 @@ function ParsedRow({
         <span className="mr-1 inline-block align-[-2px] text-gold">
           <WarningIcon size={13} />
         </span>
-        “{it.text}” — not in your library
+        “{it.name}” — not in your library
       </Text>
-      {it.candidates.length > 0 && (
-        <Select
-          label="Did you mean"
-          value={fix?.pick ?? ''}
-          onChange={(e) => onFix({ pick: e.target.value })}
-          placeholder="Pick a match…"
-          options={it.candidates.map((c) => ({
-            value: c.id,
-            label: c.brand ? `${c.name} (${c.brand})` : c.name,
-          }))}
-        />
-      )}
-      {!fix?.pick && (
-        <div className="grid grid-cols-4 gap-2">
-          {MACROS.map(([k, label]) => (
-            <Field
-              key={k}
-              label={label}
-              inputMode="decimal"
-              value={fix?.manual[k] ?? ''}
-              onChange={(e) =>
-                onFix({ manual: { ...(fix?.manual ?? EMPTY), [k]: e.target.value } })
-              }
-            />
-          ))}
-        </div>
-      )}
+      <div className="grid grid-cols-4 gap-2">
+        {MACROS.map(([k, label]) => (
+          <Field
+            key={k}
+            label={label}
+            inputMode="decimal"
+            value={fix?.manual[k] ?? ''}
+            onChange={(e) => onFix({ manual: { ...(fix?.manual ?? EMPTY), [k]: e.target.value } })}
+          />
+        ))}
+      </div>
     </li>
   );
 }

@@ -2,7 +2,9 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 import {
   DAY_REMINDER_TIME,
+  FUEL_LOG_SINCE,
   FUEL_NUDGE_TIMES,
+  FUEL_PROTEIN_SHORT_G,
   RITUAL_TIMES,
   fmtClock12,
   PUSH_NO_DEVICE_ERROR,
@@ -73,12 +75,12 @@ const KINDS: { key: ReminderSettingKey; label: string; hint: string }[] = [
   {
     key: 'nudgeFuelLog',
     label: `Log food at ${fmtClock12(FUEL_NUDGE_TIMES.fuelLog)}`,
-    hint: 'When nothing is logged since 2 PM.',
+    hint: `When nothing is logged since ${fmtClock12(FUEL_LOG_SINCE)}.`,
   },
   {
     key: 'nudgeFuelProtein',
     label: `Protein at ${fmtClock12(FUEL_NUDGE_TIMES.fuelProtein)}`,
-    hint: 'When protein is 30 g or more short of target.',
+    hint: `When protein is ${FUEL_PROTEIN_SHORT_G} g or more short of target.`,
   },
 ];
 

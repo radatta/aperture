@@ -1,4 +1,4 @@
-import { FUEL_LIMITS } from '@aperture/shared';
+import { FUEL_LIMITS, FUEL_PARTIAL_BELOW_CAL } from '@aperture/shared';
 import type { ApiMethod, FuelDayView } from '@aperture/shared';
 import { RpcParamError } from './types';
 import type { JsonSchema, Tool, ToolContext } from './types';
@@ -323,7 +323,7 @@ export const FUEL_TOOLS: Tool[] = [
   {
     name: 'set_food_day',
     description: [
-      "Sets the day's own facts: partial (true = not everything was logged, false = complete, null = the automatic rule: under 1,000 cal is partial), note, hunger (1 to 5, null clears), steps (a number sets it, null clears).",
+      `Sets the day's own facts: partial (true = not everything was logged, false = complete, null = the automatic rule: under ${FUEL_PARTIAL_BELOW_CAL.toLocaleString('en-US')} cal is partial), note, hunger (1 to 5, null clears), steps (a number sets it, null clears).`,
       'A partial day is left out of averages and streaks.',
       WRITE,
     ].join(' '),

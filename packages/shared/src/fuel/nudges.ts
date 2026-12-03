@@ -1,4 +1,5 @@
 import type { FuelNudgeKind } from '../reminders';
+import { fmtClock12 } from '../dates';
 import { dayTotals, targetsOn } from './calc';
 import type { FoodDay, FoodEntry, NutritionTargets } from './types';
 
@@ -27,7 +28,9 @@ export function fuelNudgeCopy(
     if (live.some((e) => (e.eatenAt ?? 0) >= x.since || e.createdAt >= x.since)) return null;
     return {
       title: 'Log food',
-      body: live.length ? 'Nothing logged since 2 PM' : 'Nothing logged today',
+      body: live.length
+        ? `Nothing logged since ${fmtClock12(FUEL_LOG_SINCE)}`
+        : 'Nothing logged today',
     };
   }
   // Protein: only on a day with something logged and not marked partial by the user, short by

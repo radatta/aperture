@@ -30,16 +30,23 @@ export function UsualsChips({
   const [error, setError] = useState<string | null>(null);
   const timer = useRef<number | null>(null);
   const longPressed = useRef(false);
+  // The id of a log that failed: a retry of the same add reuses it, so a write whose answer was lost
+  // isn't stored twice. Cleared once a log lands.
+  const pending = useRef<{ key: string; id: string } | null>(null);
 
   const add = (f: Food, amount?: number) => {
     setError(null);
+    const key = `${day}|${f.id}|${amount ?? ''}`;
+    if (pending.current?.key !== key) pending.current = { key, id: ulid() };
+    const { id } = pending.current;
     log.mutate(
       {
         day,
-        items: [{ id: ulid(), foodId: f.id, ...(amount != null && { amount, unit: unitOf(f) }) }],
+        items: [{ id, foodId: f.id, ...(amount != null && { amount, unit: unitOf(f) }) }],
       },
       {
         onSuccess: (r) => {
+          if (pending.current?.id === id) pending.current = null;
           setAsking(null);
           onLogged(r.warnings);
         },
@@ -73,11 +80,14 @@ export function UsualsChips({
             <button
               type="button"
               className="select-none rounded-full border border-line bg-panel px-3 py-1.5 text-sm text-ink transition [-webkit-touch-callout:none] hover:border-line-strong"
-              onPointerDown={() => {
+              onPointerDown={(e) => {
                 longPressed.current = false;
                 clear();
+                const chip = e.currentTarget;
                 timer.current = window.setTimeout(() => {
                   longPressed.current = true;
+                  // A touch doesn't focus a button; focus the chip so closing the sheet returns to it.
+                  chip.focus();
                   setAsking(f);
                 }, LONG_PRESS_MS);
               }}

@@ -159,6 +159,11 @@ describe('createApiClient', () => {
     expect(JSON.parse(fetch.mock.lastCall![1].body as string).args[0]).toBe('2026-01-07');
     await api.writes.stepsRaw('aph_x', { date: '2026-01-08', steps: 5 });
     expect(ledger.entries.at(-1)).toMatchObject({ op: 'created', id: 'fuel-meta:r1:2026-01-08' });
+    // A date that isn't a calendar day is refused before any write; ledgered, cleanup could never read it back.
+    const before = ledger.entries.length;
+    for (const date of ['2026-13-40', '2026-02-30', '2026-1-5'])
+      await api.writes.stepsRaw('aph_x', { date, steps: 5 });
+    expect(ledger.entries.slice(before).filter((e) => e.op === 'created')).toEqual([]);
   });
 
   it('exposes exactly the declared reads and writes', () => {

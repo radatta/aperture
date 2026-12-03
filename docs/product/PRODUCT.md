@@ -83,7 +83,7 @@ _Amended 2026-10-12:_ Task mode parses natural language with Claude Haiku ([quic
 4. Habits due today
 5. One-line intent (optional, non-scored)
 
-Plus, once a bank is connected, a single **finance line** (budget left · N to sort) — a line, not an element (see 4b).
+Plus, once a bank is connected, a single **finance line** (budget left · N to sort) — a line, not an element (see 4b). And a **Fuel line** — the day's targets and the days since Flux — a line too, for the same cap.
 
 ### ⚙️ Daytime — do + capture (light now, growing)
 
@@ -100,7 +100,7 @@ Plus, once a bank is connected, a single **finance line** (budget left · N to s
 3. Habits check — mark today's
 4. One reflection prompt — single rotating question, non-cringe, fully skippable
 
-Plus the **finance line** only while charges wait to be sorted ("N charges to sort", see 4b), and a **Flux line** only on a day with Flux sets ("Flux · 2 sets rotation, 1 upper trap", linking to its History — [flux](../areas/flux/index.md) D51). Lines, not elements.
+Plus a **Fuel card** — cal and protein against target, steps, days since Flux (see 4b) — and the **finance line** only while charges wait to be sorted ("N charges to sort", see 4b), and a **Flux line** only on a day with Flux sets ("Flux · 2 sets rotation, 1 upper trap", linking to its History — [flux](../areas/flux/index.md) D51). Lines, not elements.
 
 ### Deliberately kept off the daily home
 
@@ -143,6 +143,7 @@ Plus the **finance line** only while charges wait to be sorted ("N charges to so
   - _Sittings_ — one go at one problem: the browser extension's Start clears LeetCode's editor and starts its timer, everything LeetCode sends is captured raw, and the rep is marked Done in Aperture. There's no authoring here. The headline is **whether the first submit was accepted** — the same estimate-vs-reality move as calibration, applied to problem-solving — and a sitting is a **LeetCode Roll rep**. **No streaks, and a wrong answer is never red.** Full design: **[recruiting/](../areas/recruiting/index.md)**.
   - _Stories_ — a **behavioral story bank**: ~8–12 STAR stories tagged by competency. The one place the app is structured-at-entry, on purpose — a story is a slowly-tightened artifact you reuse across interviews, not a fleeting capture. Full design: **[recruiting/story-bank.md](../areas/recruiting/story-bank.md)**.
   - Deliberately off the daily home; it's a review surface, not a ritual one.
+- **Fuel** _(v2)_ — food and steps against versioned daily targets, for one plain question a day: was the day's food enough, and enough protein? Logging is a typed line or a usual's chip in the app, or Claude through MCP; the library holds foods, combos and usuals, and the food rules warn (never refuse) on an allergen. A day is hit, close, under or partial; steps come from an iPhone Shortcut. Two evening nudges, each with a toggle. Not a dock tab: Home's card (daytime and night) and line (morning) open it. **[fuel/](../areas/fuel/index.md)**.
 - **Finances** _(v2)_ — where the money went this billing period. A bank syncs in (Plaid) and every
   charge gets sorted into **Covered · Budget · I pay**; only Budget counts against the per-period
   budget. Money out that isn't spending (a transfer to an outside account, a cash withdrawal) goes to **Not
@@ -205,5 +206,5 @@ Pointers only; each `areas/` doc owns its design and decision log. The whole map
 - **Tasks** — [due dates + times](../areas/tasks/due-dates.md) · [parent + parts](../areas/tasks/parts.md) and [split](../areas/tasks/split.md) · [recurring cadences](../areas/tasks/recurring.md) · [lenses](../areas/tasks/lenses.md) (Today · Week · Backlog · Done) · the [task editor](../areas/tasks/task-editor.md) · [notes](../areas/tasks/notes.md) · [attachments](../areas/tasks/attachments.md) · [reflection](../areas/tasks/reflection.md) · [life areas](../areas/tasks/areas.md) · [calibration integrity](../areas/calibration/integrity.md).
 - **Capture** — [quick add](../areas/tasks/quick-add.md) (Claude Sonnet parse) · [bulk add](../areas/tasks/bulk-add.md) · [private log entries](../areas/log/index.md).
 - **Out in the world** — [places](../areas/tasks/places.md) (errand lists + an iPhone Shortcut) · [reminders](../areas/tasks/reminders.md) (Web Push) · [Google Calendar](../areas/calendar/index.md), two-way.
-- **Modules** — [Finances](../areas/finances/index.md) · [Flux](../areas/flux/index.md) · [Recruiting](../areas/recruiting/index.md) (LeetCode sittings + the Safari extension, the [story bank](../areas/recruiting/story-bank.md)).
+- **Modules** — [Fuel](../areas/fuel/index.md) · [Finances](../areas/finances/index.md) · [Flux](../areas/flux/index.md) · [Recruiting](../areas/recruiting/index.md) (LeetCode sittings + the Safari extension, the [story bank](../areas/recruiting/story-bank.md)).
 - **Reach** — the [MCP connector](../areas/mcp/index.md): Claude Code and claude.ai read and write Aperture, with voice capture and a Raycast hotkey.

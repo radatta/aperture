@@ -162,15 +162,19 @@ function profileOf(v: unknown): ProfileInput | null {
   const allergens = Array.isArray(p.allergens)
     ? (p.allergens as unknown[]).filter((a): a is string => typeof a === 'string')
     : undefined;
-  return {
-    heightCm: num(p.heightCm ?? p.height_cm),
-    birthYear: num(p.birthYear ?? p.birth_year),
-    sex: str(p.sex),
-    ...(allergens ? { allergens } : {}),
-    allergenNotes: str(p.allergenNotes ?? p.allergen_notes) ?? '',
-    dietNotes: str(p.dietNotes ?? p.diet_notes) ?? '',
-    activityNote: str(p.activityNote ?? p.activity_note) ?? '',
-  };
+  // Only the fields the file carries: an import never blanks what the user set since.
+  const out: ProfileInput = {};
+  const has = (a: string, b: string) => p[a] !== undefined || p[b] !== undefined;
+  if (has('heightCm', 'height_cm')) out.heightCm = num(p.heightCm ?? p.height_cm);
+  if (has('birthYear', 'birth_year')) out.birthYear = num(p.birthYear ?? p.birth_year);
+  if (p.sex !== undefined) out.sex = str(p.sex);
+  if (allergens) out.allergens = allergens;
+  if (has('allergenNotes', 'allergen_notes'))
+    out.allergenNotes = str(p.allergenNotes ?? p.allergen_notes) ?? '';
+  if (has('dietNotes', 'diet_notes')) out.dietNotes = str(p.dietNotes ?? p.diet_notes) ?? '';
+  if (has('activityNote', 'activity_note'))
+    out.activityNote = str(p.activityNote ?? p.activity_note) ?? '';
+  return out;
 }
 
 export function parseFuelImport(text: string): ParsedFuelImport {

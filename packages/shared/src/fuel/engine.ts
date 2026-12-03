@@ -18,6 +18,8 @@ import {
 import {
   allergenWarnings,
   checkDay,
+  checkEatenAt,
+  checkEnum,
   checkFoodInput,
   checkLogItem,
   checkSteps,
@@ -210,8 +212,38 @@ export function newFoodRow(
   };
 }
 
+// An import chunk's library and profile, read once and kept current; stale after a lost compare-and-set.
+interface FoodCache {
+  foods: Food[];
+  profile: NutritionProfile;
+  stale: boolean;
+}
+type WriteFoodOut = {
+  food: Food | null; // null only when deletedEarlier
+  created: boolean;
+  changed: boolean;
+  deletedEarlier: boolean;
+  warnings: FuelWarning[];
+};
+
+// A targets input checked against the version live on its start day; `same` when setting it would write nothing.
+function planTargets(all: NutritionTargets[], input: TargetsInput) {
+  const cur = targetsOn(all, input.effectiveFrom ?? '');
+  const m = checkTargetsInput(input, cur);
+  const steps = input.steps !== undefined ? input.steps : (cur?.steps ?? null);
+  const same =
+    !!cur &&
+    cur.effectiveFrom === input.effectiveFrom &&
+    cur.cal === m.cal &&
+    cur.proteinG === m.proteinG &&
+    cur.fatG === m.fatG &&
+    cur.carbsG === m.carbsG &&
+    cur.steps === steps;
+  return { cur, m, steps, same };
+}
+
 // A meta row with something in it; a cleared one (all empty) reads as none.
-const metaSet = (m: FoodDay | null): m is FoodDay =>
+const metaSet = (m: FoodDay | null): boolean =>
   !!m && (m.partial !== null || !!m.note || m.hunger !== null);
 
 export class FuelEngine {
@@ -287,7 +319,7 @@ export class FuelEngine {
       steps: {
         count: rows.steps?.steps ?? null,
         target: t?.steps ?? null,
-        updatedAt: rows.steps?.updatedAt ?? null,
+        updatedAt: rows.steps?.steps != null ? rows.steps.updatedAt : null,
       },
       lastFluxDay,
       daysSinceFlux: lastFluxDay ? daysBetween(lastFluxDay, day) : null,
@@ -371,6 +403,10 @@ export class FuelEngine {
     if (!Array.isArray(items) || items.length === 0) throw new Error('Give at least one item');
     if (items.length > FUEL_LIMITS.itemsPerLog)
       throw new Error(`At most ${FUEL_LIMITS.itemsPerLog} items per call`);
+    checkEnum('loggedBy', input.loggedBy);
+    const now = this.ctx.now();
+    // Before the day is derived: an eatenAt in seconds would otherwise file the food on a 1970 day.
+    for (const it of items) checkEatenAt(it?.eatenAt, now);
     const dsh = await this.ctx.dayStartHour();
     const first = items[0]!.eatenAt;
     const day =
@@ -383,7 +419,6 @@ export class FuelEngine {
     const existing = live(rows.entries);
     if (existing.length + items.length > FUEL_LIMITS.entriesPerDay)
       throw new Error(`At most ${FUEL_LIMITS.entriesPerDay} entries a day`);
-    const now = this.ctx.now();
     let seq = rows.entries.reduce((m, e) => Math.max(m, e.seq + 1), 0);
     // Validate the whole batch before the first write.
     const planned: FoodEntry[] = [];
@@ -391,8 +426,6 @@ export class FuelEngine {
     for (const raw of items) {
       const it = { ...raw };
       if (it.id != null && !isUlid(it.id)) throw new Error(`Invalid entry id "${it.id}"`);
-      if (it.eatenAt != null && !(Number.isFinite(it.eatenAt) && it.eatenAt > 0))
-        throw new Error('Invalid eatenAt');
       const hasMacros =
         it.cal != null && it.proteinG != null && it.fatG != null && it.carbsG != null;
       let matched = false;
@@ -428,6 +461,12 @@ export class FuelEngine {
         amount = s.amount;
         unit = s.unit;
         scaledLow = s.low; // an assumed amount or a unit read across (ml as g) lowers the entry
+        // The raw item was checked before scaling; the scaled numbers get the same cap.
+        for (const k of ['cal', 'proteinG', 'fatG', 'carbsG'] as const)
+          if (!(macros[k] <= FUEL_LIMITS.macroMax))
+            throw new Error(
+              `${food.name}: ${k} at that amount is over ${FUEL_LIMITS.macroMax}; check the amount`,
+            );
       }
       const name = ((!matched && it.name?.trim()) || food?.name || '').slice(0, FUEL_LIMITS.name);
       const tags = it.allergens ?? food?.allergens ?? null;
@@ -455,7 +494,9 @@ export class FuelEngine {
         note: it.note ?? '',
         allergens: tags,
       };
-      if (!raw.id) {
+      // A retry that re-sends its ids lands on the same rows (add only if new), so only an id new to the day
+      // can be a double log; the app always sends ids, so "no id" alone can't be the test.
+      if (!rows.entries.some((x) => x.id === entry.id)) {
         const dup = existing.find(
           (e) =>
             normText(e.name) === normText(entry.name) &&
@@ -489,6 +530,11 @@ export class FuelEngine {
   async updateFoodEntry(day: string, id: string, patch: FoodEntryPatch): Promise<FuelWriteResult> {
     this.strong = true;
     const warnings: FuelWarning[] = [];
+    checkEatenAt(patch.eatenAt, this.ctx.now());
+    // An edit to any macro is the user's own number: an amount change alongside it doesn't rescale over it.
+    const macroPatched = (['cal', 'proteinG', 'fatG', 'carbsG'] as const).some(
+      (k) => patch[k] !== undefined,
+    );
     await cas(async () => {
       const cur = await this.liveEntry(day, id);
       const next: FoodEntry = { ...cur };
@@ -510,9 +556,7 @@ export class FuelEngine {
         if (patch[k] !== undefined) (next as unknown as Record<string, unknown>)[k] = patch[k];
       if (
         patch.rescale ||
-        ((patch.amount !== undefined || patch.unit !== undefined) &&
-          cur.foodId &&
-          patch.cal === undefined)
+        ((patch.amount !== undefined || patch.unit !== undefined) && cur.foodId && !macroPatched)
       ) {
         const f = cur.foodId
           ? resolveFoods(live(await this.store.foods(this.strong))).find((x) => x.id === cur.foodId)
@@ -527,6 +571,13 @@ export class FuelEngine {
         } else if (patch.rescale)
           warnings.push({ kind: 'note', text: 'The library food is gone: the snapshot was kept' });
       }
+      // The amount words always follow a new amount. Macros follow it only by the rescale above: a free-text
+      // entry, a gone food or a patched macro keeps the numbers the user gave.
+      if (
+        (patch.amount !== undefined || patch.unit !== undefined) &&
+        patch.amountText === undefined
+      )
+        next.amountText = next.amount != null && next.unit ? fmtAmount(next.amount, next.unit) : '';
       checkLogItem({
         ...next,
         foodId: next.foodId ?? undefined,
@@ -589,7 +640,12 @@ export class FuelEngine {
           return true;
         return this.store.replaceMeta(day, next, cur?.updatedAt ?? null);
       }, 'The day');
-    if (steps !== undefined) await this.store.setSteps(day, steps, this.ctx.now());
+    if (steps !== undefined) {
+      // Clearing a day that has no count writes nothing (as the meta path does).
+      const had =
+        steps !== null || (await this.store.dayRows(day, this.strong)).steps?.steps != null;
+      if (had) await this.store.setSteps(day, steps, this.ctx.now());
+    }
     return this.result(day, [], []);
   }
 
@@ -625,25 +681,41 @@ export class FuelEngine {
   ): Promise<{ food: Food; created: boolean; warnings: FuelWarning[] }> {
     this.strong = true;
     checkFoodInput(input);
-    return this.writeFood(input, false);
+    const r = await this.writeFood(input, false);
+    return { food: r.food!, created: r.created, warnings: r.warnings };
   }
 
+  // `cache` (an import chunk's) holds the library and profile read once for the whole chunk; a lost write
+  // marks it stale and the retry re-reads the library.
   private async writeFood(
     input: FoodInput,
     fromImport: boolean,
     dryRun = false,
-  ): Promise<{ food: Food; created: boolean; changed: boolean; warnings: FuelWarning[] }> {
-    let out!: { food: Food; created: boolean; changed: boolean; warnings: FuelWarning[] };
+    cache?: FoodCache,
+  ): Promise<WriteFoodOut> {
+    let out!: WriteFoodOut;
     await cas(async () => {
-      const all = await this.store.foods(this.strong);
+      if (cache?.stale) {
+        cache.foods = await this.store.foods(this.strong);
+        cache.stale = false;
+      }
+      const all = cache ? cache.foods : await this.store.foods(this.strong);
       const liveFoods = live(all);
+      const key = foodKey(input.name, input.brand ?? null);
       const cur = input.id
         ? all.find((f) => f.id === input.id)
-        : liveFoods.find(
-            (f) => foodKey(f.name, f.brand) === foodKey(input.name, input.brand ?? null),
-          );
+        : liveFoods.find((f) => foodKey(f.name, f.brand) === key);
       if (input.id && (!cur || cur.deletedAt != null))
         throw new Error(`No food ${input.id} in the library`);
+      // An import never brings back a food the user deleted.
+      if (
+        !cur &&
+        fromImport &&
+        all.some((f) => f.deletedAt != null && foodKey(f.name, f.brand) === key)
+      ) {
+        out = { food: null, created: false, changed: false, deletedEarlier: true, warnings: [] };
+        return true;
+      }
       if (input.components?.length) {
         if (input.components.some((c) => c.foodId === cur?.id))
           throw new Error('A combo cannot contain itself');
@@ -654,7 +726,21 @@ export class FuelEngine {
         }
       }
       const now = this.ctx.now();
-      const profile = (await this.store.profile(this.strong)) ?? EMPTY_PROFILE;
+      const profile = cache
+        ? cache.profile
+        : ((await this.store.profile(this.strong)) ?? EMPTY_PROFILE);
+      const write = async (f: Food, expected: number | null) => {
+        if (dryRun) {
+          if (cache) cache.foods = [...cache.foods.filter((x) => x.id !== f.id), f];
+          return true;
+        }
+        const ok = await this.store.replaceFood(f, expected);
+        if (cache) {
+          if (ok) cache.foods = [...cache.foods.filter((x) => x.id !== f.id), f];
+          else cache.stale = true;
+        }
+        return ok;
+      };
       if (!cur) {
         if (liveFoods.length >= FUEL_LIMITS.foods)
           throw new Error(`The library holds at most ${FUEL_LIMITS.foods} foods`);
@@ -663,9 +749,10 @@ export class FuelEngine {
           food,
           created: true,
           changed: true,
+          deletedEarlier: false,
           warnings: allergenWarnings(food.name, food.allergens, profile.allergens, food.id),
         };
-        return dryRun ? true : this.store.replaceFood(food, null);
+        return write(food, null);
       }
       // An update writes only the fields the input carries; an import never moves the usual flags.
       const carried: Partial<Food> = {};
@@ -673,6 +760,23 @@ export class FuelEngine {
       for (const k of FOOD_INPUT_KEYS)
         if (input[k] !== undefined && !(fromImport && PROTECTED.has(k)))
           (carried as Record<string, unknown>)[k] = input[k];
+      const warnings: FuelWarning[] = [];
+      // A usual's default amount is counted in its basis's unit: an import that would change what that number
+      // means keeps the old basis and serving, and says so.
+      if (fromImport && cur.defaultAmount != null) {
+        const rebased = (['basis', 'servingSize', 'servingUnit'] as const).filter(
+          (k) => carried[k] !== undefined && carried[k] !== cur![k],
+        );
+        if (rebased.length) {
+          for (const k of rebased) delete carried[k];
+          warnings.push({
+            kind: 'note',
+            id: cur.id,
+            name: cur.name,
+            text: `${cur.name}: kept its ${rebased.join(' and ')}, since its usual amount is counted in it; edit it by hand to change`,
+          });
+        }
+      }
       if (carried.components !== undefined) {
         carried.components = carried.components?.length ? carried.components : null;
         if (carried.components) carried.basis = 'per_serving';
@@ -688,11 +792,15 @@ export class FuelEngine {
         food: next,
         created: false,
         changed,
-        warnings: allergenWarnings(next.name, next.allergens, profile.allergens, next.id),
+        deletedEarlier: false,
+        warnings: [
+          ...warnings,
+          ...allergenWarnings(next.name, next.allergens, profile.allergens, next.id),
+        ],
       };
-      if (!changed || dryRun) return true;
+      if (!changed) return true;
       next.updatedAt = Math.max(now, cur.updatedAt + 1);
-      return this.store.replaceFood(next, cur.updatedAt);
+      return write(next, cur.updatedAt);
     }, 'The food');
     return out;
   }
@@ -700,8 +808,15 @@ export class FuelEngine {
   async deleteFood(id: string): Promise<void> {
     this.strong = true;
     await cas(async () => {
-      const cur = (await this.store.foods(this.strong)).find((f) => f.id === id);
+      const all = await this.store.foods(this.strong);
+      const cur = all.find((f) => f.id === id);
       if (!cur || cur.deletedAt != null) return true;
+      // A combo counts a gone component as zero, so deleting one would quietly change the combo's numbers.
+      const combo = live(all).find((f) => f.components?.some((c) => c.foodId === id));
+      if (combo)
+        throw new Error(
+          `${cur.name} is in the combo "${combo.name}": take it out of the combo first`,
+        );
       const t = Math.max(this.ctx.now(), cur.updatedAt + 1);
       return this.store.replaceFood({ ...cur, deletedAt: t, updatedAt: t }, cur.updatedAt);
     }, 'The food');
@@ -718,20 +833,9 @@ export class FuelEngine {
       const same = all.find((t) => t.id === input.id);
       if (same) return { targets: same, created: false };
     }
-    const cur = targetsOn(all, input.effectiveFrom ?? '');
-    const m = checkTargetsInput(input, cur);
-    const steps = input.steps !== undefined ? input.steps : (cur?.steps ?? null);
+    const { cur, m, steps, same } = planTargets(all, input);
     const note = input.note ?? '';
-    if (
-      cur &&
-      cur.effectiveFrom === input.effectiveFrom &&
-      cur.cal === m.cal &&
-      cur.proteinG === m.proteinG &&
-      cur.fatG === m.fatG &&
-      cur.carbsG === m.carbsG &&
-      cur.steps === steps
-    )
-      return { targets: cur, created: false };
+    if (same) return { targets: cur!, created: false };
     const now = this.ctx.now();
     const t: NutritionTargets = {
       id: input.id ?? this.ctx.newId(),
@@ -786,7 +890,7 @@ export class FuelEngine {
       throw new Error(`At most ${FUEL_LIMITS.importRows} rows per import call`);
     const dry = !!chunk.dryRun;
     const res: FuelImportResult = {
-      foods: { created: 0, updated: 0, unchanged: 0 },
+      foods: { created: 0, updated: 0, unchanged: 0, deletedEarlier: 0 },
       entries: { created: 0, unchanged: 0, deletedEarlier: 0 },
       days: { written: 0, unchanged: 0 },
       targets: { created: 0, unchanged: 0 },
@@ -801,37 +905,71 @@ export class FuelEngine {
       if (!isUlid(e.id)) throw new Error(`Invalid entry id "${e.id}"`);
       checkLogItem({ ...e, foodId: undefined });
     }
-    for (const d of chunk.days ?? []) checkDay(d.day);
+    for (const d of chunk.days ?? []) {
+      checkDay(d.day);
+      if ((d.note ?? '').length > FUEL_LIMITS.note)
+        throw new Error(`Note over ${FUEL_LIMITS.note} characters`);
+    }
     if (chunk.profile) checkTags(chunk.profile.allergens);
+    // One read of the library and the profile for the whole chunk (a 200-row chunk must fit the BFF's
+    // timeout), kept current in memory as foods are written.
+    const cache: FoodCache = {
+      foods: chunk.foods?.length ? await this.store.foods(this.strong) : [],
+      profile: (await this.store.profile(this.strong)) ?? EMPTY_PROFILE,
+      stale: false,
+    };
     if (chunk.profile) {
-      if (!dry) await this.setNutritionProfile(chunk.profile);
+      if (!dry) cache.profile = await this.setNutritionProfile(chunk.profile);
       res.profile = 'written';
     }
     for (const f of chunk.foods ?? []) {
-      const r = await this.writeFood({ ...f, id: undefined }, true, dry);
-      if (r.created) {
+      const r = await this.writeFood({ ...f, id: undefined }, true, dry, cache);
+      if (r.deletedEarlier) res.foods.deletedEarlier++;
+      else if (r.created) {
         res.foods.created++;
-        if (!dry) res.created.foods.push(r.food.id);
+        if (!dry) res.created.foods.push(r.food!.id);
       } else if (r.changed) res.foods.updated++;
       else res.foods.unchanged++;
       res.warnings.push(...r.warnings);
     }
-    for (const t of chunk.targets ?? []) {
-      const exists = (await this.store.targets(this.strong)).some((x) => x.id === t.id);
-      if (exists) res.targets.unchanged++;
-      else {
-        if (!dry) await this.setNutritionTargets(t);
-        res.targets.created++;
-        if (!dry) res.created.targets.push(t.id);
+    if (chunk.targets?.length) {
+      const all = await this.store.targets(this.strong);
+      const known = new Set(all.map((x) => x.id));
+      for (const t of chunk.targets) {
+        // A version already live (same day, same numbers) writes nothing: unchanged, in the check too.
+        const made = known.has(t.id)
+          ? false
+          : dry
+            ? !planTargets(all, t).same
+            : (await this.setNutritionTargets(t)).created;
+        if (!made) res.targets.unchanged++;
+        else {
+          res.targets.created++;
+          if (!dry) res.created.targets.push(t.id);
+        }
       }
     }
+    const byDay = new Map<string, FuelDayRows>();
+    const rowsOf = async (day: string) => {
+      const r = byDay.get(day) ?? (await this.store.dayRows(day, this.strong));
+      byDay.set(day, r);
+      return r;
+    };
+    const now = this.ctx.now();
     for (const d of chunk.days ?? []) {
-      const cur = (await this.store.dayRows(d.day, this.strong)).meta;
-      if (cur && cur.partial === d.partial && cur.note === d.note) res.days.unchanged++;
-      else {
-        if (!dry) await this.setFoodDay(d.day, { partial: d.partial, note: d.note });
+      // The file fills a day only while the user hasn't set it: a flag cleared or a note edited since stays.
+      const cur = (await rowsOf(d.day)).meta;
+      const next: FoodDay = {
+        day: d.day,
+        partial: d.partial ?? null,
+        note: (d.note ?? '').trim(),
+        hunger: null,
+        updatedAt: Math.max(now, (cur?.updatedAt ?? 0) + 1),
+      };
+      if (metaSet(cur) || !metaSet(next)) res.days.unchanged++;
+      else if (dry || (await this.store.replaceMeta(d.day, next, cur?.updatedAt ?? null)))
         res.days.written++;
-      }
+      else res.days.unchanged++; // another write landed first: it wins
     }
     if (chunk.entries?.length) {
       const foods = resolveFoods(live(await this.store.foods(this.strong)));
@@ -840,11 +978,8 @@ export class FuelEngine {
         const k = normText(f.name);
         byName.set(k, byName.has(k) ? null : f);
       }
-      const byDay = new Map<string, FuelDayRows>();
-      const now = this.ctx.now();
       for (const e of chunk.entries) {
-        const rows = byDay.get(e.day) ?? (await this.store.dayRows(e.day, this.strong));
-        byDay.set(e.day, rows);
+        const rows = await rowsOf(e.day);
         const prior = rows.entries.find((x) => x.id === e.id);
         if (prior) {
           if (prior.deletedAt != null) res.entries.deletedEarlier++;

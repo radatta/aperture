@@ -67,6 +67,9 @@ type ReminderSettings = Partial<Pick<Settings, ReminderSettingKey>>;
 export interface FoundCandidate extends ReminderCandidate {
   key: string;
   testId?: string;
+  // Decided with nothing to say (a Fuel nudge): its dedup row is written so later ticks in the window
+  // don't decide again, and nothing is sent.
+  skip?: boolean;
 }
 export interface SourceContext {
   repo: Repo;
@@ -79,6 +82,7 @@ export interface SourceContext {
   sent(fireAt: number, key: string): boolean; // its dedup row was there when the tick began
   // The earliest fire time a kind may still ping for: the user's reminders on, and that kind's toggle on.
   notBefore(kind: Exclude<ReminderKind, 'test'>): number;
+  log(line: string): void;
 }
 // D10: the rituals are one more source (rituals.ts) — no change to dedup, guard, send or health.
 export type CandidateSource = (ctx: SourceContext) => Promise<FoundCandidate[]>;
@@ -285,7 +289,7 @@ export async function runPushTick(
     const sent = (fireAt: number, key: string) => went.has(`${fireAt}#${key}`);
     const find = async (from: number, to: number, catchUp: boolean) => {
       const rows = await repo.remindRowsInWindow(from, to);
-      const ctx = { repo, rows, settings, now, from, to, catchUp, notBefore, sent };
+      const ctx = { repo, rows, settings, now, from, to, catchUp, notBefore, sent, log };
       return dueWins((await Promise.all(sources.map((s) => s(ctx)))).flat());
     };
     const found = await find(now - REMINDER_WINDOW_MS, now, false);
@@ -293,7 +297,8 @@ export async function runPushTick(
     // Dedup before anything leaves: a row that already exists means it went (or is going) once.
     const fresh: FoundCandidate[] = [];
     for (const c of found)
-      if (await repo.putPushSentIf({ fireAt: c.fireAt, key: c.key, sentAt: now })) fresh.push(c);
+      if ((await repo.putPushSentIf({ fireAt: c.fireAt, key: c.key, sentAt: now })) && !c.skip)
+        fresh.push(c);
     const send = new Deliverer(
       {
         repo,
@@ -311,7 +316,9 @@ export async function runPushTick(
     // later in this tick can't leave them deduped but never caught up. Only the one being queued can be: a
     // kill or a throw between its dedup write and its misses (one per device).
     if (gapFrom !== null && gapFrom < now - REMINDER_WINDOW_MS)
-      for (const c of (await find(gapFrom, now - REMINDER_WINDOW_MS - 1, true)).filter(missable))
+      for (const c of (await find(gapFrom, now - REMINDER_WINDOW_MS - 1, true)).filter(
+        (c) => missable(c) && !c.skip,
+      ))
         if (await repo.putPushSentIf({ fireAt: c.fireAt, key: c.key, sentAt: now }))
           await send.queueMisses(send.subIds(), [c], now);
     const guard = () => takeGuard(repo, now);

@@ -11,6 +11,7 @@ import type {
   PostedSteps,
   StepsDay,
 } from '@aperture/shared';
+import { backoff, CaptureBusyError } from '../auth/scopedToken';
 import { ConditionFailedError, SK_END } from './DocClient';
 import type { DocClient, Item } from './DocClient';
 import type { Writes } from './writes';
@@ -43,6 +44,8 @@ function dayOf(items: Item[], rows: Map<string, FuelDayRows>): void {
     else r.steps = toEntity<StepsDay>(it);
   }
 }
+
+const STEPS_CAS_ATTEMPTS = 4;
 
 export class DynamoFuelStore implements FuelStore {
   constructor(
@@ -115,8 +118,11 @@ export class DynamoFuelStore implements FuelStore {
     );
   }
   // max(stored, posted) under a compare-and-set, so a late or retried post never lowers the day.
+  // Only ever up, under a conditional write; a lost race backs off (scopedToken's full jitter), re-reads and
+  // tries again. Past the last try it's busy: the route answers 409 "nothing was saved" (STEPS_TEXT.busy).
   async raiseSteps(day: string, steps: number, now: number): Promise<PostedSteps> {
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < STEPS_CAS_ATTEMPTS; i++) {
+      if (i > 0) await backoff(i - 1);
       const it = await this.doc.get(this.p(), sk.fuelSteps(day), { consistent: true });
       const cur = it ? toEntity<StepsDay>(it) : null;
       if (cur && cur.steps !== null && cur.steps >= steps) return { ...cur, steps: cur.steps };
@@ -131,10 +137,12 @@ export class DynamoFuelStore implements FuelStore {
       )
         return next;
     }
-    throw new Error('The steps changed under this write — try again');
+    throw new CaptureBusyError();
   }
   async setSteps(day: string, steps: number | null, now: number): Promise<void> {
-    await this.writes.put(entityItem(this.userId, sk.fuelSteps(day), { day, steps, updatedAt: now }));
+    await this.writes.put(
+      entityItem(this.userId, sk.fuelSteps(day), { day, steps, updatedAt: now }),
+    );
   }
   replaceFood(f: Food, expectedUpdatedAt: number | null) {
     return won(() =>

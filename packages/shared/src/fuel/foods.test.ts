@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   allergenHits,
+  checkEatenAt,
   checkFoodInput,
   checkLogItem,
   checkSteps,
@@ -117,7 +118,27 @@ describe('fuel foods', () => {
       } as never),
     ).toEqual({ cal: 2100, proteinG: 1, fatG: 2, carbsG: 3 });
     expect(checkSteps('8123')).toBe(8123);
+    expect(checkSteps('8,123')).toBe(8123);
+    expect(checkSteps('8123.0')).toBe(8123);
+    expect(checkSteps(8122.6)).toBe(8123);
     expect(() => checkSteps(-1)).toThrow('steps');
-    expect(() => checkSteps('12.5')).toThrow('steps');
+    expect(() => checkSteps('12 steps')).toThrow('steps');
+    expect(() => checkSteps(Infinity)).toThrow('steps');
+    expect(() => checkSteps(200_001)).toThrow('steps');
+  });
+
+  it('refuses a value outside each enum, an eatenAt in seconds, and an unbounded amount', () => {
+    const item = { name: 'x', cal: 1, proteinG: 0, fatG: 0, carbsG: 0 };
+    expect(() => checkLogItem({ ...item, unit: 'oz' as never })).toThrow('unit must be one of');
+    expect(() => checkLogItem({ ...item, meal: 'brunch' as never })).toThrow('meal must be one of');
+    expect(() => checkLogItem({ ...item, source: 'guess' as never })).toThrow('source must be');
+    expect(() => checkLogItem({ ...item, amount: 1e300 })).toThrow('amount must be');
+    const food = { name: 'x', basis: 'per_100g' as const, cal: 1, proteinG: 0, fatG: 0, carbsG: 0 };
+    expect(() => checkFoodInput({ ...food, kind: 'snack' as never })).toThrow('kind must be');
+    expect(() => checkFoodInput({ ...food, servingUnit: 'oz' as never })).toThrow('servingUnit');
+    const now = 1_780_000_000_000;
+    expect(() => checkEatenAt(1_780_000_000, now)).toThrow('epoch milliseconds');
+    expect(() => checkEatenAt(now + 2 * 86_400_000, now)).toThrow('epoch milliseconds');
+    expect(() => checkEatenAt(now - 1000, now)).not.toThrow();
   });
 });

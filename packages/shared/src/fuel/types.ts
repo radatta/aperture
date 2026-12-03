@@ -317,7 +317,7 @@ export interface FuelImportCreated {
 }
 
 export interface FuelImportResult {
-  foods: { created: number; updated: number; unchanged: number };
+  foods: { created: number; updated: number; unchanged: number; deletedEarlier: number };
   entries: { created: number; unchanged: number; deletedEarlier: number };
   days: { written: number; unchanged: number };
   targets: { created: number; unchanged: number };
@@ -344,6 +344,7 @@ export const FUEL_LIMITS = {
   allergens: 30,
   allergenTag: 40,
   macroMax: 20_000,
+  amountMax: 100_000, // g, ml, servings or pieces in one entry
   parseText: 1000,
   searchLimit: 50,
 } as const;

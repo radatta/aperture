@@ -11,13 +11,14 @@ const STATUS: Record<NonNullable<FuelDayView['status']>, string> = {
   partial: 'Partial day',
 };
 
-// A thin meter: the share of the target eaten, capped at the bar's end; past the target it turns danger.
-function Meter({ eaten, target }: { eaten: number; target: number }) {
+// A thin meter: the share of the target eaten, capped at the bar's end. Only cal turns danger past its
+// target; a macro over target (protein most of all) isn't a miss, so its bar just stays full.
+function Meter({ eaten, target, warnOver }: { eaten: number; target: number; warnOver?: boolean }) {
   const pct = target > 0 ? eaten / target : 0;
   return (
     <div className="h-1.5 w-full overflow-hidden rounded-full bg-panel-2" aria-hidden>
       <div
-        className={cx('h-full rounded-full', pct > 1 ? 'bg-danger' : 'bg-teal')}
+        className={cx('h-full rounded-full', warnOver && pct > 1 ? 'bg-danger' : 'bg-teal')}
         style={{ width: `${Math.min(1, pct) * 100}%` }}
       />
     </div>
@@ -70,7 +71,7 @@ export function IntakeLabel({ view }: { view: FuelDayView }) {
           )}
         </div>
       </div>
-      {target && <Meter eaten={totals.cal} target={target.cal} />}
+      {target && <Meter eaten={totals.cal} target={target.cal} warnOver />}
       <ul className="flex flex-col">
         {ROWS.map(({ key, label, fmt }) => {
           const t = target?.[key] ?? null;

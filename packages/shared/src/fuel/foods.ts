@@ -236,6 +236,27 @@ export const listUsualFoods = (foods: readonly Food[]): Food[] =>
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 const macroOk = (n: unknown) => finite(n) && n >= 0 && n <= FUEL_LIMITS.macroMax;
 const CONF: readonly FuelConfidence[] = ['high', 'medium', 'low'];
+// A model can send any string: every enum field is checked against its values before it is stored or scaled.
+const ENUMS = {
+  unit: ['g', 'ml', 'serving', 'piece'],
+  meal: ['morning', 'midday', 'evening', 'night'],
+  source: ['label', 'restaurant', 'usda', 'estimate', 'import'],
+  loggedBy: ['app', 'mcp', 'import'],
+  kind: ['packaged', 'restaurant', 'homemade', 'generic', 'combo'],
+  servingUnit: ['g', 'ml'],
+} as const;
+export function checkEnum(field: keyof typeof ENUMS, v: unknown): void {
+  if (v != null && !(ENUMS[field] as readonly unknown[]).includes(v))
+    throw new Error(`${field} must be one of ${ENUMS[field].join(', ')}`);
+}
+// 2000-01-01T00:00Z in ms: an eatenAt below it is almost surely epoch seconds, which would file the food in 1970.
+const EATEN_AT_MIN = 946_684_800_000;
+const DAY_MS = 86_400_000;
+export function checkEatenAt(ms: unknown, now: number): void {
+  if (ms == null) return;
+  if (!(finite(ms) && ms >= EATEN_AT_MIN && ms <= now + DAY_MS))
+    throw new Error('eatenAt must be epoch milliseconds, after 2000 and not in the future');
+}
 
 export function checkDay(day: string): void {
   if (!isDayKey(day)) throw new Error(`Invalid day "${day}" (YYYY-MM-DD)`);
@@ -260,6 +281,9 @@ export function checkFoodInput(f: FoodInput): void {
     if (!macroOk(f[k])) throw new Error(`${k} must be a number from 0 to ${FUEL_LIMITS.macroMax}`);
   if (f.confidence != null && !CONF.includes(f.confidence))
     throw new Error('confidence must be high, medium or low');
+  checkEnum('kind', f.kind);
+  checkEnum('servingUnit', f.servingUnit);
+  checkEnum('source', f.source);
   if ((f.notes ?? '').length > FUEL_LIMITS.note)
     throw new Error(`Notes over ${FUEL_LIMITS.note} characters`);
   if (f.servingSize != null && !(finite(f.servingSize) && f.servingSize > 0))
@@ -287,8 +311,14 @@ export function checkLogItem(it: LogFoodItem): void {
     !(finite(it.fractionEaten) && it.fractionEaten > 0 && it.fractionEaten <= 1)
   )
     throw new Error('fractionEaten must be above 0 and at most 1');
-  if (it.amount != null && !(finite(it.amount) && it.amount > 0))
-    throw new Error('amount must be above 0');
+  if (
+    it.amount != null &&
+    !(finite(it.amount) && it.amount > 0 && it.amount <= FUEL_LIMITS.amountMax)
+  )
+    throw new Error(`amount must be above 0 and at most ${FUEL_LIMITS.amountMax}`);
+  checkEnum('unit', it.unit);
+  checkEnum('meal', it.meal);
+  checkEnum('source', it.source);
   for (const k of ['cal', 'proteinG', 'fatG', 'carbsG'] as const)
     if (it[k] != null && !macroOk(it[k]))
       throw new Error(`${k} must be a number from 0 to ${FUEL_LIMITS.macroMax}`);
@@ -324,8 +354,11 @@ export function checkTargetsInput(t: TargetsInput, live: NutritionTargets | null
   return m as Macros;
 }
 
+// The Shortcut may send "8,123", "8123.0" or a fractional sum: a finite count rounds, separators drop.
 export function checkSteps(steps: unknown): number {
-  const n = typeof steps === 'string' && /^\d+$/.test(steps.trim()) ? Number(steps) : steps;
+  const t = typeof steps === 'string' ? steps.trim().replace(/[,\s]/g, '') : null;
+  const raw = t !== null && /^\d+(?:\.\d+)?$/.test(t) ? Number(t) : steps;
+  const n = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : raw;
   if (!(typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= FUEL_LIMITS.stepsMax))
     throw new Error(`steps must be a whole number from 0 to ${FUEL_LIMITS.stepsMax}`);
   return n;

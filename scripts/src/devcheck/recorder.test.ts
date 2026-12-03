@@ -1,7 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { idsFromCreateResponse, isCreateRequest, methodOf } from './recorder';
+import { idsFromCreateResponse, isCreateRequest, metaIdsOfImport, methodOf } from './recorder';
 
 describe('recorder', () => {
+  it('records the day meta and profile a Settings import will write — none for a dry run', () => {
+    const body = (input: unknown) => JSON.stringify({ args: [input] });
+    const seed = {
+      days: [{ day: '2026-01-05' }, { day: '2026-01-05' }, { day: '2026-01-06' }],
+      profile: {},
+    };
+    expect(metaIdsOfImport('r1', body(seed))).toEqual([
+      'fuel-meta:r1:2026-01-05',
+      'fuel-meta:r1:2026-01-06',
+      'fuel-profile:r1',
+    ]);
+    expect(metaIdsOfImport('r1', body({ ...seed, dryRun: true }))).toEqual([]);
+    expect(metaIdsOfImport('r1', body({ foods: [] }))).toEqual([]);
+    expect(metaIdsOfImport('r1', 'not json')).toEqual([]);
+  });
+
   it('reads the method from an /api/ URL', () => {
     expect(methodOf('https://dev.aperture.rahuldatta.dev/api/createTask')).toBe('createTask');
     expect(methodOf('https://dev.aperture.rahuldatta.dev/assets/x.js')).toBeUndefined();

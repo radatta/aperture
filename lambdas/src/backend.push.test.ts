@@ -606,6 +606,19 @@ describe('reminder settings', () => {
     await b.updateSettings({ nudgeMorning: true });
     expect((await arm())?.nudgeMorning).toBe(NOW);
   });
+
+  it('the Fuel nudge toggles: on by default, and one switched back on is armed from then', async () => {
+    const e = env();
+    const b = e.make();
+    expect(await b.getSettings()).toMatchObject({ nudgeFuelLog: true, nudgeFuelProtein: true });
+    const arm = () => new Repo(e.doc, liveWrites(e.doc), 'u1').getPushArm();
+    for (const kind of ['nudgeFuelLog', 'nudgeFuelProtein'] as const) {
+      await b.updateSettings({ [kind]: false });
+      expect((await arm())?.[kind]).toBeUndefined();
+      await b.updateSettings({ [kind]: true });
+      expect((await arm())?.[kind]).toBe(NOW);
+    }
+  });
 });
 
 describe('through handleRpc', () => {
