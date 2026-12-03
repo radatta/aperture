@@ -234,16 +234,19 @@ describe('Body page — weight (T46)', () => {
     ).toBe('true');
   });
 
-  it('with no weigh-ins the Recent heading stays, so a Clear of the last one keeps focus there', () => {
+  it('with no weigh-ins there is no Recent list; a Clear of the last one puts focus on the field', async () => {
     const none = page({ s: read(summary({ weighIns: [] })) });
-    expect(within(weightCard()).getByText('Recent')).toBeTruthy();
+    expect(within(weightCard()).queryByText('Recent')).toBeNull();
     expect(within(weightCard()).queryByRole('list')).toBeNull();
     expect(within(weightCard()).getAllByText(/No weigh-ins in this range/)).toHaveLength(1);
     none.unmount();
-    page({ s: read(summary({ weighIns: [weighIn(day(-2), 72)] })) });
+    const { a, user } = page({ s: read(summary({ weighIns: [weighIn(day(-2), 72)] })) });
     expect(
       within(weightCard()).getByRole('img', { name: /^Weight, 1 weigh-in since/ }),
     ).toBeTruthy();
+    await user.click(within(weightCard()).getByRole('button', { name: /^Clear/ }));
+    await waitFor(() => expect(a.setWeighIn).toHaveBeenLastCalledWith(day(-2), null));
+    await waitFor(() => expect(document.activeElement).toBe(kg()));
   });
 });
 

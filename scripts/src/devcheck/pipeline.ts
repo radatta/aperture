@@ -37,6 +37,7 @@ import {
   idsFromCreateResponse,
   isCreateRequest,
   metaIdsOfImport,
+  activityIdsOfLog,
   methodOf,
 } from './recorder';
 import type { RunPhases, RunResult, StepResult } from './report';
@@ -325,13 +326,19 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
         (CREATE_METHODS as readonly string[]).includes(method) &&
         isCreateRequest(method, req.postData())
       ) {
-        // A Settings import's day meta and profile, before it lands: cleanup blanks them by these ids.
-        if (method === 'importFuel')
-          for (const id of metaIdsOfImport(d.runId, req.postData())) {
-            if (runIds.includes(id) || d.ledger.has(id)) continue; // a step may have recorded it already
-            runIds.push(id);
-            d.ledger.append({ run: d.runId, op: 'created', id, via: 'ui:importFuel' });
-          }
+        // A Settings import's day meta and profile, and a Body activity's client id, before it lands: cleanup
+        // blanks or deletes them by these ids (one the server refused reads as gone).
+        const early =
+          method === 'importFuel'
+            ? metaIdsOfImport(d.runId, req.postData())
+            : method === 'logActivity'
+              ? activityIdsOfLog(req.postData())
+              : [];
+        for (const id of early) {
+          if (runIds.includes(id) || d.ledger.has(id)) continue; // a step may have recorded it already
+          runIds.push(id);
+          d.ledger.append({ run: d.runId, op: 'created', id, via: `ui:${method}` });
+        }
         pendingRecords.push(awaitCreate(req, method));
       }
     });

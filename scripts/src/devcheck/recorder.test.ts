@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { idsFromCreateResponse, isCreateRequest, metaIdsOfImport, methodOf } from './recorder';
+import {
+  activityIdsOfLog,
+  idsFromCreateResponse,
+  isCreateRequest,
+  metaIdsOfImport,
+  methodOf,
+} from './recorder';
 
 describe('recorder', () => {
   it('records the day meta and profile a Settings import will write — none for a dry run', () => {
@@ -16,6 +22,16 @@ describe('recorder', () => {
     expect(metaIdsOfImport('r1', body({ ...seed, dryRun: true }))).toEqual([]);
     expect(metaIdsOfImport('r1', body({ foods: [] }))).toEqual([]);
     expect(metaIdsOfImport('r1', 'not json')).toEqual([]);
+  });
+
+  it('records a Body activity by the id its request sends — none without an id or a day', () => {
+    const body = (input: unknown) => JSON.stringify({ args: [input] });
+    expect(
+      activityIdsOfLog(body({ day: '2026-01-05', id: 'a1', kind: 'walk', minutes: 30 })),
+    ).toEqual(['fuel-activity:2026-01-05:a1']);
+    expect(activityIdsOfLog(body({ day: '2026-01-05', kind: 'walk', minutes: 30 }))).toEqual([]);
+    expect(activityIdsOfLog(body({ day: 'Jan 5', id: 'a1' }))).toEqual([]);
+    expect(activityIdsOfLog('not json')).toEqual([]);
   });
 
   it('reads the method from an /api/ URL', () => {

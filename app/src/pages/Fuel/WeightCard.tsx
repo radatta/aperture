@@ -74,8 +74,11 @@ export function WeightCard({
       field.current?.focus(); // an emptied field disables Save: focus stays on the field, never the page
     }
   };
-  const clear = async (d: string) => {
-    if (await run(d, null, `Cleared ${said(d)}’s weigh-in.`)) list.current?.focus(); // the row's button is gone: focus goes back to the list, never to the page
+  // The row's button is gone: focus goes to the list, or to the field when that was its last row (the list
+  // goes with it), never to the page.
+  const clear = async (d: string, last: boolean) => {
+    if (await run(d, null, `Cleared ${said(d)}’s weigh-in.`))
+      (last ? field.current : list.current)?.focus();
   };
 
   const trendLine = weight.points.map((p) => ({ day: p.day, value: p.trend }));
@@ -184,12 +187,11 @@ export function WeightCard({
           </Text>
         )}
       </form>
-      {/* Always there, so a Clear of the last weigh-in still has somewhere to put focus. */}
-      <div className="flex flex-col gap-1">
-        <Text as="h3" size="sm" tone="muted" ref={list} tabIndex={-1}>
-          Recent
-        </Text>
-        {recent.length > 0 && (
+      {recent.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <Text as="h3" size="sm" tone="muted" ref={list} tabIndex={-1}>
+            Recent
+          </Text>
           <ul className="flex flex-col">
             {recent.map((p) => (
               <li key={p.day} className="flex items-center justify-between gap-2">
@@ -216,7 +218,7 @@ export function WeightCard({
                     className="min-h-11"
                     aria-label={`Clear ${label(p.day)}`}
                     disabled={busy}
-                    onClick={() => void clear(p.day)}
+                    onClick={() => void clear(p.day, recent.length === 1)}
                   >
                     Clear
                   </Button>
@@ -224,8 +226,8 @@ export function WeightCard({
               </li>
             ))}
           </ul>
-        )}
-      </div>
+        </div>
+      )}
     </Card>
   );
 }

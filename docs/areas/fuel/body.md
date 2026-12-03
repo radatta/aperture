@@ -115,7 +115,7 @@ the error with Retry, never empty charts.
 
 - **Weight:** latest, trend and rate; weigh-ins and the trend on `DayChart`; a kg field (16 px, decimal
   keypad, "70,5" and "70.5" both read), Today or Yesterday; a past day through the Recent list's Update; Clear.
-  A refusal shows inline and keeps the text. Clear puts focus on the Recent heading, which always renders.
+  A refusal shows inline and keeps the text. Clear puts focus on the Recent heading, or on the kg field when it cleared the last row (Recent renders only with rows).
 - **Neck:** "Flux · N of M days this week" (no "of" without a goal), days since the last session, a link to
   Flux; a chip per angle exercise with 3 or more days, its chart against the target, neck pain as a strip on
   the same axis.

@@ -10,8 +10,9 @@
 // Fuel's writes answer what they made: logFood and importFuel a `created` list (read alone, never the day view's
 // entries — those include rows the call didn't make), setNutritionTargets and a new upsertFood a `created` flag;
 // each id goes in kind-prefixed (api/core.ts FUEL_VIA), an entry with its day. A dry-run import makes nothing.
-// The Body page's logActivity answers `created` the same way: each id with the view's day. A retry that re-sends
-// its id answers an empty list, and the first answer already recorded it.
+// The Body page's logActivity sends its own id, so it is recorded off the request as it goes out
+// (activityIdsOfLog), as the API client does: a lost answer still leaves it ledgered. Its `created` answer (each id
+// with the view's day) records one sent without an id; a retry that re-sends its id answers an empty list.
 // An import's day meta and profile have no id in the answer: they're read off the request (metaIdsOfImport) and
 // recorded as it goes out, as the API client does.
 import {
@@ -20,7 +21,7 @@ import {
   ledgerIdsOfImport,
   ledgerIdsOfWrite,
 } from './api/fuel';
-import { fuelFoodId, fuelMetaId, fuelProfileId, fuelTargetsId } from './api/core';
+import { fuelActivityId, fuelFoodId, fuelMetaId, fuelProfileId, fuelTargetsId } from './api/core';
 
 export const CREATE_METHODS = [
   'createTask',
@@ -76,6 +77,22 @@ export function metaIdsOfImport(run: string, postData: string | null): string[] 
     return [...new Set(days)]
       .map((d) => fuelMetaId(run, d))
       .concat(input.profile ? [fuelProfileId(run)] : []);
+  } catch {
+    return [];
+  }
+}
+
+// The ledger id a logActivity request names (its day and client id); none without an id or a readable day.
+export function activityIdsOfLog(postData: string | null): string[] {
+  try {
+    const input = (JSON.parse(postData ?? '') as { args?: unknown[] }).args?.[0] as
+      { day?: unknown; id?: unknown } | undefined;
+    return input &&
+      typeof input.id === 'string' &&
+      typeof input.day === 'string' &&
+      isCalendarDay(input.day)
+      ? [fuelActivityId(input.day, input.id)]
+      : [];
   } catch {
     return [];
   }
