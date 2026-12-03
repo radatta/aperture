@@ -71,6 +71,28 @@ describe('routing', () => {
     expect(link.getAttribute('href')).toBe('/settings#calendar');
   });
 
+  it('Day shape’s other two Settings links open the Calendar section too', async () => {
+    const user = userEvent.setup();
+    const noRefs = createStubClient({ seed: true, storageKey: `shape-${Math.random()}` });
+    await noRefs.updateSettings({ calendarShapeRefs: [] });
+    const { unmount } = renderApp({ api: noRefs });
+    await user.click(screen.getByRole('button', { name: 'Morning' }));
+    const choose = await screen.findByRole('link', { name: 'Choose calendars →' });
+    expect(choose.getAttribute('href')).toBe('/settings#calendar');
+    unmount();
+
+    const stale = createStubClient({ seed: true, storageKey: `shape-${Math.random()}` });
+    const real = stale.getGoogleStatus.bind(stale);
+    stale.getGoogleStatus = async () => {
+      const s = await real();
+      return { ...s, accounts: s.accounts.map((a) => ({ ...a, reconnectRequired: true })) };
+    };
+    renderApp({ api: stale });
+    await user.click(screen.getByRole('button', { name: 'Morning' }));
+    const reconnect = await screen.findByRole('link', { name: /needs reconnecting →/ });
+    expect(reconnect.getAttribute('href')).toBe('/settings#calendar');
+  });
+
   it('deep-links straight to the log', async () => {
     renderApp({ path: '/log' });
     await timersAdopted();

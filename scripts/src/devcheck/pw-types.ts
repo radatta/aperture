@@ -46,6 +46,7 @@ export interface PwLocator {
       checked?: boolean;
       disabled?: boolean;
       expanded?: boolean;
+      level?: number;
     },
   ): PwLocator;
   getByLabel(text: string | RegExp, opts?: { exact?: boolean }): PwLocator;
@@ -79,6 +80,7 @@ export interface PwPage {
       checked?: boolean;
       disabled?: boolean;
       expanded?: boolean;
+      level?: number;
     },
   ): PwLocator;
   getByText(text: string | RegExp, opts?: { exact?: boolean }): PwLocator;

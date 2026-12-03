@@ -6,12 +6,11 @@ import { createStubClient } from '../../data/stubClient';
 import { Text } from '../../components/Text';
 import { renderApp, renderWithProviders } from '../../test/utils';
 import { expectSectionFlagsMatch } from '../../test/settingsSections';
-import { SETTINGS_SECTIONS, sectionOpenKey, SettingsSection } from './SettingsSection';
+import { SectionFlag, SETTINGS_SECTIONS, sectionOpenKey, SettingsSection } from './SettingsSection';
 import type { SettingsSectionId } from './SettingsSection';
 
 // The collapse itself, unseeded: every other Settings test opens every section first (test/settingsSections).
 beforeEach(() => localStorage.clear());
-afterEach(() => expectSectionFlagsMatch());
 
 const stub = () => createStubClient({ seed: true, storageKey: `sections-${Math.random()}` });
 const header = (id: SettingsSectionId) =>
@@ -157,6 +156,20 @@ describe('Settings sections: a collapse never loses work', () => {
     );
   });
 
+  it('a one-time token reveal is still there after collapse and expand', async () => {
+    localStorage.setItem(sectionOpenKey('capture'), '1');
+    const user = userEvent.setup();
+    await page();
+    await user.type(await screen.findByLabelText('New token for'), 'Phone');
+    await user.click(screen.getByRole('button', { name: 'Make capture token' }));
+    const shown = await screen.findByLabelText<HTMLInputElement>('Capture token');
+    const token = shown.value;
+    expect(token).toBeTruthy();
+    await user.click(header('capture')!);
+    await user.click(header('capture')!);
+    expect(screen.getByLabelText<HTMLInputElement>('Capture token').value).toBe(token);
+  });
+
   it('an error that lands while collapsed shows in the header; opened, the line shows', async () => {
     localStorage.setItem(sectionOpenKey('finances'), '1');
     const user = userEvent.setup();
@@ -195,15 +208,48 @@ describe('Settings sections: attention shows in the header', () => {
   it('the worst flag shows, with a count of the rest', async () => {
     renderWithProviders(
       <SettingsSection id="data" title="Data" summary="3 things">
+        {/* Gold first, so "the first flag" and "the worst flag" differ. */}
+        <Text tone="gold">
+          <SectionFlag tone="gold" label="Heads up" />A warning.
+        </Text>
+        <Text tone="danger">
+          <SectionFlag tone="danger" label="Broke" />
+          An error.
+        </Text>
+      </SettingsSection>,
+      { api: stub() },
+    );
+    const b = await screen.findByRole('button', { name: /^Data/ });
+    await waitFor(() => expect(b.textContent).toContain('Broke +1'));
+    expect(b.textContent).not.toContain('3 things'); // a flag replaces the summary
+    expect(b.dataset.attention).toBe('danger');
+    expect(b.dataset.flags).toBe('2');
+  });
+
+  it('with no flag the summary shows; the guard fails a toned line that has none', async () => {
+    renderWithProviders(
+      <SettingsSection id="data" title="Data" summary="3 things">
         <Text tone="gold">A warning.</Text>
       </SettingsSection>,
       { api: stub() },
     );
     const b = await screen.findByRole('button', { name: /^Data/ });
-    expect(b.textContent).toContain('3 things'); // no flag: the summary
+    expect(b.textContent).toContain('3 things');
+    expect(b.dataset.attention).toBeUndefined();
     expect(() => expectSectionFlagsMatch()).toThrow(/1 danger\/gold line\(s\), 0 SectionFlag/);
-    // The guard's own failure case is the point here; clear the page so afterEach's run passes.
+    // The guard's own failure case is the point here; clear the page so setup.ts's run passes.
     document.body.innerHTML = '';
+  });
+
+  it('Calendar’s summary: none while settings load, “Not connected” with no account, else a count', async () => {
+    const pending = stub();
+    pending.getSettings = () => new Promise(() => {});
+    const { unmount } = await page('/settings', pending);
+    expect(header('calendar')!.textContent).toBe('Calendar');
+    unmount();
+
+    await page('/settings', createStubClient({ seed: false, storageKey: `s-${Math.random()}` }));
+    await waitFor(() => expect(header('calendar')!.textContent).toContain('Not connected'));
   });
 
   it('a summary counts loaded data only — none while the read is pending or failed', async () => {
@@ -260,6 +306,40 @@ describe('Settings sections: links open their section', () => {
     expect(stored('leetcode')).toBe('0'); // still the user's own choice
   });
 
+  it('Back to the entry it arrived on opens it again', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const user = userEvent.setup();
+    const { router } = await page('/settings#leetcode');
+    await user.click(header('leetcode')!);
+    await act(() => router.navigate('/settings#flux'));
+    await waitFor(() => expect(expanded('flux')).toBe('true'));
+    await act(() => router.navigate(-1));
+    await waitFor(() => expect(expanded('leetcode')).toBe('true'));
+  });
+
+  it('scrolls to the section on arrival, again once settings load, and on a second link', async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    const api = stub();
+    const real = api.getSettings.bind(api);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    api.getSettings = async () => {
+      await gate;
+      return real();
+    };
+    const { router } = await page('/settings#leetcode', api);
+    const onLeetcode = () =>
+      scrolled.mock.contexts.filter((el) => el === document.getElementById('leetcode')).length;
+    await waitFor(() => expect(onLeetcode()).toBeGreaterThanOrEqual(1));
+    const before = onLeetcode();
+    release();
+    await waitFor(() => expect(onLeetcode()).toBeGreaterThan(before)); // the sections above grew
+    const loaded = onLeetcode();
+    await act(() => router.navigate('/settings#leetcode'));
+    await waitFor(() => expect(onLeetcode()).toBeGreaterThan(loaded));
+  });
+
   it('coming back from Google (?google=) opens Calendar', async () => {
     await page('/settings?google=connected');
     expect(expanded('calendar')).toBe('true');
@@ -287,5 +367,124 @@ describe('Settings sections: while settings load, and when they fail', () => {
         ),
       ),
     );
+  });
+});
+
+// Each alert the Settings page can show, reached while its section is closed: the header says so. A flag the
+// other Settings tests already reach (their afterEach guard counts it) isn't repeated here.
+describe('Settings sections: every alert reaches its header', () => {
+  const withStatus = (api: ApiClient, patch: Record<string, unknown>) => {
+    const real = api.getGoogleStatus.bind(api);
+    api.getGoogleStatus = async () => {
+      const s = await real();
+      return { ...s, accounts: s.accounts.map((a) => ({ ...a, ...patch })) };
+    };
+  };
+  const reads: [string, SettingsSectionId[], string, (api: ApiClient) => void][] = [
+    [
+      'account status failed',
+      ['calendar'],
+      'Didn’t load',
+      (api) => {
+        api.getGoogleStatus = () => Promise.reject(new Error('503'));
+      },
+    ],
+    [
+      'an account needs reconnecting',
+      ['calendar'],
+      'Reconnect needed',
+      (api) => withStatus(api, { reconnectRequired: true }),
+    ],
+    [
+      'an account’s sync failed',
+      ['calendar'],
+      'Sync problem',
+      (api) => withStatus(api, { lastPullError: 'quota' }),
+    ],
+    [
+      'the calendar list failed',
+      ['calendar'],
+      'Didn’t load',
+      (api) => {
+        api.listGoogleCalendars = () => Promise.reject(new Error('503'));
+      },
+    ],
+    [
+      'Rolls failed',
+      ['flux', 'leetcode'],
+      'Didn’t load',
+      (api) => {
+        api.listRolls = () => Promise.reject(new Error('503'));
+      },
+    ],
+  ];
+  // One it(), not it.each: the devcheck's off-dev row names this title (matrix.ts matches a plain call).
+  it('each failed read and account warning reaches its closed header', async () => {
+    for (const [what, ids, label, arrange] of reads) {
+      const api = stub();
+      arrange(api);
+      const { unmount } = await page('/settings', api);
+      for (const id of ids) {
+        await waitFor(() => expect(header(id)!.textContent, what).toContain(label));
+        expect(expanded(id), what).toBe('false');
+      }
+      unmount();
+    }
+  });
+
+  it.each([
+    [
+      'Flux',
+      'flux',
+      async (user: ReturnType<typeof userEvent.setup>) => {
+        const roll = within(panel('flux')).getByRole<HTMLSelectElement>('combobox', {
+          name: 'Count sessions as reps of',
+        });
+        const other = [...roll.options].find((o) => o.value && o.value !== roll.value)!;
+        await user.selectOptions(roll, other.value);
+      },
+    ],
+    [
+      'LeetCode',
+      'leetcode',
+      async (user: ReturnType<typeof userEvent.setup>) => {
+        await user.click(
+          within(panel('leetcode')).getByRole('checkbox', { name: /I have LeetCode Premium/ }),
+        );
+      },
+    ],
+  ] as const)('a refused %s save shows in its closed header', async (_, id, arrange) => {
+    localStorage.setItem(sectionOpenKey(id), '1');
+    const api = stub();
+    api.updateSettings = () => Promise.reject(new Error('503'));
+    const user = userEvent.setup();
+    await page('/settings', api);
+    await waitFor(() => expect(within(panel(id)).queryByText('Loading…')).toBeNull());
+    await waitFor(() =>
+      expect(
+        within(panel(id))
+          .queryByRole('combobox', { name: /reps of/ })
+          ?.hasAttribute('disabled'),
+      ).toBe(false),
+    );
+    await arrange(user);
+    await within(panel(id)).findByText(/Couldn.t save that/);
+    await user.click(header(id)!);
+    expect(header(id)!.textContent).toContain('Not saved');
+  });
+
+  it('a refused copy in the Places Shortcut steps shows in the closed header', async () => {
+    localStorage.setItem(sectionOpenKey('places'), '1');
+    const user = userEvent.setup(); // installs its own clipboard — ours after it
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: () => Promise.reject(new Error('denied')) },
+      configurable: true,
+    });
+    await page();
+    await user.click(await screen.findByRole('button', { name: 'Set up the iPhone Shortcut' }));
+    await user.click(screen.getByRole('button', { name: 'Copy URL' }));
+    await screen.findByText('Couldn’t copy — select it and copy by hand.');
+    await user.click(header('places')!);
+    expect(header('places')!.textContent).toContain('Not done');
   });
 });

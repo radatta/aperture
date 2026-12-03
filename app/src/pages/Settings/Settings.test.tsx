@@ -2,14 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderApp } from '../../test/utils';
-import { expectSectionFlagsMatch, openAllSettingsSections } from '../../test/settingsSections';
+import { openAllSettingsSections } from '../../test/settingsSections';
 import { createStubClient } from '../../data/stubClient';
 
 beforeEach(() => {
   globalThis.localStorage?.clear();
   openAllSettingsSections();
 });
-afterEach(() => expectSectionFlagsMatch());
 
 async function twoCats() {
   const api = createStubClient({ seed: false, storageKey: `settings-${Math.random()}` });

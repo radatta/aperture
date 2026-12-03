@@ -120,6 +120,24 @@ export const SETTINGS_SECTION_IDS = [
   'data',
 ] as const;
 export type SettingsSectionId = (typeof SETTINGS_SECTION_IDS)[number];
+// Each section's header title, as the page shows it (its button's name starts with it).
+export const SETTINGS_SECTION_TITLES: Record<SettingsSectionId, string> = {
+  categories: 'Categories',
+  places: 'Places',
+  capture: 'Capture',
+  calendar: 'Calendar',
+  notifications: 'Notifications',
+  preferences: 'Preferences',
+  finances: 'Finances',
+  flux: 'Flux',
+  leetcode: 'LeetCode',
+  data: 'Data',
+};
+// A section's header: the button in its h2, by role and name — the name runs on into a count or a chip.
+export const settingsHeader = (page: PwPage, id: SettingsSectionId) =>
+  page
+    .getByRole('heading', { level: 2, name: new RegExp(`^${SETTINGS_SECTION_TITLES[id]}`, 'i') })
+    .getByRole('button');
 
 export interface Ui {
   goto(path: string): Promise<void>;
@@ -223,12 +241,13 @@ export function createUi(page: PwPage): Ui {
     },
     async openSettings(id) {
       await ui.goto('/settings');
-      const header = page.locator(`button[aria-controls="settings-panel-${id}"]`);
+      const header = settingsHeader(page, id);
       await header.waitFor({ timeout: 30_000 }); // a missing header throws: the id or the page moved
       if ((await header.getAttribute('aria-expanded')) !== 'true') await header.click();
-      await page
-        .locator(`button[aria-controls="settings-panel-${id}"][aria-expanded="true"]`)
-        .waitFor({ timeout: 10_000 });
+      for (let i = 0; (await header.getAttribute('aria-expanded')) !== 'true'; i++) {
+        if (i === 50) throw new Error(`Settings › ${SETTINGS_SECTION_TITLES[id]} didn’t open`);
+        await new Promise((r) => setTimeout(r, 200));
+      }
     },
     async captureTask(line) {
       await page.getByRole('button', { name: 'Task', exact: true }).click();

@@ -4,12 +4,14 @@
 // scenarios; it starts by removing every `aperture.settings.open.` key, so what earlier scenarios opened can't
 // make "fresh device" pass, and it removes them again at the end. Every other scenario reaches a Settings control
 // through `ui.openSettings`, which only opens, so nothing depends on this one's order. Writes nothing to the
-// server; the categories read failure is injected by the harness. Not rows here: the iOS stamp read (ios-
-// standalone's `launch` and `relaunch`) and the 37 helper sites (their own scenarios' rows).
+// server: a typed place name and a bad budget are never saved, and the read failures are injected by the
+// harness. Not rows here: the iOS stamp read (ios-standalone's `launch` and `relaunch`) and the 37 helper sites
+// (their own scenarios' rows).
 import { PHONE } from '../browser';
 import {
   SETTINGS_SECTION_IDS,
   noConsoleErrors,
+  settingsHeader,
   type Ctx,
   type Scenario,
   type SettingsSectionId,
@@ -17,14 +19,24 @@ import {
 
 const FLOOR = { width: 390, height: 844 } as const;
 const PREFIX = 'aperture.settings.open.';
+const SIM_Y_MAX = 935; // the lowest y the Simulator's readBuild probes (tools/mailroom/jobs/sim.sh SIM_YS_BUILD)
+const TEST = 'app/src/pages/Settings/SettingsSection.test.tsx';
 
-const sel = (id: SettingsSectionId) => `button[aria-controls="settings-panel-${id}"]`;
-const header = (ctx: Ctx, id: SettingsSectionId) => ctx.page.locator(sel(id));
-const panel = (ctx: Ctx, id: SettingsSectionId) => ctx.page.locator(`#settings-panel-${id}`);
+const header = (ctx: Ctx, id: SettingsSectionId) => settingsHeader(ctx.page, id);
 const isOpen = async (ctx: Ctx, id: SettingsSectionId) =>
   (await header(ctx, id).getAttribute('aria-expanded')) === 'true';
 const stored = (ctx: Ctx, id: SettingsSectionId) =>
   ctx.page.evaluate<string | null>(`localStorage.getItem(${JSON.stringify(PREFIX + id)})`);
+const headerText = async (ctx: Ctx, id: SettingsSectionId) =>
+  (await header(ctx, id).textContent()) ?? '';
+const stamp = (ctx: Ctx) => ctx.page.getByText(/^Build [0-9a-f]{7}$/);
+
+async function until(what: string, ok: () => Promise<boolean>, timeoutMs = 15_000) {
+  for (const end = Date.now() + timeoutMs; !(await ok());) {
+    if (Date.now() > end) throw new Error(`timed out: ${what}`);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
 
 async function expectOnly(ctx: Ctx, open: SettingsSectionId[], where: string) {
   for (const id of SETTINGS_SECTION_IDS) {
@@ -40,7 +52,7 @@ async function expectOnly(ctx: Ctx, open: SettingsSectionId[], where: string) {
 async function load(ctx: Ctx, path = '/settings') {
   await ctx.page.goto('about:blank');
   await ctx.ui.goto(path);
-  await header(ctx, 'data').waitFor({ timeout: 30_000 });
+  await header(ctx, 'categories').waitFor({ timeout: 30_000 });
 }
 
 async function forget(ctx: Ctx) {
@@ -94,6 +106,12 @@ export const settingsCollapse: Scenario = {
       what: 'Each header is a button in a heading whose aria-controls names a hidden panel',
     },
     {
+      id: 'summary-counts',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'Closed, Categories, Places and Capture show their loaded counts in the header',
+    },
+    {
       id: 'open-one',
       entry: 'ui',
       kind: 'nominal',
@@ -112,6 +130,18 @@ export const settingsCollapse: Scenario = {
       what: 'Closing Categories, then reloading, keeps it closed',
     },
     {
+      id: 'junk-value',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'A stored value other than "1" reads as closed',
+    },
+    {
+      id: 'double-tap',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'Two taps in one frame: what shows and what is stored agree',
+    },
+    {
       id: 'keyboard',
       entry: 'ui',
       kind: 'nominal',
@@ -124,10 +154,28 @@ export const settingsCollapse: Scenario = {
       what: 'Fields in an opened section are 16 px or more, so iOS doesn’t zoom',
     },
     {
+      id: 'typed-survives',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'Text typed into a field is still there after collapse and expand',
+    },
+    {
+      id: 'error-while-closed',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'A bad budget, then collapse from the field: focus on the header, which reads “Not saved”',
+    },
+    {
       id: 'arrival',
       entry: 'ui',
       kind: 'nominal',
-      what: 'A link to /settings#leetcode opens LeetCode in view without remembering it',
+      what: 'A link to /settings#leetcode opens LeetCode, scrolled to, without remembering it',
+    },
+    {
+      id: 'google-return',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'Coming back from Google (?google=connected) opens Calendar for the visit',
     },
     {
       id: 'attention',
@@ -136,10 +184,16 @@ export const settingsCollapse: Scenario = {
       what: 'Categories failing to load shows “Didn’t load” on its closed header; Retry clears it',
     },
     {
+      id: 'settings-failed',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'A failed settings read leaves the five sections that need it out, the other five there',
+    },
+    {
       id: 'stamp',
       entry: 'ui',
       kind: 'nominal',
-      what: 'All closed at 440, the build stamp sits last, left-aligned, low enough for the iOS read',
+      what: 'All closed at 440, the build stamp sits last, left-aligned, inside the iOS read band',
     },
     {
       id: 'helper-repeat',
@@ -153,30 +207,105 @@ export const settingsCollapse: Scenario = {
       kind: 'edge',
       what: 'All ten open at 390: nothing scrolls sideways and the stamp is reached by scrolling',
     },
+    {
+      id: 'blocked-store',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'Site data blocked: every header still renders and a tap still opens for the visit',
+      offDev: {
+        file: TEST,
+        test: 'blocked storage still renders every header, and a tap still opens for the visit',
+        why: 'dev can’t block the page’s own local storage without a switch in shipped code; the read and write are pure client',
+      },
+    },
+    {
+      id: 'webkit-blur',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'Collapsing with focus in a field runs its blur-save where a tap doesn’t move focus (WebKit)',
+      offDev: {
+        file: TEST,
+        test: 'collapsing with focus in a field moves focus to the header and the blur-save runs',
+        why: 'Chromium focuses a clicked button itself, so on dev the blur runs whatever the shell does; the test clicks without moving focus, as WebKit does, and error-while-closed proves the dev half',
+      },
+    },
+    {
+      id: 'settings-pending',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'While settings load, all ten headers show and an opened one says Loading…',
+      offDev: {
+        file: TEST,
+        test: 'ten headers show while settings are still loading',
+        why: 'dev answers settings in well under a second and the harness can fail a call but not hold one open',
+      },
+    },
+    {
+      id: 'one-read-each',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'A closed section’s count reads its list once, shared with the body',
+      offDev: {
+        file: TEST,
+        test: 'collapsed sections still read once each: the summary shares the body’s query',
+        why: 'counting the page’s own calls needs a pass-through route on each list, and a live route turns the page’s HTTP cache off; the summary and the body share one query hook, a pure client fact',
+      },
+    },
+    {
+      id: 'back-to-arrival',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'Back to the entry a link arrived on opens that section again',
+      offDev: {
+        file: TEST,
+        test: 'Back to the entry it arrived on opens it again',
+        why: 'Settings has no link to another of its own sections, so dev can’t make the in-page history this needs; router state only',
+      },
+    },
+    {
+      id: 'other-alerts',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'Calendar status, reconnect and sync, calendars and Rolls failing each flag their closed header',
+      offDev: {
+        file: TEST,
+        test: 'each failed read and account warning reaches its closed header',
+        why: 'same path as attention (proven on dev): the same SectionFlag registration; each alert’s condition is a client branch run in the named test, and the account ones need a Google account on the test user',
+      },
+    },
   ],
   steps: [
     {
       id: 'fresh',
-      title: 'Keys removed: ten closed headers at 440 and 390',
+      title: 'Keys removed: ten closed headers with their counts, at 440 and 390',
       entry: 'ui',
-      proves: ['fresh-440', 'fresh-390', 'attributes'],
+      proves: ['fresh-440', 'fresh-390', 'attributes', 'summary-counts'],
       async run(ctx) {
         await ctx.ui.goto('/settings');
         await forget(ctx);
         await load(ctx);
         await expectOnly(ctx, [], 'fresh');
-        for (const id of SETTINGS_SECTION_IDS) {
-          const inHeading = await ctx.page.evaluate<boolean>(
-            `document.querySelector(${JSON.stringify(sel(id))})?.parentElement?.tagName === 'H2'`,
-          );
-          if (!inHeading) throw new Error(`${id}: the header button is not inside an h2`);
-          if (!(await panel(ctx, id).count()))
-            throw new Error(`${id}: aria-controls names no element`);
-          if ((await panel(ctx, id).getAttribute('hidden')) === null)
-            throw new Error(`${id}: the closed panel isn't hidden`);
-        }
+        // The attributes row is about the attributes themselves, so it reads them.
+        const bad = await ctx.page.evaluate<string[]>(`(() => {
+          const out = [];
+          for (const b of document.querySelectorAll('h2 > button[aria-controls]')) {
+            const panel = document.getElementById(b.getAttribute('aria-controls'));
+            if (!panel) out.push(b.textContent + ': aria-controls names no element');
+            else if (!panel.hidden) out.push(b.textContent + ': the closed panel isn’t hidden');
+          }
+          if (document.querySelectorAll('h2 > button[aria-controls]').length !== ${SETTINGS_SECTION_IDS.length})
+            out.push('not ${SETTINGS_SECTION_IDS.length} headers');
+          return out;
+        })()`);
+        if (bad.length) throw new Error(bad.join('; '));
         if (await ctx.page.getByLabel('New category', { exact: true }).isVisible())
           throw new Error('a closed section’s field is visible');
+        await until('the closed headers’ counts', async () => {
+          const c = await headerText(ctx, 'categories');
+          const p = await headerText(ctx, 'places');
+          const t = await headerText(ctx, 'capture');
+          return /\d+ categor(y|ies)/.test(c) && /\d+ places?/.test(p) && /\d+ tokens?/.test(t);
+        });
         await ctx.shot('fresh');
         await at390(ctx, async () => {
           await noSideScroll(ctx, '390, all closed');
@@ -202,13 +331,36 @@ export const settingsCollapse: Scenario = {
         await expectOnly(ctx, ['categories'], 'opened');
         await ctx.shot('categories-open'); // as it first opens, before any typing
         await ctx.page.reload({ waitUntil: 'load' });
-        await header(ctx, 'data').waitFor({ timeout: 30_000 });
+        await header(ctx, 'categories').waitFor({ timeout: 30_000 });
         await expectOnly(ctx, ['categories'], 'reloaded open');
         await header(ctx, 'categories').click();
         if ((await stored(ctx, 'categories')) !== '0') throw new Error('the close wasn’t stored');
         await ctx.page.reload({ waitUntil: 'load' });
-        await header(ctx, 'data').waitFor({ timeout: 30_000 });
+        await header(ctx, 'categories').waitFor({ timeout: 30_000 });
         await expectOnly(ctx, [], 'reloaded closed');
+      },
+    },
+    {
+      id: 'junk-and-double',
+      title: 'A junk stored value reads closed; two taps in one frame agree with storage',
+      entry: 'ui',
+      proves: ['junk-value', 'double-tap'],
+      async run(ctx) {
+        await ctx.page.evaluate(`localStorage.setItem('${PREFIX}data', 'true')`);
+        await load(ctx);
+        if (await isOpen(ctx, 'data')) throw new Error('"true" read as open');
+        // Two clicks in one task, as a double tap can land: both must count.
+        await ctx.page.evaluate(`(() => {
+          const b = document.querySelector('button[aria-controls="settings-panel-data"]');
+          b.click();
+          b.click();
+        })()`);
+        await ctx.ui.settle();
+        const shown = await isOpen(ctx, 'data');
+        const kept = await stored(ctx, 'data');
+        if (shown || kept !== '0')
+          throw new Error(`after two taps: shown ${shown ? 'open' : 'closed'}, stored ${kept}`);
+        await forget(ctx);
       },
     },
     {
@@ -217,8 +369,9 @@ export const settingsCollapse: Scenario = {
       entry: 'ui',
       proves: ['keyboard'],
       async run(ctx) {
+        await load(ctx);
         await ctx.page.evaluate(
-          `document.querySelector(${JSON.stringify(sel('preferences'))}).focus()`,
+          `document.querySelector('button[aria-controls="settings-panel-preferences"]').focus()`,
         );
         await ctx.page.keyboard.press('Enter');
         if (!(await isOpen(ctx, 'preferences'))) throw new Error('Enter didn’t open Preferences');
@@ -232,9 +385,9 @@ export const settingsCollapse: Scenario = {
     },
     {
       id: 'fields',
-      title: 'Opened fields are 16 px or more',
+      title: 'Opened fields are 16 px or more; typed text survives a collapse',
       entry: 'ui',
-      proves: ['fields-16px'],
+      proves: ['fields-16px', 'typed-survives'],
       async run(ctx) {
         const fields: [SettingsSectionId, string][] = [
           ['categories', 'New category'],
@@ -252,6 +405,41 @@ export const settingsCollapse: Scenario = {
             );
             if (px < 16) throw new Error(`${label}: ${px}px — iOS zooms under 16`);
           }
+          // Never saved: Add place is never tapped, and the reload below drops the text.
+          const typed = `devcheck-sc ${ctx.nonce}`;
+          const place = ctx.page.getByLabel('New place', { exact: true });
+          await place.fill(typed);
+          await header(ctx, 'places').click();
+          await header(ctx, 'places').click();
+          const kept = await place.inputValue();
+          if (kept !== typed)
+            throw new Error(`after collapse and expand the field holds "${kept}"`);
+        } finally {
+          await forget(ctx);
+        }
+      },
+    },
+    {
+      id: 'error-while-closed',
+      title: 'A bad budget, collapsed from the field: focus on the header, “Not saved” in it',
+      entry: 'ui',
+      proves: ['error-while-closed'],
+      async run(ctx) {
+        try {
+          await ctx.ui.openSettings('finances');
+          const budget = ctx.page.getByLabel('Budget per period ($)', { exact: true });
+          await budget.waitFor({ state: 'visible', timeout: 15_000 });
+          await budget.fill('lots'); // refused on blur, never sent
+          await header(ctx, 'finances').click();
+          const focused = await ctx.page.evaluate<string | null>(
+            'document.activeElement?.getAttribute("aria-controls") ?? null',
+          );
+          if (focused !== 'settings-panel-finances') throw new Error(`focus went to ${focused}`);
+          await until('“Not saved” on the closed Finances header', async () =>
+            (await headerText(ctx, 'finances')).includes('Not saved'),
+          );
+          if (await isOpen(ctx, 'finances')) throw new Error('Finances didn’t close');
+          await ctx.shot('finances-not-saved');
         } finally {
           await forget(ctx);
         }
@@ -259,17 +447,18 @@ export const settingsCollapse: Scenario = {
     },
     {
       id: 'arrival',
-      title: '/settings#leetcode opens LeetCode for the visit only',
+      title: '/settings#leetcode and ?google= open their section for the visit only',
       entry: 'ui',
-      proves: ['arrival'],
+      proves: ['arrival', 'google-return'],
       async run(ctx) {
         await load(ctx, '/settings#leetcode');
-        await ctx.page
-          .locator('button[aria-controls="settings-panel-leetcode"][aria-expanded="true"]')
-          .waitFor({ timeout: 10_000 });
+        await until('LeetCode open on arrival', () => isOpen(ctx, 'leetcode'));
         await expectOnly(ctx, ['leetcode'], 'arrival');
         await ctx.ui.settle();
+        // Unscrolled, LeetCode's header already sits on screen below nine closed ones: the page must have moved.
+        const y = await ctx.page.evaluate<number>('window.scrollY');
         const box = await header(ctx, 'leetcode').boundingBox();
+        if (y <= 0) throw new Error('the page didn’t scroll to LeetCode');
         if (!box || box.y < 0 || box.y > PHONE.height - box.height)
           throw new Error(`LeetCode's header isn't in view (y ${box?.y})`);
         if ((await stored(ctx, 'leetcode')) !== null)
@@ -277,6 +466,11 @@ export const settingsCollapse: Scenario = {
         await ctx.shot('arrival-leetcode');
         await load(ctx);
         await expectOnly(ctx, [], 'plain load after arrival');
+
+        await load(ctx, '/settings?google=connected');
+        await until('Calendar open after Google', () => isOpen(ctx, 'calendar'));
+        if ((await stored(ctx, 'calendar')) !== null)
+          throw new Error('the Google return stored the open state');
       },
     },
     {
@@ -289,25 +483,23 @@ export const settingsCollapse: Scenario = {
         const i = await ctx.intercept('listCategories', { abort: true });
         try {
           await load(ctx);
-          const h = header(ctx, 'categories');
-          await ctx.page
-            .locator('button[aria-controls="settings-panel-categories"][data-attention="danger"]')
-            .waitFor({ timeout: 20_000 });
-          if (!(await h.textContent())?.includes('Didn’t load'))
-            throw new Error(`header reads ${JSON.stringify(await h.textContent())}`);
+          await until(
+            '“Didn’t load” on the closed Categories header',
+            async () => (await headerText(ctx, 'categories')).includes('Didn’t load'),
+            20_000,
+          );
           if (await ctx.page.getByText('Couldn’t load categories.').isVisible())
             throw new Error('the error line shows in a closed section');
           await ctx.shot('categories-flagged');
-          await h.click();
+          await header(ctx, 'categories').click();
           await ctx.ui.expectText('Couldn’t load categories.');
           await i.release();
-          await panel(ctx, 'categories')
-            .getByRole('button', { name: 'Retry', exact: true })
-            .click();
-          await ctx.page
-            .getByLabel('New category', { exact: true })
-            .waitFor({ state: 'visible', timeout: 15_000 });
-          if ((await h.getAttribute('data-attention')) !== null)
+          await ctx.page.getByRole('button', { name: 'Retry', exact: true }).click();
+          // The count shows only once the list has loaded and no flag is left.
+          await until('the loaded count back on the header', async () =>
+            /\d+ categor(y|ies)/.test(await headerText(ctx, 'categories')),
+          );
+          if ((await headerText(ctx, 'categories')).includes('Didn’t load'))
             throw new Error('the chip outlived the error line');
         } finally {
           await i.release();
@@ -316,21 +508,42 @@ export const settingsCollapse: Scenario = {
       },
     },
     {
+      id: 'settings-failed',
+      title: 'A failed settings read: five headers, not ten',
+      entry: 'ui',
+      proves: ['settings-failed'],
+      async run(ctx) {
+        const i = await ctx.intercept('getSettings', { abort: true });
+        try {
+          await load(ctx);
+          await ctx.ui.expectText(/Couldn.t load your settings/, 20_000);
+          for (const id of SETTINGS_SECTION_IDS) {
+            const want = ['categories', 'places', 'capture', 'notifications', 'data'].includes(id);
+            if ((await header(ctx, id).count()) !== (want ? 1 : 0))
+              throw new Error(`${id}: ${want ? 'missing' : 'shown'} after a failed settings read`);
+          }
+          await ctx.shot('settings-failed');
+        } finally {
+          await i.release();
+        }
+      },
+    },
+    {
       id: 'stamp',
-      title: 'All closed: the build stamp sits last, left, low',
+      title: 'All closed: the build stamp sits last, left, inside the iOS read band',
       entry: 'ui',
       proves: ['stamp'],
       async run(ctx) {
         await load(ctx);
         await ctx.page.evaluate('window.scrollTo(0, document.documentElement.scrollHeight)');
         await ctx.ui.settle();
-        const stamp = ctx.page.getByText(/^Build [0-9a-f]{7}$/);
-        const s = await stamp.boundingBox();
+        const s = await stamp(ctx).boundingBox();
         const h = await header(ctx, 'categories').boundingBox();
         if (!s || !h) throw new Error('the stamp or the first header isn’t rendered');
         if (Math.abs(s.x - h.x) > 2) throw new Error(`stamp at x ${s.x}, the column at ${h.x}`);
-        if (s.y < 640 || s.y > PHONE.height)
-          throw new Error(`stamp top at y ${s.y}, expected 640 to ${PHONE.height}`);
+        // Headless 440 stands in for the Simulator's points; the probes run 635–935.
+        if (s.y < 640 || s.y + s.height > SIM_Y_MAX)
+          throw new Error(`stamp at y ${s.y}–${s.y + s.height}, expected within 640–${SIM_Y_MAX}`);
         await ctx.shot('stamp');
       },
     },
@@ -358,9 +571,9 @@ export const settingsCollapse: Scenario = {
             await expectOnly(ctx, [...SETTINGS_SECTION_IDS], 'all open');
             await ctx.ui.settle();
             await noSideScroll(ctx, '390, all open');
-            const stamp = ctx.page.getByText(/^Build [0-9a-f]{7}$/);
-            await stamp.scrollIntoViewIfNeeded();
-            if (!(await stamp.isVisible())) throw new Error('the stamp isn’t reached by scrolling');
+            await stamp(ctx).scrollIntoViewIfNeeded();
+            if (!(await stamp(ctx).isVisible()))
+              throw new Error('the stamp isn’t reached by scrolling');
             await ctx.shot('all-open-390');
           });
         } finally {

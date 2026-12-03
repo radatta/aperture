@@ -11,6 +11,7 @@ import { resetFluxOutboxStore } from '../modules/flux/fluxOutbox';
 import { resetFluxOutboxSends } from '../modules/flux/useFluxOutbox';
 import { resetPushSync } from '../modules/push/browserPush';
 import { failOnConsoleNoise } from '@aperture/shared/console-guard';
+import { settingsFlagProblems } from './settingsFlagGuard';
 
 // React's act() checking is on for every test (Testing Library would turn it on only under vitest globals, which this
 // suite doesn't use): set as each file loads and again after every test, so a test that switches it off can't leak
@@ -29,6 +30,7 @@ configure({ asyncUtilTimeout: 3000 });
 // next file's starting state. One hook, not several: after-hooks run in reverse, and the unmount (RTL
 // cleanup, without vitest globals) must come before the resets.
 afterEach(() => {
+  const flags = settingsFlagProblems(); // read before the unmount, thrown after the resets
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -52,6 +54,7 @@ afterEach(() => {
   failOnConsoleNoise(
     'by this test — or left by an earlier test or file still running a timer or promise (files share one jsdom; rerun with the printed seed)',
   );
+  if (flags) throw new Error(flags);
 });
 
 // TanStack delivers observer updates on a setTimeout(0), so a test's last update can still be queued
