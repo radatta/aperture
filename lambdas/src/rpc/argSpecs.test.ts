@@ -343,6 +343,35 @@ describe('the RPC argument specs', () => {
     );
   });
 
+  it('fuel body: the shapes the page and MCP send pass; wrong types and unknown keys refuse', () => {
+    passes('setCheckin', [
+      '2026-08-20',
+      { sleepHours: 7.5, energy: null, stomach: 'ok', note: '' },
+    ]);
+    passes('setCheckin', [undefined, { mood: 3 }]);
+    passes('setCheckin', [null, { mood: 3 }]); // an omitted day crosses the wire as null
+    // An unknown check-in field reaches the engine, which names it (checkCheckinPatch).
+    passes('setCheckin', ['2026-08-20', { pain: 1 }]);
+    refuses('setCheckin', ['2026-08-20', 'x'], 'check-in patch must be an object');
+    refuses('setCheckin', ['2026-08-20', { energy: 'high' }], 'energy');
+    passes('setWeighIn', ['2026-08-20', { kg: 74, context: 'evening', loggedBy: 'claude' }]);
+    passes('setWeighIn', [undefined, null]); // null clears
+    refuses('setWeighIn', ['2026-08-20', { kg: 74, userId: 'u' }], 'Unknown weigh-in field');
+    refuses('setWeighIn', ['2026-08-20', {}], 'kg is required');
+    passes('listWeights', [{ from: '2026-08-01', to: '2026-08-20' }]);
+    refuses('listWeights', [{ from: '2026-08-01' }], 'to is required');
+    passes('logActivity', [
+      { id: 'A', kind: 'walk', minutes: 30, intensity: 'easy', steps: null, neckOk: true },
+    ]);
+    refuses('logActivity', [{ kind: 'walk' }], 'minutes is required');
+    refuses('logActivity', [{ kind: 'walk', minutes: 30, deletedAt: 1 }], 'Unknown activity field');
+    passes('updateActivity', ['2026-08-20', 'A', { minutes: 45, note: '' }]);
+    refuses('updateActivity', ['2026-08-20', 'A', 'x'], 'activity patch must be an object');
+    refuses('updateActivity', ['2026-08-20', 'A', { day: '2026-08-21' }], 'Unknown activity field');
+    passes('deleteActivity', ['2026-08-20', 'A']);
+    refuses('deleteActivity', ['2026-08-20'], 'id is required');
+  });
+
   it('refuses a non-object flux set here: fluxSetError reads fields without checking', () => {
     refuses('recordFluxSet', [null], /^flux set must be an object$/);
     refuses('recordFluxSet', ['x'], /^flux set must be an object$/);

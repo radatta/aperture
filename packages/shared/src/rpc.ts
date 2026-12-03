@@ -171,6 +171,12 @@ export const API_METHODS = [
   'getNutritionProfile',
   'setNutritionProfile',
   'importFuel',
+  'setCheckin',
+  'setWeighIn',
+  'listWeights',
+  'logActivity',
+  'updateActivity',
+  'deleteActivity',
   'exportData',
   'getFluxWeekNote',
 ] as const;

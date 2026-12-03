@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { USER_TIME_ZONE, createUlid } from '@aperture/shared';
 import type { ApiMethod } from '@aperture/shared';
-import { BodyEngine, MemoryBodyStore, emptyBodyTables } from '@aperture/shared/fuel-body';
-import type { BodyDayView, WeightSeries } from '@aperture/shared/fuel-body';
+import { BodyEngine, MemoryBodyStore, emptyBodyTables } from '@aperture/shared';
+import type { BodyDayView, WeightSeries } from '@aperture/shared';
 import type { FuelDayView } from '@aperture/shared';
 import { InMemoryDoc } from '../ddb/DocClient';
 import { Repo } from '../ddb/repo';

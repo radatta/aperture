@@ -34,6 +34,18 @@ import {
   searchFoodList,
 } from './foods';
 import { matchFood, parseFoodText } from './parse';
+import { BodyEngine } from './bodyEngine';
+import type { BodyRows, BodyStore } from './bodyEngine';
+import type {
+  ActivityInput,
+  ActivityPatch,
+  BodyExport,
+  BodyWriteResult,
+  CheckinPatch,
+  WeighInInput,
+  WeighInWriteResult,
+  WeightSeries,
+} from './bodyTypes';
 import type {
   Food,
   FoodDay,
@@ -69,7 +81,8 @@ export interface FuelDayRows {
 // Storage. Reads are strongly consistent where the engine decides from them (an import's dedupe, a CAS).
 // Every `replace*` is a compare-and-set on the row's `updatedAt` (null = the row must not exist) and answers
 // whether it won; the engine re-reads and retries a lost one.
-export interface FuelStore {
+// The body rows (bodyEngine.ts) share the day collection, so one store holds both.
+export interface FuelStore extends BodyStore {
   // `consistent`: a strongly consistent read — every read in a write request, so a CAS retry and the view a
   // write answers both see the write.
   dayRows(day: string, consistent?: boolean): Promise<FuelDayRows>;
@@ -89,10 +102,11 @@ export interface FuelStore {
   putTargetsIfAbsent(t: NutritionTargets): Promise<boolean>;
   replaceTargets(t: NutritionTargets, expectedUpdatedAt: number): Promise<boolean>;
   putProfile(p: NutritionProfile): Promise<void>;
-  all(): Promise<FuelExport>;
+  all(): Promise<FoodExport>;
 }
 
-export interface FuelExport {
+// The food rows as the store holds them; the export adds the body rows (FuelExport).
+export interface FoodExport {
   foods: Food[];
   foodEntries: FoodEntry[];
   foodDays: FoodDay[];
@@ -100,6 +114,7 @@ export interface FuelExport {
   nutritionTargets: NutritionTargets[];
   nutritionProfile: NutritionProfile | null;
 }
+export interface FuelExport extends FoodExport, BodyExport {}
 
 export interface FuelContext {
   now(): number;
@@ -249,11 +264,28 @@ const metaSet = (m: FoodDay | null): boolean =>
 export class FuelEngine {
   // Set by the first write: from then on every read is strongly consistent (FuelStore).
   private strong = false;
+  // The body methods' rules (body.md), sharing this engine's store, clock and strong-read flag.
+  private readonly body: BodyEngine<FuelDayView>;
 
   constructor(
     private readonly store: FuelStore,
     private readonly ctx: FuelContext,
-  ) {}
+  ) {
+    this.body = new BodyEngine<FuelDayView>({
+      store,
+      now: ctx.now,
+      newId: ctx.newId,
+      userId: ctx.userId,
+      timeZone: ctx.timeZone,
+      dayStartHour: ctx.dayStartHour,
+      strong: () => this.strong,
+      wrote: () => {
+        this.strong = true;
+      },
+      view: (day) => this.getFuelDay({ day }),
+      activityNote: async () => (await this.getNutritionProfile()).activityNote,
+    });
+  }
 
   private async today(): Promise<string> {
     return entryDay(this.ctx.now(), this.ctx.timeZone, await this.ctx.dayStartHour());
@@ -273,15 +305,17 @@ export class FuelEngine {
     const today = await this.today();
     const day = input.day ?? today;
     checkDay(day);
-    const [rows, targets] = await Promise.all([
+    const [rows, body, targets] = await Promise.all([
       this.store.dayRows(day, this.strong),
+      this.store.bodyRows(day, this.strong),
       this.store.targets(this.strong),
     ]);
-    return this.compose(rows, targets, today, !!input.stats);
+    return this.compose(rows, body, targets, today, !!input.stats);
   }
 
   private async compose(
     rows: FuelDayRows,
+    body: BodyRows,
     targets: NutritionTargets[],
     today: string,
     withStats: boolean,
@@ -324,6 +358,7 @@ export class FuelEngine {
       lastFluxDay,
       daysSinceFlux: lastFluxDay ? daysBetween(lastFluxDay, day) : null,
       stats,
+      body: this.body.dayView(body),
     };
   }
 
@@ -376,8 +411,9 @@ export class FuelEngine {
   }
 
   async exportAll(): Promise<FuelExport> {
-    const x = await this.store.all();
+    const [x, body] = await Promise.all([this.store.all(), this.body.exportBody()]);
     return {
+      ...body,
       foods: live(x.foods),
       foodEntries: live(x.foodEntries),
       foodDays: x.foodDays.filter(metaSet),
@@ -385,6 +421,30 @@ export class FuelEngine {
       nutritionTargets: live(x.nutritionTargets),
       nutritionProfile: x.nutritionProfile,
     };
+  }
+
+  // --- body (bodyEngine.ts holds the rules) ------------------------------------
+
+  setCheckin(day: string | null | undefined, patch: CheckinPatch): Promise<BodyWriteResult> {
+    return this.body.setCheckin(day, patch);
+  }
+  setWeighIn(
+    day: string | null | undefined,
+    input: WeighInInput | null,
+  ): Promise<WeighInWriteResult> {
+    return this.body.setWeighIn(day, input);
+  }
+  listWeights(range: { from: string; to: string }): Promise<WeightSeries> {
+    return this.body.listWeights(range);
+  }
+  logActivity(input: ActivityInput): Promise<BodyWriteResult> {
+    return this.body.logActivity(input);
+  }
+  updateActivity(day: string, id: string, patch: ActivityPatch): Promise<BodyWriteResult> {
+    return this.body.updateActivity(day, id, patch);
+  }
+  deleteActivity(day: string, id: string): Promise<BodyWriteResult> {
+    return this.body.deleteActivity(day, id);
   }
 
   // --- entry writes --------------------------------------------------------

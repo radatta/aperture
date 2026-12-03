@@ -9,3 +9,8 @@ export * from './fixtures';
 export * from './engine';
 export * from './memoryStore';
 export * from './nudges';
+// The body rows (body.md). The contract suite (./bodyContract) imports vitest, so it is not exported here.
+export * from './bodyTypes';
+export * from './body';
+export * from './bodyEngine';
+export * from './bodyMemoryStore';

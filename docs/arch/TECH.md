@@ -192,6 +192,8 @@ SK (type-prefixed range keys):
   fuel#d#<day>#e#<ulid>         Fuel food entries, day-bucketed; app-made ids client-minted (put-if-absent), imported ones hashed
   fuel#d#<day>#m · fuel#d#<day>#s   a Fuel day's partial flag/note/hunger, and its steps (CAS, never lowered by the route); with
                                 fuel#profile, key-scoped singletons: no userId/createdAt/deletedAt — never deleted, a clear overwrites with the empty value
+  fuel#d#<day>#w · fuel#d#<day>#c   a Fuel day's weigh-in and night check-in (CAS; a cleared weigh-in keeps a deletedAt tombstone, an emptied check-in stays all null)
+  fuel#d#<day>#a#<ulid>         Fuel activities, day-bucketed; client-minted ids (put-if-absent; soft-delete tombstones) ([body](../areas/fuel/body.md))
   fuel#food#<id> · fuel#target#<effectiveFrom>#<id> · fuel#profile   Fuel's foods, targets versions, food rules ([fuel](../areas/fuel/index.md) → _Storage_)
   hcheck#<date>#<habitId>       habit checks (also enforces one-per-day)
   day#<date>                    day singleton (direct get)

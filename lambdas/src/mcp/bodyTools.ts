@@ -5,9 +5,8 @@ import {
   BODY_LIMITS,
   CHECKIN_FIELDS,
   STOMACH_FEELS,
-  bodyOf,
-} from '@aperture/shared/fuel-body';
-import type { BodyDayView, WeighIn, WeightSeries } from '@aperture/shared/fuel-body';
+} from '@aperture/shared';
+import type { WeighIn, WeightSeries } from '@aperture/shared';
 import { fuelDayOut } from './fuelTools';
 import { RpcParamError } from './types';
 import type { Tool, ToolContext } from './types';
@@ -74,18 +73,12 @@ const optDay = (a: Record<string, unknown>) => {
   if (typeof a.day !== 'string') throw new RpcParamError('"day" must be YYYY-MM-DD');
   return a.day;
 };
-// The body methods join ApiMethod when fuel-core's contract settles (localNotes/decisions.md → wiring).
-const dispatch = (ctx: ToolContext, method: string, args: unknown[]) =>
-  ctx.dispatch(method as ApiMethod, args);
+const dispatch = (ctx: ToolContext, method: ApiMethod, args: unknown[]) =>
+  ctx.dispatch(method, args);
 
-// The fuel day as the model reads it, with the body block (an older view without one reads as empty).
-export const bodyDayOut = (v: FuelDayView & { body?: BodyDayView }) => ({
-  ...fuelDayOut(v),
-  body: bodyOf(v),
-});
 const writeOut = (r: unknown) => {
   const w = r as { view: FuelDayView; created: string[]; warnings: unknown[] };
-  return { day: bodyDayOut(w.view), created: w.created, warnings: w.warnings };
+  return { day: fuelDayOut(w.view), created: w.created, warnings: w.warnings };
 };
 
 const CHECKIN_KEYS = CHECKIN_FIELDS;

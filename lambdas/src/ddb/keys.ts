@@ -112,6 +112,10 @@ export const sk = {
   fuelEntry: (day: string, id: string) => `fuel#d#${day}#e#${id}`,
   fuelMeta: (day: string) => `fuel#d#${day}#m`,
   fuelSteps: (day: string) => `fuel#d#${day}#s`,
+  // The body rows (docs/areas/fuel/body.md) share the day: one weigh-in, one check-in, activities by id.
+  fuelWeighIn: (day: string) => `fuel#d#${day}#w`,
+  fuelCheckin: (day: string) => `fuel#d#${day}#c`,
+  fuelActivity: (day: string, id: string) => `fuel#d#${day}#a#${id}`,
   fuelDaysPrefix: () => `fuel#d#`,
   fuelFood: (id: string) => `fuel#food#${id}`,
   fuelFoodPrefix: () => `fuel#food#`,

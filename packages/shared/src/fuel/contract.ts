@@ -458,6 +458,9 @@ export function fuelContract(h: FuelHarness) {
     expect(x.stepsDays).toEqual([]);
     expect(x.nutritionTargets).toEqual([]);
     expect(x.nutritionProfile).toBeNull();
+    expect(x.weighIns).toEqual([]);
+    expect(x.bodyActivities).toEqual([]);
+    expect(x.bodyCheckins).toEqual([]);
   });
 
   it('fuel: parse proposes, never writes', async () => {

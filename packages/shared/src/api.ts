@@ -117,6 +117,18 @@ import type {
   StepsDay,
   TargetsInput,
 } from './fuel/types';
+import type {
+  Activity,
+  ActivityInput,
+  ActivityPatch,
+  BodyCheckin,
+  BodyWriteResult,
+  CheckinPatch,
+  WeighIn,
+  WeighInInput,
+  WeighInWriteResult,
+  WeightSeries,
+} from './fuel/bodyTypes';
 
 export interface CreateTaskInput {
   title: string;
@@ -364,6 +376,10 @@ export interface ExportBundle {
   stepsDays: StepsDay[];
   nutritionTargets: NutritionTargets[];
   nutritionProfile: NutritionProfile | null;
+  // Fuel's body rows (docs/areas/fuel/body.md): live weigh-ins and activities, non-empty check-ins.
+  weighIns: WeighIn[];
+  bodyActivities: Activity[];
+  bodyCheckins: BodyCheckin[];
   settings: Settings; // always materialised — never the stub's nullable storage state
 }
 
@@ -861,6 +877,17 @@ export interface ApiClient {
   setNutritionProfile(input: ProfileInput): Promise<NutritionProfile>;
   // One chunk of an import (≤ 200 rows; the app chunks with chunkFuelImport). Idempotent on the stable ids.
   importFuel(chunk: FuelImportChunk): Promise<FuelImportResult>;
+  // Fuel's body rows (docs/areas/fuel/body.md). A day defaults to the app day and may be any date up to
+  // the calendar date. Writes answer the Fuel day after the write, like the food writes.
+  setCheckin(day: string | null | undefined, patch: CheckinPatch): Promise<BodyWriteResult>; // per field; null clears
+  setWeighIn(
+    day: string | null | undefined,
+    input: WeighInInput | null,
+  ): Promise<WeighInWriteResult>; // null clears
+  listWeights(range: DateRange): Promise<WeightSeries>; // ≤ 92 days
+  logActivity(input: ActivityInput): Promise<BodyWriteResult>; // put-if-absent on the id
+  updateActivity(day: string, id: string, patch: ActivityPatch): Promise<BodyWriteResult>;
+  deleteActivity(day: string, id: string): Promise<BodyWriteResult>; // soft; a second delete changes nothing
 
   // Full data export (JSON) — the user owns their data. A snapshot of every entity.
   exportData(): Promise<ExportBundle>;
