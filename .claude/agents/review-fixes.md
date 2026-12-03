@@ -23,7 +23,7 @@ Scope here is the fix range, not the branch diff. No range in your prompt: stop 
 - **Closed?** Trace the path the finding described; say `closed` or why not.
 - **Regression** — read the whole function each fix touched and its callers: a new edge, a changed default, a moved guard, an error path that no longer runs.
 - **Siblings** — search the named source folders for the same pattern the fix changed (the same call, guard or field at other call sites); list each twin and whether it needs the fix.
-- **Its test** — the fix has a test that fails without it.
+- **Its test** — the fix has a test that fails without it. A bug fix as phase 4 defines it (`docs/ops/FEATURE-WORKFLOW.md`) is held to the fail-to-pass rule there, its test named in the PR body's `Fail-to-pass:` line with the commit it went red on, as `review-tests` holds it under _Gaps_ and _Assertions that can't fail_: S2 `test-gap` when its test is missing and the PR body's `Fail-to-pass:` line gives no reason naming what proves the fix instead; S2 `vacuous` when its test would pass on the code before the fix.
 
 ## For each S1/S2 the list left unfixed (dropped, or a product call decided "not now")
 

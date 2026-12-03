@@ -18,8 +18,8 @@ You are the tests lens. You do not run tests; the gate did — but `pnpm gate:fa
 
 ## Unit and integration tests
 
-- **Gaps** — each changed behaviour and each failure path has a test, co-located with what changed; lambda tests in the node env.
-- **Assertions that can't fail** — for each new test: would it fail if the change were reverted? `toEqual` where an absent key matters, a mock asserted against itself, an assertion in a callback nobody awaits, a test that only checks it didn't throw.
+- **Gaps** — each changed behaviour and each failure path has a test, co-located with what changed; lambda tests in the node env. A bug fix (a change the plan, the kickoff or the PR body, `localNotes/pr-<branch>.md`, calls a fix for behaviour already on `main`, or that plainly is one) carries a fail-to-pass test, named in the PR body with the commit it went red on (`docs/ops/FEATURE-WORKFLOW.md` → phase 4): no such test, and no reason there naming what proves the fix instead, is S2, `test-gap`.
+- **Assertions that can't fail** — for each new test: would it fail if the change were reverted? `toEqual` where an absent key matters, a mock asserted against itself, an assertion in a callback nobody awaits, a test that only checks it didn't throw. A bug fix's fail-to-pass test gets the same question against the code before the fix (`git show origin/main:<path>`, or the fix commit's parent): one that would pass there can't fail for the bug it claims — S2, `vacuous`.
 - **Isolation** — shared jsdom or module state, live files, order dependence, wall-clock waits, timeouts that only hold on an idle machine.
 - **Clocks** — a test pinned to today's date or the local zone; it must hold on a UTC runner at any hour.
 - **CI parity** — a 2-CPU runner, a fixture that is gitignored, a shell fixture that must pass under the Mac's bash 3.2; a test the gate's diff-reach rules can't select locally (it runs only on GitHub), and a suite neither runs (the hook fixtures: the PR body says they ran).
