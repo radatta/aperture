@@ -138,7 +138,8 @@ export const cognitoRefresh: Scenario = {
         ctx.page.on('response', onResponse);
         try {
           const listed = ctx.page.waitForResponse(
-            (r) => r.url().endsWith('/api/listTasks') && r.status() === 200,
+            // after the refusal: a list fetch from before the reload must not start the window early
+            (r) => r.url().endsWith('/api/listTasks') && r.status() === 200 && refused.hits() === 1,
             { timeout: 30_000 },
           );
           const load = ctx.ui.goto('/tasks');

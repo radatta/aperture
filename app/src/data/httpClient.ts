@@ -32,15 +32,13 @@ export function createHttpClient(
       if (sent) headers[AUTH_HEADER] = `Bearer ${sent}`; // custom header — survives CloudFront OAC signing
       return doFetch(`${base}/api/${method}`, { method: 'POST', headers, body });
     };
-    let signedIn: boolean | undefined; // whether the call began signed in
     // A 429 never ran (retry.ts → isThrottle), so every method retries it, writes included — but never
-    // token-less for a call that began signed in: that session has ended, so it keeps the 429 it has.
+    // token-less after a send that carried a token: that session has ended, so it keeps the 429 it has.
     const sendRetrying = async () => {
       let r = await send();
-      signedIn ??= sent !== null;
       for (let i = 0; r.status === 429 && i < MAX_RETRIES; i++) {
         await sleep(retryDelayMs(i));
-        if (signedIn && !getToken()) break;
+        if (sent && !getToken()) break;
         r = await send();
       }
       return r;

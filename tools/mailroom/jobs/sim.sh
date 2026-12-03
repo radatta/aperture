@@ -1414,7 +1414,9 @@ sim_op_expect() {
   e="$(sim_point "$(jq -r '.at.x' <<<"$r")" "$(jq -r '.at.y' <<<"$r")")" || return 1
   sim_hung_err "reading $a again" && return 1
   # A re-found field keeps its find's at and frame (calibration compares them); the re-read's frame is its new `moved`.
-  sim_read_put "$a" "$(jq -c --argjson e "$e" 'if .moved then $e + {at, frame, moved: {at: .moved.at, frame: ($e.frame // .moved.frame)}} else $e end' <<<"$(sim_read_get "$a")")"
+  # What `keys` typed stays too: a later erase reads a leftover run against it.
+  sim_read_put "$a" "$(jq -c --argjson e "$e" '(if .typed then {typed} else {} end) as $ty
+    | if .moved then $e + {at, frame, moved: {at: .moved.at, frame: ($e.frame // .moved.frame)}} + $ty else $e + $ty end' <<<"$(sim_read_get "$a")")"
   if jq -e 'has("enabled")' <<<"$1" >/dev/null; then
     f="$(jq -r .enabled <<<"$e")"
     SIM_NOTE="$a enabled $f"

@@ -866,6 +866,13 @@ sfail('sim: under the walk the label on another role is not the field, even hold
 spass('sim: an erase after a keys walk reads the field where the walk re-found it', [L, BAR, {'op': 'keys', 'text': 'ab', 'in': 'bar'}, {'op': 'erase', 'n': 2, 'in': 'bar'}],
       tape=[pt(220, 895, CAPTURE, n=2), pt(220, 895, CB0), pt(198, 895, CB0), moved('ab', 60, n=1), moved('What happened?', 60)],
       notes={'2': 'typed 2 keys; re-found 60 pt lower', '3': 'erased 2'}, simCount={WALK[0]: 1, WALK[1]: 1, WALK[2]: 2, '--point 220,895 ': 3})
+# A field with no aria-label is found by its placeholder (sim_match) and recorded with an empty label: under the walk,
+# a same-role element counts only inside the moved frame.
+UNL = el('AXTextArea', '', 'What happened?', 25, 877, 346, 36)
+sfail('sim: under the walk a field found with no label counts only inside the moved frame', 'MISS', [L, F('What happened?', 220, 895, 'u'), {'op': 'erase', 'n': 2, 'in': 'u'}],
+      tape=[pt(220, 895, CAPTURE, n=1), pt(220, 895, UNL, n=1), pt(220, 895, el('AXStaticText', 'Reflection', '', 53, 205, 80, 20)), pt(198, 895, el('AXStaticText', 'Reflection', '', 53, 205, 80, 20))]
+      + [{'m': w, 'out': el('AXTextArea', '', '', 25, 200, 346, 36)} for w in WALK],
+      simCount={**{w: 1 for w in WALK}})
 spass('sim: the second look being the field still counts its letters', KV('tap'),
       tape=[pt(220, 895, CAPTURE, n=2), pt(220, 895, CB0, n=1), typed('A', 198, n=1), typed('Ab')],
       notes={'2': 'via tap, drops 1'}, fileHas=[[TRIAL, '"op":"keys","via":"tap","n":2,"drops":1']])

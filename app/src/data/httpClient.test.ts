@@ -268,6 +268,19 @@ describe('createHttpClient (RPC transport)', () => {
       expect(h.reauths()).toBe(0);
     });
 
+    it('a re-send whose session ends in its backoff keeps the 429, never going token-less', async () => {
+      const h = harness(
+        null,
+        { status: 401, then: 't1' },
+        { status: 429, then: null },
+        { status: 401 },
+      );
+      const err = await h.api.listTasks().catch((e: unknown) => e);
+      expect((err as ApiError).status).toBe(429);
+      expect(h.sentWith).toEqual([undefined, 'Bearer t1']);
+      expect(h.reauths()).toBe(0);
+    });
+
     // Regression rows, green on main too: a 401 on the token still current is the session itself.
     it('asks for re-auth on a 401 for the current token, or a token-less call with still no token', async () => {
       const current = harness('t1', { status: 401 });

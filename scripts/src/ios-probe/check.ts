@@ -502,10 +502,19 @@ export async function checkJob(
             const at = { x: recAt.x, y: recAt.y + d };
             if (at.y < 0 || at.y >= VIEWPORT.h) continue;
             const e = await page.read(at);
-            if (!isField(e)) continue;
+            const moved = { ...fr, y: fr.y + d };
+            // sim.sh's strict walk read: a field found with no label counts only inside the moved frame
+            const c = e && { x: e.frame.x + e.frame.w / 2, y: e.frame.y + e.frame.h / 2 };
+            const inMoved =
+              !!c &&
+              c.x >= moved.x &&
+              c.x <= moved.x + moved.w &&
+              c.y >= moved.y &&
+              c.y <= moved.y + moved.h;
+            if (!isField(e) || (!rec.el.label && !inMoved)) continue;
             now = e;
             where = `${op.in} re-found ${Math.abs(d)} pt ${d > 0 ? 'lower' : 'higher'}, at (${at.x},${at.y})`;
-            found.set(op.in, { ...rec, moved: { at, frame: { ...fr, y: fr.y + d } } });
+            found.set(op.in, { ...rec, moved: { at, frame: moved } });
             break;
           }
         if (holds(now)) add(i, op, 'pass', where);

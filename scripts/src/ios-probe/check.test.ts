@@ -424,12 +424,52 @@ describe('checkJob mirrors sim.sh', () => {
     const page = DOCK();
     const type = page.type;
     page.type = async (t) => (await type(t), page.move('Capture log', 62)); // the 62 pt the AX frame read high
-    const r = await checkJob(page, job([tapBar, bar300, { op: 'keys', text: 'zz', in: 'bar' }]));
-    expect(r.ops.at(-1)).toMatchObject({
-      status: 'pass',
-      note: 'bar re-found 60 pt lower, at (300,570)',
-    });
-    expect(r.found!.bar!.frame).toEqual({ x: 25, y: 489, w: 346, h: 36 });
+    const r = await checkJob(
+      page,
+      job([
+        tapBar,
+        bar300,
+        { op: 'keys', text: 'zz', in: 'bar' },
+        { op: 'expect', as: 'bar', valueIs: 'zz' },
+      ]),
+    );
+    expect(r.ops.slice(-2)).toMatchObject([
+      { status: 'pass', note: 'bar re-found 60 pt lower, at (300,570)' },
+      { status: 'pass' },
+    ]);
+    expect(r.found!.bar!.frame).toEqual({ x: 25, y: 489, w: 346, h: 36 }); // the expect's re-read moved nothing
+  });
+
+  it('walks a field found with no label only to a read inside the moved frame (sim.sh strict)', async () => {
+    const page = fakePage([
+      {
+        role: 'AXTextArea',
+        label: '',
+        value: 'What happened?',
+        frame: { x: 25, y: 489, w: 346, h: 36 },
+      },
+    ]);
+    const backspace = page.backspace;
+    // the field drops out of reach, and a same-role element centred far below the moved frame covers the walk
+    page.backspace = async (k) => (
+      await backspace(k),
+      page.move('', 300),
+      page.add({
+        role: 'AXTextArea',
+        label: '',
+        value: '',
+        frame: { x: 0, y: 520, w: 440, h: 400 },
+      })
+    );
+    const find: IosOp = {
+      op: 'find',
+      label: 'What happened?',
+      near: { x: 300, y: 505 },
+      radius: 10,
+      as: 'u',
+    };
+    const r = await checkJob(page, job([find, { op: 'erase', n: 1, in: 'u' }]));
+    expect(r.ops.at(-1)!.note).toMatch(/^MISS: /); // a same-role element centred outside the moved frame is not the field
   });
 
   it('never walks off screen (sim_walk_field: 0 ≤ y < SIM_H)', async () => {

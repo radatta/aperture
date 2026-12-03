@@ -126,6 +126,9 @@ describe('mailroom runner', () => {
       runnerText(),
       readFileSync(`${TOOLS_DIR}install.sh`, 'utf8'),
       readFileSync(`${TOOLS_DIR}run-fixtures.sh`, 'utf8'),
+      ...readdirSync(`${TOOLS_DIR}bench`)
+        .filter((n) => n.endsWith('.sh'))
+        .map((n) => readFileSync(`${TOOLS_DIR}bench/${n}`, 'utf8')),
     ];
     const bad = src
       .join('\n')
