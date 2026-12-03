@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { addDays, fmtMonthShortDay, todayKey } from '@aperture/shared';
+import { addDays, todayKey } from '@aperture/shared';
 import { createStubClient } from '../../data/stubClient';
 import { renderApp } from '../../test/utils';
 
 beforeEach(() => globalThis.localStorage?.clear());
 afterEach(() => vi.restoreAllMocks());
 
-const today = todayKey(4);
+const today = () => todayKey(4);
+// The row spells out a year other than today's ("until Jan 14, 2027"), so a test that reads the row back pins the
+// clock — Date only, so user-event and waitFor keep real timers; setup.ts restores it after each test.
+const pinClock = (now: Date) => vi.useFakeTimers({ toFake: ['Date'], now });
 const stub = () => createStubClient({ seed: false, storageKey: `recurring-${Math.random()}` });
 
 async function openForm(api = stub()) {
@@ -20,59 +23,69 @@ async function openForm(api = stub()) {
 }
 
 describe('RecurringSection — cadences', () => {
-  it('a new series takes a due offset and an until, and its row reads them back', async () => {
-    const until = addDays(today, 30);
-    const { api, user } = await openForm();
-    await user.type(screen.getByLabelText('Title'), 'Weekly report');
-    await user.selectOptions(screen.getByLabelText('Repeats'), 'weekdays');
-    await user.type(screen.getByLabelText('Estimate (min)'), '60');
-    await user.selectOptions(screen.getByLabelText('Due'), '1');
-    // A native date input takes its value as YYYY-MM-DD (the key the stub stores verbatim).
-    await user.type(screen.getByLabelText('Until'), until);
-    await user.click(screen.getByRole('button', { name: 'Add series' }));
+  it.each([
+    ['this year', new Date(2026, 5, 10, 12), 'until Jul 10'],
+    ['next year', new Date(2026, 11, 15, 12), 'until Jan 14, 2027'],
+  ])(
+    'a new series takes a due offset and an until (%s), and its row reads them back',
+    async (_, now, text) => {
+      pinClock(now);
+      const until = addDays(today(), 30);
+      const { api, user } = await openForm();
+      await user.type(screen.getByLabelText('Title'), 'Weekly report');
+      await user.selectOptions(screen.getByLabelText('Repeats'), 'weekdays');
+      await user.type(screen.getByLabelText('Estimate (min)'), '60');
+      await user.selectOptions(screen.getByLabelText('Due'), '1');
+      // A native date input takes its value as YYYY-MM-DD (the key the stub stores verbatim).
+      await user.type(screen.getByLabelText('Until'), until);
+      await user.click(screen.getByRole('button', { name: 'Add series' }));
 
-    await waitFor(async () => expect(await api.listSeries()).toHaveLength(1));
-    const [series] = await api.listSeries();
-    expect(series).toMatchObject({
-      title: 'Weekly report',
-      defaultEstimateMin: 60,
-      dueOffsetDays: 1,
-      until,
-      anchorDate: today,
-    });
-    await screen.findByText(`Weekdays · due next day · until ${fmtMonthShortDay(until)}`);
-    // The form closed and the draft cleared.
-    expect(screen.queryByLabelText('Title')).toBeNull();
-  });
+      await waitFor(async () => expect(await api.listSeries()).toHaveLength(1));
+      const [series] = await api.listSeries();
+      expect(series).toMatchObject({
+        title: 'Weekly report',
+        defaultEstimateMin: 60,
+        dueOffsetDays: 1,
+        until,
+        anchorDate: today(),
+      });
+      await screen.findByText(`Weekdays · due next day · ${text}`);
+      // The form closed and the draft cleared.
+      expect(screen.queryByLabelText('Title')).toBeNull();
+    },
+  );
 
-  it('no cadence reads as the rule alone; an until already past reads "ended" with Stop still offered', async () => {
-    const api = stub();
-    await api.upsertSeries({
-      title: 'Standup',
-      categoryId: null,
-      defaultEstimateMin: 15,
-      rule: { kind: 'daily' },
-      anchorDate: today,
-    });
-    await api.upsertSeries({
-      title: 'Old lab',
-      categoryId: null,
-      defaultEstimateMin: 60,
-      rule: { kind: 'weekly', daysOfWeek: [1] },
-      anchorDate: addDays(today, -60),
-      dueOffsetDays: 2,
-      until: addDays(today, -1),
-    });
-    renderApp({ api, path: '/tasks?lens=recurring' });
-    await screen.findByText('Every day');
-    const old = screen.getByText('Old lab').closest('div[class*="rounded"]') ?? document.body;
-    expect(
-      within(old as HTMLElement).getByText(
-        `Mon · due in 2 days · ended ${fmtMonthShortDay(addDays(today, -1))}`,
-      ),
-    ).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: 'Stop' })).toHaveLength(2);
-  });
+  it.each([
+    ['this year', new Date(2026, 5, 10, 12), 'ended Jun 9'],
+    ['last year', new Date(2027, 0, 1, 12), 'ended Dec 31, 2026'],
+  ])(
+    'no cadence reads as the rule alone; an until already past (%s) reads "ended" with Stop still offered',
+    async (_, now, text) => {
+      pinClock(now);
+      const api = stub();
+      await api.upsertSeries({
+        title: 'Standup',
+        categoryId: null,
+        defaultEstimateMin: 15,
+        rule: { kind: 'daily' },
+        anchorDate: today(),
+      });
+      await api.upsertSeries({
+        title: 'Old lab',
+        categoryId: null,
+        defaultEstimateMin: 60,
+        rule: { kind: 'weekly', daysOfWeek: [1] },
+        anchorDate: addDays(today(), -60),
+        dueOffsetDays: 2,
+        until: addDays(today(), -1),
+      });
+      renderApp({ api, path: '/tasks?lens=recurring' });
+      await screen.findByText('Every day');
+      const old = screen.getByText('Old lab').closest('div[class*="rounded"]') ?? document.body;
+      expect(within(old as HTMLElement).getByText(`Mon · due in 2 days · ${text}`)).toBeTruthy();
+      expect(screen.getAllByRole('button', { name: 'Stop' })).toHaveLength(2);
+    },
+  );
 
   it('a refused save says so inline and keeps the draft', async () => {
     const api = stub();
