@@ -46,7 +46,9 @@ export const CATEGORY_SUGGEST_IOS_PATHS = [
   'scripts/src/devcheck/scenarios/category-suggest-ios.ts',
 ];
 // The Body page's kg field on the Simulator (fuel-body-ios): the page, its field and charts with their measured width,
-// and Home's way in (the mode switch it taps, the Fuel card, the tabs). Not routes.tsx: every new page edits it.
+// and Home's way in (the mode switch it taps, the mode pin its relaunch relies on, the Fuel card, the tabs). Not
+// routes.tsx: every new page edits it. Not fuel-body.ts, whose day helpers the iOS seed borrows: listing it would send
+// every body-scenario edit to slot A, and its own steps run the same helpers on either slot.
 export const FUEL_BODY_IOS_PATHS = [
   'app/src/pages/Fuel/index.tsx',
   'app/src/pages/Fuel/BodyPage.tsx',
@@ -54,6 +56,7 @@ export const FUEL_BODY_IOS_PATHS = [
   'app/src/pages/Fuel/FuelTabs.tsx',
   'app/src/pages/Home/FuelCard.tsx',
   'app/src/modules/home/ModeSwitch.tsx',
+  'app/src/modules/home/HomeModeProvider.tsx',
   'app/src/components/Field/**',
   'app/src/components/DayChart/**',
   'app/src/lib/useMeasuredSize.ts',

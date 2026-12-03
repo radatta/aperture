@@ -104,7 +104,7 @@ function CheckinCard({
             line={pts}
             fmt={(v) => `${v}${unit}`}
             empty={`No ${name.toLowerCase()} answers in ${SPARK_DAYS} days`}
-            label={`${name} over ${SPARK_DAYS} days, ${pts.length} check-ins${pts.length ? `, average ${avg(pts)}${unit}` : ''}`}
+            label={`${name} over ${SPARK_DAYS} days, ${pts.length} check-in${pts.length === 1 ? '' : 's'}${pts.length ? `, average ${avg(pts)}${unit}` : ''}`}
           />
         </div>
       ))}

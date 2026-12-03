@@ -17,6 +17,7 @@ import { useBacklog } from '../../data/hooks/useBacklog';
 import { useHabits } from '../../data/hooks/useHabits';
 import { useLog } from '../../data/hooks/useLog';
 import { useSettings } from '../../data/hooks/useSettings';
+import { useFuelToday } from '../../data/hooks/useFuel';
 import { useAllTasks } from '../../data/hooks/useTasks';
 import { useDay, useSetIntent, useSetReflection } from '../../data/hooks/useDay';
 import { useHomeMode } from '../../modules/home/home-context';
@@ -45,8 +46,8 @@ import { LockIcon } from '../../components/icons';
 // budget / estimate-vs-actual slots; the rest stay honest placeholders until their phases land.
 export function HomePage() {
   const { mode } = useHomeMode();
-  const { data: settings } = useSettings();
-  const today = todayKey(settings?.dayStartHour ?? 4);
+  // On the minute clock: a pinned mode never re-renders Home at the day's start, and FuelCard writes to `today`.
+  const today = useFuelToday();
 
   return (
     <div className="flex flex-col gap-4">

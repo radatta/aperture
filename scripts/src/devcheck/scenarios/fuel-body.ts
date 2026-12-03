@@ -861,6 +861,7 @@ export const fuelBody: Scenario = {
           fluxDaysPerWeek: want,
           ...(before ? {} : { cal: 2000, proteinG: 120, fatG: 60, carbsG: 220 }),
         });
+        expect(t.created && t.targets.fluxDaysPerWeek === want, 'the step’s goal was written', t);
         try {
           await neckOnPage(ctx, sets, want);
         } finally {
@@ -954,12 +955,13 @@ export const fuelBody: Scenario = {
         );
         // Home in morning mode, back from its weights read (it starts after the day read lands), so an absent
         // line is an answer, never a read still on its way.
+        // Armed before the load: in morning hours Home sends the read by itself and the click changes nothing.
         const morning = async () => {
-          await ctx.ui.goto('/');
           const weights = ctx.page.waitForResponse(
             (r) => r.url().endsWith('/api/listWeights') && r.status() === 200,
             { timeout: 20_000 },
           );
+          await ctx.ui.goto('/');
           await ctx.page.getByRole('button', { name: 'Morning', exact: true }).click();
           await weights;
           await ctx.page

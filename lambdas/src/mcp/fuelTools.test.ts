@@ -273,6 +273,24 @@ describe('fuel MCP tools (T27)', () => {
     expect(fuelDayQueries(n)).toBe(1);
   });
 
+  // The summary's read count, end to end (engine wiring over the Dynamo store): the day collection once, the
+  // targets once, one `flux#` range; a range not ending on the app day adds the 14-day weigh-in window.
+  it('a body summary reads the day range, the targets and Flux once each', async () => {
+    await setup.setWeighIn('2026-08-18', { kg: 74 });
+    const read = async (args: Record<string, unknown>) => {
+      const n = doc.queries.length;
+      await setup.getBodySummary(args);
+      return doc.queries.slice(n).map((q) => q.prefix.split('#').slice(0, 2).join('#'));
+    };
+    expect((await read({})).sort()).toEqual(['flux#', 'fuel#d', 'fuel#target']);
+    expect((await read({ days: 7, to: '2026-07-01' })).sort()).toEqual([
+      'flux#',
+      'fuel#d',
+      'fuel#d',
+      'fuel#target',
+    ]);
+  });
+
   it('bad arguments are param errors before any write', async () => {
     await expect(call('log_food', { items: [] })).rejects.toBeInstanceOf(RpcParamError);
     await expect(call('log_food', { items: [{ name: 'x' }], when: 'now' })).rejects.toThrow(

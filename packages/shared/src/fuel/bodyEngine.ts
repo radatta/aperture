@@ -176,7 +176,12 @@ export class BodyEngine<V> {
       covered ? [] : this.d.store.weighIns(promptFrom, today, this.d.strong()),
       this.d.fluxSets(addDays(from, -1), to),
     ]);
-    const byDay = new Map([...range.body.weighIns, ...prompt].map((w) => [w.day, w]));
+    // A day read by both keeps the newer row (two parallel reads can straddle another client's write).
+    const byDay = new Map<string, WeighIn>();
+    for (const w of [...range.body.weighIns, ...prompt]) {
+      const had = byDay.get(w.day);
+      if (!had || w.updatedAt > had.updatedAt) byDay.set(w.day, w);
+    }
     return bodySummary({
       from,
       to,
