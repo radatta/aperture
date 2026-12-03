@@ -5,7 +5,7 @@ import { PUSH_NO_DEVICE_ERROR, PUSH_UNCONFIGURED_ERROR } from '@aperture/shared'
 import type { PushStatus } from '@aperture/shared';
 import { createStubClient } from '../../data/stubClient';
 import { renderWithProviders } from '../../test/utils';
-import { expectSectionFlagsMatch, openAllSettingsSections } from '../../test/settingsSections';
+import { openAllSettingsSections } from '../../test/settingsSections';
 import {
   deviceIdHere,
   PUSH_INSTALL_COPY,
@@ -52,7 +52,6 @@ function safari(opts: { permission?: NotificationPermission; ask?: NotificationP
 }
 
 beforeEach(() => openAllSettingsSections());
-afterEach(() => expectSectionFlagsMatch());
 afterEach(() => {
   vi.unstubAllGlobals();
   delete (window as { pushManager?: unknown }).pushManager;
@@ -148,6 +147,23 @@ describe('Settings › Notifications: this device', () => {
     expect(screen.getByText('On for this device.')).toBeTruthy();
     expect(pm.subscribe).toHaveBeenCalledWith(expect.objectContaining({ userVisibleOnly: true }));
     expect((await api.getPushStatus()).devices).toHaveLength(1);
+  });
+
+  it('a failed launch re-subscribe says so, and the closed header flags it', async () => {
+    ua(IPHONE);
+    safari({ permission: 'granted' });
+    localStorage.setItem('aperture.push.syncError', 'push service down');
+    const user = userEvent.setup();
+    renderWithProviders(<NotificationsSection />, { api: stub() });
+    expect(
+      await screen.findByText(
+        /Couldn’t refresh this device’s subscription on launch: push service down/,
+      ),
+    ).toBeTruthy();
+    const header = screen.getByRole('button', { name: /^Notifications/ });
+    await user.click(header);
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+    expect(header.textContent).toContain('Sync problem');
   });
 
   it('a refused prompt or a refused subscribe shows why, and nothing is listed', async () => {

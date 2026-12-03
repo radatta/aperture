@@ -99,10 +99,15 @@ export function SettingsSection({
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
-  // A later link to this section (same page, new location) opens it again. Arrival never writes storage.
-  const firstKey = useRef(location.key);
+  // A later arrival (a link, or Back to the entry it first came in on: a new location either way) opens it
+  // again; the mount's own arrival is the initial state. Arrival never writes storage.
+  const mounted = useRef(false);
   useEffect(() => {
-    if (!arrived || location.key === firstKey.current) return;
+    if (!mounted.current) {
+      mounted.current = true;
+      return;
+    }
+    if (!arrived) return;
     openRef.current = true;
     setOpen(true);
   }, [arrived, location.key]);
