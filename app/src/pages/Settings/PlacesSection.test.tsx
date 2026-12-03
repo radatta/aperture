@@ -1,12 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AUTH_HEADER, PLACE_TOKEN_PREFIX, PLACE_TOKEN_RACE_ERROR } from '@aperture/shared';
 import { createStubClient } from '../../data/stubClient';
 import { renderWithProviders } from '../../test/utils';
+import { expectSectionFlagsMatch, openAllSettingsSections } from '../../test/settingsSections';
 import { PlacesSection } from './PlacesSection';
 
-beforeEach(() => globalThis.localStorage?.clear());
+beforeEach(() => {
+  globalThis.localStorage?.clear();
+  openAllSettingsSections();
+});
+afterEach(() => expectSectionFlagsMatch());
 
 const stub = () => createStubClient({ seed: false, storageKey: `places-${Math.random()}` });
 

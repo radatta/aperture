@@ -106,8 +106,27 @@ export interface Interception {
   release(): Promise<void>;
 }
 
+// The ids of SettingsSection.tsx's SETTINGS_SECTIONS, in page order (a test pins the two equal).
+export const SETTINGS_SECTION_IDS = [
+  'categories',
+  'places',
+  'capture',
+  'calendar',
+  'notifications',
+  'preferences',
+  'finances',
+  'flux',
+  'leetcode',
+  'data',
+] as const;
+export type SettingsSectionId = (typeof SETTINGS_SECTION_IDS)[number];
+
 export interface Ui {
   goto(path: string): Promise<void>;
+  // Settings sections start collapsed (app/src/pages/Settings/SettingsSection.tsx): a full load of /settings,
+  // then this section opened if it isn't. Never closes one, so it's safe to repeat. Every scenario that uses
+  // a Settings control gets there through this (DEV-CHECK.md → Rows).
+  openSettings(id: SettingsSectionId): Promise<void>;
   captureTask(line: string): Promise<void>;
   expectText(text: string | RegExp, timeoutMs?: number): Promise<void>;
   setTheme(theme: 'light' | 'dark'): Promise<void>;
@@ -201,6 +220,15 @@ export function createUi(page: PwPage): Ui {
       assertDevOrigin(url);
       await page.goto(url, { waitUntil: 'domcontentloaded' });
       await page.locator(SHELL).waitFor({ timeout: 30_000 });
+    },
+    async openSettings(id) {
+      await ui.goto('/settings');
+      const header = page.locator(`button[aria-controls="settings-panel-${id}"]`);
+      await header.waitFor({ timeout: 30_000 }); // a missing header throws: the id or the page moved
+      if ((await header.getAttribute('aria-expanded')) !== 'true') await header.click();
+      await page
+        .locator(`button[aria-controls="settings-panel-${id}"][aria-expanded="true"]`)
+        .waitFor({ timeout: 10_000 });
     },
     async captureTask(line) {
       await page.getByRole('button', { name: 'Task', exact: true }).click();

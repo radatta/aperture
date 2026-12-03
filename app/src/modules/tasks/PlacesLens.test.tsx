@@ -181,7 +181,7 @@ describe('Places lens', () => {
     const { unmount } = renderApp({ api: empty, path: '/tasks?lens=places' });
     expect(await screen.findByText('No places yet.')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Open Settings' }).getAttribute('href')).toBe(
-      '/settings',
+      '/settings#places',
     );
     unmount();
 

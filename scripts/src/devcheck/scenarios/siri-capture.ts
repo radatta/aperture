@@ -692,7 +692,7 @@ export const siriCapture: Scenario = {
           throw new Error(
             `the test user already holds ${live.length} capture tokens (${live.map((t) => t.name).join(', ')}) — revoke the strays`,
           );
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('capture');
         await nameField(ctx).fill(nameA(ctx));
         tokenA = await takeRevealedToken(ctx, () => makeButton(ctx).click());
         const listed = await until(
@@ -723,7 +723,7 @@ export const siriCapture: Scenario = {
         };
         ctx.page.on('request', watch);
         try {
-          await ctx.ui.goto('/settings');
+          await ctx.ui.openSettings('capture');
           const field = nameField(ctx);
           const refusedWith = async (name: string, why: string | null, shot: string) => {
             await field.fill(name);
@@ -763,7 +763,7 @@ export const siriCapture: Scenario = {
       title: 'A mint the server fails (injected 503): the reason shown, the name kept, no token',
       async run(ctx) {
         const before = (await ctx.api.reads.listScopedTokens()).length;
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('capture');
         const name = line(ctx, 'unminted');
         await nameField(ctx).fill(name);
         const failing = await ctx.intercept('mintScopedToken', { status: 503, times: 1 });
@@ -796,7 +796,7 @@ export const siriCapture: Scenario = {
       async run(ctx) {
         const failing = await ctx.intercept('listScopedTokens', { status: 500 });
         try {
-          await ctx.ui.goto('/settings');
+          await ctx.ui.openSettings('capture');
           const failed = ctx.page.getByText('Couldn’t load capture tokens.', { exact: true });
           await failed.waitFor({ state: 'visible', timeout: 20_000 }); // after the query layer's retries
           if (await ctx.page.getByText(/No capture tokens yet/).isVisible())
@@ -824,7 +824,7 @@ export const siriCapture: Scenario = {
       proves: ['recipe'],
       title: 'Set up the Siri Shortcut: this origin’s /api/capture and the header key',
       async run(ctx) {
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('capture');
         await ctx.page
           .getByRole('button', { name: 'Set up the Siri Shortcut', exact: true })
           .click({ timeout: 15_000 });
@@ -854,7 +854,7 @@ export const siriCapture: Scenario = {
       title:
         'A revoke the server fails (injected 500): “Couldn’t revoke”, the token kept and working',
       async run(ctx) {
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('capture');
         await rowButton(ctx, nameB(ctx)).click({ timeout: 15_000 });
         const confirm = confirmText(ctx, nameB(ctx));
         await confirm.waitFor({ state: 'visible', timeout: 5_000 });
@@ -885,7 +885,7 @@ export const siriCapture: Scenario = {
       proves: ['revoke-cancel'],
       title: 'Revoke… then Cancel: the token stays, and still captures',
       async run(ctx) {
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('capture');
         await rowButton(ctx, nameA(ctx)).click({ timeout: 15_000 });
         const confirm = confirmText(ctx, nameA(ctx));
         await confirm.waitFor({ state: 'visible', timeout: 5_000 });
@@ -923,7 +923,7 @@ export const siriCapture: Scenario = {
       title: 'Revoke… → Revoke: gone from the list, its token 401s, the neighbour still captures',
       async run(ctx) {
         const S = await loadShared();
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('capture');
         await rowButton(ctx, nameA(ctx)).click({ timeout: 15_000 });
         const confirm = confirmText(ctx, nameA(ctx));
         await confirm.waitFor({ state: 'visible', timeout: 5_000 });

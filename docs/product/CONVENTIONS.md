@@ -182,7 +182,8 @@ on close — except when the action removed that trigger (a destructive row acti
 left alone rather than aimed at a node about to unmount, or handed to the list container
 (`useRowAction`, `TaskModalHost`) — never `<body>`. After a mouse/touch close `useDisclosure` returns
 focus without the ring (only Tab counts as keyboard navigation). If you add another popover or
-collapse-in-place control, use `useDisclosure` rather than a bare `useState`. When the focused
+collapse-in-place control, use `useDisclosure` rather than a bare `useState` — except a Settings
+section, which is always open-able and remembered (below), so it has its own shell. When the focused
 element itself disappears (a banner that clears, a list row that re-renders), a page can install
 `lib/useFocusRescue` as the backstop: a frame later, if focus fell to `<body>`, it goes to the page's
 chosen fallback. Move focus with `lib/focus` `revealFocus`, which scrolls the target clear of the dock
@@ -191,6 +192,20 @@ chosen fallback. Move focus with `lib/focus` `revealFocus`, which scrolls the ta
 **Page keyboard shortcuts** skip typing targets (`lib/keys` `isTypingTarget`), open dialogs, modified
 keys and keys already handled (`defaultPrevented`). `/` belongs to capture (CaptureBar) unless a page
 has its own search, which claims it in the capture phase — today only the Finances All tab.
+
+**A Settings section goes through `pages/Settings/SettingsSection`.** Its header is a button in an `h2`
+(`aria-expanded`, `aria-controls`); every section starts closed and its open state is kept per device
+under `aperture.settings.open.<id>` (`'1'` open, anything else closed; a blocked store still renders and
+toggles), written only by the header's tap. The id is the section's anchor: a link to `/settings#<id>`
+(or Google's `?google=` return, for `calendar`) opens it for that visit without storing it. The panel stays
+mounted while closed (`hidden`), so typed text, a one-time token reveal and an error that lands later all
+survive a collapse; closing with focus inside moves focus to the header first (WebKit fires no blur on a
+field hidden by `display: none`, so a blur-save would never run). **Every danger or gold line inside a
+section has a `SectionFlag` beside it**, under the same condition, so a closed section shows "Didn’t
+load", "Not saved" and the like in its header (never fail silently); `test/settingsSections.ts`'s
+`expectSectionFlagsMatch`, in each Settings test file's `afterEach`, fails a line without one. A new
+section adds its id to `SETTINGS_SECTIONS` and the devcheck's `SETTINGS_SECTION_IDS` (a test pins the
+two), and its tests open it with `openAllSettingsSections`.
 
 **Empty states go through `components/EmptyState`.** React Query defaults `data` to `[]`, so
 branching on `list.length === 0` alone asserts "Backlog is clear" while the query is still in flight.

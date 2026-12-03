@@ -416,7 +416,7 @@ export const partsV2bReads: Scenario = {
       async run(ctx) {
         const label = name(ctx, 'cat');
         const renamed = `${label} renamed`;
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('categories');
         const field = ctx.page.getByRole('textbox', { name: `Rename ${label}`, exact: true });
         await field.fill(renamed);
         await field.press('Tab'); // blur commits the rename

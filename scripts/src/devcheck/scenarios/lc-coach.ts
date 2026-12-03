@@ -2391,7 +2391,7 @@ export const lcCoach: Scenario = {
         // Premium in Settings: off, then on, each surviving a reload. On is the default and is restored.
         try {
           const box = () => ctx.page.getByRole('checkbox', { name: /I have LeetCode Premium/ });
-          await ctx.ui.goto('/settings');
+          await ctx.ui.openSettings('leetcode');
           if (!(await box().isChecked())) fail('LeetCode Premium starts off');
           await box().click();
           for (let i = 0; (await ctx.api.reads.getSettings()).leetcodePremium !== false; i++)

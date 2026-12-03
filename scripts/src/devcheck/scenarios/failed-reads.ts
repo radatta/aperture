@@ -364,7 +364,7 @@ export const failedReads: Scenario = {
       title: 'One 429 on listCategories is retried away',
       async run(ctx) {
         const i = await ctx.intercept('listCategories', { times: 1 });
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('categories');
         await until('the retried categories read', () => i.passed() >= 1);
         await wait(SETTLE_MS);
         if (await ctx.page.getByText(SETTINGS_CATEGORIES).count())
@@ -382,7 +382,7 @@ export const failedReads: Scenario = {
       async run(ctx) {
         // Dropped, not 429: a 429 is retried inside the http client and never reaches the query layer's retry.
         const i = await ctx.intercept('listCategories', { abort: true });
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('categories');
         await ctx.ui.expectText(SETTINGS_CATEGORIES, 15_000);
         const tries = i.hits(); // at the moment it shows, before any later reader refetches
         if (tries !== 3) throw new Error(`expected 3 tries (1 + 2 retries), saw ${tries}`);

@@ -95,7 +95,7 @@ describe('Flux page', () => {
     const api = await accepted();
     const roll = await api.upsertRoll({ name: 'Neck', categoryId: null, estimateMin: 15 });
     const user = userEvent.setup();
-    const { unmount } = renderApp({ api, path: '/settings' });
+    const { unmount } = renderApp({ api, path: '/settings#flux' });
     const select = (await screen.findByLabelText('Count sessions as reps of')) as HTMLSelectElement;
     await waitFor(() => expect(select.options).toHaveLength(2));
     await user.selectOptions(select, roll.id);
