@@ -510,7 +510,7 @@ export const quickAdd: Scenario = {
 };
 ```
 
-`ctx` has `page` (Playwright), `ui` (`goto`, `captureTask`, `expectText`, `setTheme`), `api` (reads, and the
+`ctx` has `page` (Playwright), `ui` (`goto`, `openSettings`, `captureTask`, `expectText`, `setTheme`), `api` (reads, and the
 ledger-guarded writes), `mcp` (the same, through dev's `/mcp` as the test user), `intercept` (_Injected failures_), `shot`, `createdIds()`, `consoleErrors()`, `dates` (LA today/tomorrow) and `nonce`
 (makes a title findable on screen — never a cleanup key). A step throws to fail; the rest of that scenario is
 skipped, the next one still runs, cleanup always does. Prefer the grammar line (space, pipe, space) when the
@@ -608,6 +608,11 @@ has no rows (`MATRIX_EXEMPT`) — it proves the harness, not a feature.
 
 - **Roles and labels, never CSS** (`getByRole`, `getByLabel`, `getByText`), and **assert behaviour** — what the
   server holds, what the user sees — not DOM shape. A class or layout change shouldn't break a scenario.
+- **A Settings control is reached through `ctx.ui.openSettings('<section id>')`**, never a bare
+  `goto('/settings')`: sections start collapsed, so a control in a closed one is hidden. It loads
+  `/settings`, opens that section if it isn't, and never closes one, so a repeat is harmless and scenario
+  order doesn't matter. A bare goto stays only for what sits outside every section (the build stamp, the
+  dock). `settings-collapse` proves the sections themselves.
 - **You change the UI, you update its scenario**, in the same PR — its iOS probe points too (`pnpm ios-probe`, IOS-CHECK.md → _Probe check_).
 - **An old scenario failing on an unrelated PR** (with `--feature`, under _Other scenarios (regression)_ → _Not proven_) is
   still a bug (phase 9) — read its code path first. To show it

@@ -41,7 +41,7 @@ export function DayShapeCard({ mode }: { mode: 'morning' | 'day' }) {
           <Text size="sm" tone="muted">
             Connect a calendar to see how your day is actually broken up.
           </Text>
-          <Link to="/settings" className="text-teal">
+          <Link to="/settings#calendar" className="text-teal">
             <Text size="xs" tone="teal">
               Connect Google Calendar →
             </Text>
@@ -58,7 +58,7 @@ export function DayShapeCard({ mode }: { mode: 'morning' | 'day' }) {
           <Text size="sm" tone="muted">
             Pick which calendars feed your day shape.
           </Text>
-          <Link to="/settings" className="text-teal">
+          <Link to="/settings#calendar" className="text-teal">
             <Text size="xs" tone="teal">
               Choose calendars →
             </Text>
@@ -103,7 +103,7 @@ export function DayShapeCard({ mode }: { mode: 'morning' | 'day' }) {
           </>
         )}
         {needsReconnect.length > 0 && (
-          <Link to="/settings" className="text-gold">
+          <Link to="/settings#calendar" className="text-gold">
             <Text size="xs" tone="gold">
               {needsReconnect.map((a) => a.email).join(', ')} needs reconnecting →
             </Text>

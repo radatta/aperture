@@ -63,6 +63,14 @@ describe('routing', () => {
     expect(await screen.findByText('Hours available today')).toBeTruthy();
   });
 
+  it('Day shape’s connect link opens Settings at the Calendar section', async () => {
+    const user = userEvent.setup();
+    renderApp({ seed: false }); // the seed connects an account
+    await user.click(screen.getByRole('button', { name: 'Morning' }));
+    const link = await screen.findByRole('link', { name: 'Connect Google Calendar →' });
+    expect(link.getAttribute('href')).toBe('/settings#calendar');
+  });
+
   it('deep-links straight to the log', async () => {
     renderApp({ path: '/log' });
     await timersAdopted();

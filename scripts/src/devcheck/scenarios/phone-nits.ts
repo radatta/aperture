@@ -262,7 +262,7 @@ export const phoneNits: Scenario = {
         if (!active.length) needsYou('the dev test user has no category to show a row for');
         const { label } = active.sort((a, b) => a.order - b.order)[0]!;
         await at(ctx, FLOOR, async () => {
-          await ctx.ui.goto('/settings');
+          await ctx.ui.openSettings('categories');
           const input = await boxOf(ctx.page.getByLabel(`Rename ${label}`), 'the rename input');
           const up = await boxOf(ctx.page.getByLabel(`Move ${label} up`), 'the up arrow');
           const down = await boxOf(ctx.page.getByLabel(`Move ${label} down`), 'the down arrow');

@@ -1,12 +1,17 @@
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AUTH_HEADER, CAPTURE_SAY, SCOPED_TOKENS_MAX } from '@aperture/shared';
 import { createStubClient } from '../../data/stubClient';
 import { renderWithProviders } from '../../test/utils';
+import { expectSectionFlagsMatch, openAllSettingsSections } from '../../test/settingsSections';
 import { CaptureTokensSection } from './CaptureTokensSection';
 
-beforeEach(() => globalThis.localStorage?.clear());
+beforeEach(() => {
+  globalThis.localStorage?.clear();
+  openAllSettingsSections();
+});
+afterEach(() => expectSectionFlagsMatch());
 
 const stub = () => createStubClient({ seed: false, storageKey: `capture-${Math.random()}` });
 

@@ -277,7 +277,7 @@ describe('Settings, Habits and Rolls never show a failed read as empty', () => {
   });
 
   it('a failed places read says so in Settings instead of “No places yet”', async () => {
-    renderApp({ api: failing(stub(), 'listPlaces'), path: '/settings' });
+    renderApp({ api: failing(stub(), 'listPlaces'), path: '/settings#places' });
     await screen.findByText('Couldn’t load places.');
     expect(screen.queryByText(/No places yet/)).toBeNull();
     // Without the roster a clash can't be checked: adding waits for it.
@@ -288,7 +288,7 @@ describe('Settings, Habits and Rolls never show a failed read as empty', () => {
   });
 
   it('a failed token status read says so and disables the token buttons', async () => {
-    renderApp({ api: failing(stub(), 'getPlaceTokenStatus'), path: '/settings' });
+    renderApp({ api: failing(stub(), 'getPlaceTokenStatus'), path: '/settings#places' });
     await screen.findByText('Couldn’t load the token’s status.');
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Generate token' }).disabled).toBe(
       true,
@@ -297,8 +297,10 @@ describe('Settings, Habits and Rolls never show a failed read as empty', () => {
   });
 
   it('a failed categories read says so above the list', async () => {
-    renderApp({ api: failing(stub(), 'listCategories'), path: '/settings' });
+    renderApp({ api: failing(stub(), 'listCategories'), path: '/settings#categories' });
     await screen.findByText('Couldn’t load categories.');
+    // A role query: the section the link opened shows it (a text query also finds a closed panel's).
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 
   it('failed checks say so while the habit cards still render', async () => {

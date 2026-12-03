@@ -1200,11 +1200,11 @@ export const coachFixes: Scenario = {
           ['Auto', 'auto'],
         ];
         try {
-          await ctx.ui.goto('/settings');
+          await ctx.ui.openSettings('leetcode');
           await radio('Auto').waitFor({ timeout: 15_000 });
           await until('Auto checked as the page opens', () => radio('Auto').isChecked());
           for (const [label, value] of options) {
-            await ctx.ui.goto('/settings');
+            await ctx.ui.openSettings('leetcode');
             await radio(label).click();
             await until(`${label} saved`, async () => (await saved()) === value);
             await p.reload({ waitUntil: 'load' });
@@ -1213,7 +1213,7 @@ export const coachFixes: Scenario = {
             if (value === 'catch-up') {
               await p.setViewportSize({ width: 390, height: 844 });
               try {
-                await ctx.ui.goto('/settings');
+                await ctx.ui.openSettings('leetcode');
                 await radio(label).scrollIntoViewIfNeeded();
                 const wide = await p.evaluate<boolean>(
                   '(() => document.documentElement.scrollWidth > window.innerWidth)()',

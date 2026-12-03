@@ -649,7 +649,7 @@ export const timedReminders: Scenario = {
       title:
         'The three toggles read on; Timed deadlines off saves and survives a reload; back on saves',
       async run(ctx) {
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('notifications');
         for (const name of TOGGLES) {
           await toggle(ctx, name).waitFor({ state: 'visible', timeout: 15_000 });
           if (!(await toggle(ctx, name).isChecked())) throw new Error(`${name} reads off`);
@@ -685,7 +685,7 @@ export const timedReminders: Scenario = {
       title:
         'The two nudge toggles read on; Close the day off saves and survives a reload, Plan your day untouched; back on saves',
       async run(ctx) {
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('notifications');
         for (const name of NUDGES) {
           await toggle(ctx, name).waitFor({ state: 'visible', timeout: 15_000 });
           if (!(await toggle(ctx, name).isChecked())) throw new Error(`${name} reads off`);
@@ -722,7 +722,7 @@ export const timedReminders: Scenario = {
       proves: ['ui-enable'],
       title: 'Enable on this device: a device row, or a refusal on screen — never nothing',
       async run(ctx) {
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('notifications');
         const on = ctx.page.getByText('On for this device.', { exact: true });
         const enable = ctx.page.getByRole('button', { name: 'Enable on this device', exact: true });
         // A browser Settings already judges unable shows its line instead of the button.
@@ -813,7 +813,7 @@ export const timedReminders: Scenario = {
       proves: ['ui-remove'],
       title: 'Settings › Remove <device B>: its row goes',
       async run(ctx) {
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('notifications');
         const remove = ctx.page.getByRole('button', {
           name: `Remove ${label(ctx, 'B')}`,
           exact: true,
@@ -855,7 +855,7 @@ export const timedReminders: Scenario = {
           () => status(ctx),
           (v) => v.removedDeviceIds.includes(deviceR.id),
         );
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('notifications');
         await ctx.page.evaluate(
           `localStorage.setItem('aperture.push.enabled', ${JSON.stringify(deviceR.id)});
            localStorage.setItem('aperture.push.enabledAt', String(Date.now() - 60000));`,
@@ -1001,7 +1001,7 @@ export const timedReminders: Scenario = {
       title:
         'Settings › Notifications: the health line says the poller checked in the last 5 minutes',
       async run(ctx) {
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('notifications');
         const line = health(ctx).getByText(/^Reminders on · checked (just now|[0-4] min ago)/);
         await line.waitFor({ state: 'visible', timeout: 15_000 });
         await ctx.shot('health');
@@ -1028,7 +1028,7 @@ export const timedReminders: Scenario = {
         ctx.api.writes.recordReminderToggles();
         await ctx.api.writes.setReminderSettings({ nudgeMorning: false, nudgeNight: false });
         deviceC = await ctx.api.writes.subscribeHarnessPush('c', UNUSABLE_KEYS, label(ctx, 'C'));
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('notifications');
         const send = ctx.page.getByRole('button', { name: 'Send test', exact: true });
         await send.waitFor({ state: 'visible', timeout: 15_000 });
         testAt = Date.now();

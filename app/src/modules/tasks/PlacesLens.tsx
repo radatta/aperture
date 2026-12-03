@@ -151,7 +151,7 @@ export function PlacesLens({
           <EmptyState
             title="No places yet."
             action={
-              <ButtonLink to="/settings" size="sm">
+              <ButtonLink to="/settings#places" size="sm">
                 Open Settings
               </ButtonLink>
             }

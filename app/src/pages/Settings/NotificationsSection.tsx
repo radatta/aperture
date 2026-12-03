@@ -1,5 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { useLocation } from 'react-router';
+import { useId, useState } from 'react';
 import {
   DAY_REMINDER_TIME,
   RITUAL_TIMES,
@@ -35,6 +34,7 @@ import {
 } from '../../modules/push/browserPush';
 import { deviceLines, pollerLines, testPending } from '../../modules/push/health';
 import type { HealthLine } from '../../modules/push/health';
+import { SectionFlag, SettingsSection } from './SettingsSection';
 
 // "Removed from another device", worded for what this browser can do next — never pointing at an Enable
 // button the state doesn't show.
@@ -74,25 +74,14 @@ const KINDS: { key: ReminderSettingKey; label: string; hint: string }[] = [
 // Settings › Notifications (docs/areas/tasks/reminders.md): which reminders ping, which devices get them,
 // and whether it's all working — the poller's heartbeat, its last send or error, each device's (D6).
 // Send test proves the whole chain: it queues a ping the poller sends on its next tick.
+// Home's "couldn't refresh" line links to /settings#notifications, which opens this section.
 export function NotificationsSection() {
   const { data: settings } = useSettings();
-  const { hash } = useLocation();
-  const sectionRef = useRef<HTMLElement>(null);
-  const loaded = !!settings;
-  // Home's "couldn't refresh" line links to /settings#notifications; the sections above load first and
-  // move it, so the browser's own anchor jump misses (as FluxSection's #flux).
-  useEffect(() => {
-    if (loaded && hash === '#notifications')
-      sectionRef.current?.scrollIntoView?.({ block: 'start' });
-  }, [loaded, hash]);
   return (
-    <section ref={sectionRef} id="notifications" className="flex flex-col gap-3">
-      <Text size="sm" tone="muted" weight="medium" className="uppercase tracking-wider">
-        Notifications
-      </Text>
+    <SettingsSection id="notifications" title="Notifications">
       {settings && <KindToggles settings={settings} />}
       <DevicesCard />
-    </section>
+    </SettingsSection>
   );
 }
 
@@ -125,6 +114,7 @@ function KindToggles({ settings }: { settings: Settings }) {
       ))}
       {update.isError && (
         <div role="alert">
+          <SectionFlag tone="danger" label="Not saved" />
           <Text size="xs" tone="danger">
             Couldn&apos;t save that — try again.
           </Text>
@@ -137,6 +127,7 @@ function KindToggles({ settings }: { settings: Settings }) {
 const Lines = ({ lines }: { lines: HealthLine[] }) =>
   lines.map((l) => (
     <Text key={l.text} as="p" size="xs" tone={l.tone} className="break-words">
+      {l.tone === 'danger' && <SectionFlag tone="danger" label="Check reminders" />}
       {l.text}
     </Text>
   ));
@@ -151,22 +142,31 @@ function DevicesCard() {
       {/* A refresh that fails after a good read: said here, so a page that can't read isn't taken for a
           poller that stopped. */}
       {statusQ.isError && s && (
-        <LoadError size="xs" onRetry={() => void statusQ.refetch()}>
-          Couldn’t refresh reminder status.
-        </LoadError>
+        <>
+          <SectionFlag tone="danger" label="Didn’t load" />
+          <LoadError size="xs" onRetry={() => void statusQ.refetch()}>
+            Couldn’t refresh reminder status.
+          </LoadError>
+        </>
       )}
       {statusQ.isError && !s ? (
-        <LoadError size="xs" onRetry={() => void statusQ.refetch()}>
-          Couldn’t load reminder status.
-        </LoadError>
+        <>
+          <SectionFlag tone="danger" label="Didn’t load" />
+          <LoadError size="xs" onRetry={() => void statusQ.refetch()}>
+            Couldn’t load reminder status.
+          </LoadError>
+        </>
       ) : !s ? (
         <Text size="sm" tone="muted">
           Loading…
         </Text>
       ) : !s.configured ? (
-        <Text size="sm" tone="gold">
-          {PUSH_UNCONFIGURED_ERROR}
-        </Text>
+        <>
+          <SectionFlag tone="gold" label="Not set up" />
+          <Text size="sm" tone="gold">
+            {PUSH_UNCONFIGURED_ERROR}
+          </Text>
+        </>
       ) : (
         <>
           <div aria-label="Reminder health" role="group">
@@ -212,6 +212,7 @@ function ThisDevice({ status }: { status: PushStatus }) {
   // Dismiss sits under the note, its label pulled onto the note's left edge (the button's own padding).
   const removedNote = removedElsewhere && !onHere && (
     <div role="status" className="flex flex-col items-start">
+      <SectionFlag tone="gold" label="Removed elsewhere" />
       <Text size="sm" tone="gold">
         {support === 'install'
           ? REMOVED_ELSEWHERE_INSTALL_COPY
@@ -230,6 +231,7 @@ function ThisDevice({ status }: { status: PushStatus }) {
     return (
       <div className="flex flex-col gap-1.5">
         {removedNote}
+        <SectionFlag tone="gold" label="Off on this device" />
         <Text as="p" size="sm" tone="gold">
           {support === 'install'
             ? PUSH_INSTALL_COPY
@@ -256,11 +258,13 @@ function ThisDevice({ status }: { status: PushStatus }) {
       <div role="alert">
         {error && (
           <Text as="p" size="xs" tone="danger" className="break-words">
+            <SectionFlag tone="danger" label="Not done" />
             {error}
           </Text>
         )}
         {!error && syncError && (
           <Text as="p" size="xs" tone="danger" className="break-words">
+            <SectionFlag tone="danger" label="Sync problem" />
             Couldn’t refresh this device’s subscription on launch: {syncError}
           </Text>
         )}
@@ -298,6 +302,7 @@ function DeviceRow({ device, here, now }: { device: PushDevice; here: boolean; n
         <Lines lines={deviceLines(device, now)} />
         {remove.isError && (
           <Text as="p" size="xs" tone="danger" className="break-words">
+            <SectionFlag tone="danger" label="Not done" />
             Couldn’t remove it: {errText(remove.error)}
           </Text>
         )}
@@ -343,6 +348,7 @@ function SendTest({
           </Text>
         ) : send.isError ? (
           <Text size="xs" tone="danger" className="break-words">
+            <SectionFlag tone="danger" label="Not done" />
             Couldn’t send a test: {errText(send.error)}
           </Text>
         ) : queuedAt !== null && testPending(queuedAt, lastSentAt, now) ? (

@@ -229,7 +229,7 @@ export const areas: Scenario = {
       async run(ctx) {
         await ctx.page.setViewportSize(NARROW);
         try {
-          await ctx.ui.goto('/settings');
+          await ctx.ui.openSettings('categories');
           await ctx.page
             .getByRole('textbox', { name: `Rename ${catLabel(ctx, 'A')}`, exact: true })
             .waitFor({ state: 'visible', timeout: 15_000 });
@@ -297,7 +297,7 @@ export const areas: Scenario = {
       proves: ['settings-area', 'no-area-personal'],
       title: 'Settings › Area… › Aperture: the row reads it, the server has it after one write',
       async run(ctx) {
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('categories');
         const rowA = categoryRow(ctx, 'A');
         await rowA.waitFor({ state: 'visible', timeout: 15_000 });
         // No area yet: both rows read Personal.

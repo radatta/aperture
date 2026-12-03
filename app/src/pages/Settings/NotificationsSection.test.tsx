@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PUSH_NO_DEVICE_ERROR, PUSH_UNCONFIGURED_ERROR } from '@aperture/shared';
 import type { PushStatus } from '@aperture/shared';
 import { createStubClient } from '../../data/stubClient';
 import { renderWithProviders } from '../../test/utils';
+import { expectSectionFlagsMatch, openAllSettingsSections } from '../../test/settingsSections';
 import {
   deviceIdHere,
   PUSH_INSTALL_COPY,
@@ -50,6 +51,8 @@ function safari(opts: { permission?: NotificationPermission; ask?: NotificationP
   return { requestPermission, pm };
 }
 
+beforeEach(() => openAllSettingsSections());
+afterEach(() => expectSectionFlagsMatch());
 afterEach(() => {
   vi.unstubAllGlobals();
   delete (window as { pushManager?: unknown }).pushManager;

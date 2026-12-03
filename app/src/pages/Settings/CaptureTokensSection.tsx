@@ -21,6 +21,7 @@ import {
   useScopedTokens,
 } from '../../data/hooks/useScopedTokens';
 import { CopyField, TokenReveal } from './PlacesSection';
+import { countOf, SectionFlag, SettingsSection } from './SettingsSection';
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Couldn’t save — try again.');
 
@@ -35,17 +36,21 @@ export function CaptureTokensSection() {
   const [revealed, setRevealed] = useState<string | null>(null);
 
   return (
-    <section className="flex flex-col gap-3">
-      <Text size="sm" tone="muted" weight="medium" className="uppercase tracking-wider">
-        Capture
-      </Text>
+    <SettingsSection
+      id="capture"
+      title="Capture"
+      summary={listQ.data ? countOf(tokens.length, 'token', 'tokens') : null}
+    >
       <Text size="sm" tone="muted">
         Add a task by voice — “Hey Siri, Aperture” or the Action Button — or from Raycast. Each
         device gets its own token; revoking one stops only that device. These aren’t the Places
         Shortcut token above, which only reads errand lists.
       </Text>
       {failed && (
-        <LoadError onRetry={() => void listQ.refetch()}>Couldn’t load capture tokens.</LoadError>
+        <>
+          <SectionFlag tone="danger" label="Didn’t load" />
+          <LoadError onRetry={() => void listQ.refetch()}>Couldn’t load capture tokens.</LoadError>
+        </>
       )}
       {revealed && (
         <TokenReveal
@@ -67,7 +72,7 @@ export function CaptureTokensSection() {
       </div>
       <MintToken tokens={tokens} loaded={listQ.data !== undefined} onMinted={setRevealed} />
       <CaptureRecipe />
-    </section>
+    </SettingsSection>
   );
 }
 
@@ -143,6 +148,7 @@ function MintToken({
       <div role="alert" ref={messageRef}>
         {message && (
           <Text as="p" size="xs" tone="danger" className="mt-2">
+            <SectionFlag tone="danger" label="Not saved" />
             {message}
           </Text>
         )}
@@ -212,6 +218,7 @@ function TokenRow({ token }: { token: ScopedTokenInfo }) {
       <span role="alert" className="empty:hidden">
         {revoke.isError && (
           <Text size="xs" tone="danger">
+            <SectionFlag tone="danger" label="Not done" />
             Couldn’t revoke — try again.
           </Text>
         )}

@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
-import { useLocation } from 'react-router';
+import { useRef, useState } from 'react';
 import { AREA_LABEL, AREAS, areaOf, COACH_PARAMS } from '@aperture/shared';
 import type {
   Area,
@@ -37,6 +36,7 @@ import { VoicePicker } from '../../modules/flux/VoicePicker';
 import { NotificationsSection } from './NotificationsSection';
 import { CaptureTokensSection } from './CaptureTokensSection';
 import { PlacesSection } from './PlacesSection';
+import { countOf, SectionFlag, SettingsSection } from './SettingsSection';
 import { extensionRow } from './extensionRow';
 import {
   useConnectGoogle,
@@ -93,12 +93,16 @@ function CategoriesSection() {
   const [area, setArea] = useState<Area>('personal');
 
   return (
-    <section className="flex flex-col gap-3">
-      <Text size="sm" tone="muted" weight="medium" className="uppercase tracking-wider">
-        Categories
-      </Text>
+    <SettingsSection
+      id="categories"
+      title="Categories"
+      summary={catsQ.data ? countOf(cats.length, 'category', 'categories') : null}
+    >
       {catsFailed && (
-        <LoadError onRetry={() => void catsQ.refetch()}>Couldn’t load categories.</LoadError>
+        <>
+          <SectionFlag tone="danger" label="Didn’t load" />
+          <LoadError onRetry={() => void catsQ.refetch()}>Couldn’t load categories.</LoadError>
+        </>
       )}
       <div className="flex flex-col gap-2">
         {/* One list, not two maps: a row that retires/restores keeps its key, so it moves instead of
@@ -154,7 +158,7 @@ function CategoriesSection() {
           </Button>
         </div>
       </Card>
-    </section>
+    </SettingsSection>
   );
 }
 
@@ -407,9 +411,12 @@ function CategoryRow({
       )}
 
       {(upsert.isError || setAreaWrite.isError) && (
-        <Text size="xs" tone="danger" className="mt-2">
-          Couldn't save that change — try again.
-        </Text>
+        <>
+          <SectionFlag tone="danger" label="Not saved" />
+          <Text size="xs" tone="danger" className="mt-2">
+            Couldn't save that change — try again.
+          </Text>
+        </>
       )}
 
       {backfilled !== null && (
@@ -428,20 +435,42 @@ const sameRef = (a: CalendarRef, b: CalendarRef) =>
 // shape, the default write target, and the waking-hours window. Connecting is a browser redirect to
 // Google's consent screen; disconnecting drops the account's token + its refs server-side.
 function CalendarSection() {
-  const { data: settings } = useSettings();
+  const settingsQ = useSettings();
+  // A failed read leaves the section out: the page's own alert names it (SettingsPage).
+  if (settingsQ.isError && !settingsQ.data) return null;
+  const n = settingsQ.data ? (settingsQ.data.googleAccounts ?? []).length : null;
+  return (
+    <SettingsSection
+      id="calendar"
+      title="Calendar"
+      summary={n === null ? null : n === 0 ? 'Not connected' : countOf(n, 'account', 'accounts')}
+    >
+      {settingsQ.data ? <CalendarBody settings={settingsQ.data} /> : <SettingsLoading />}
+    </SettingsSection>
+  );
+}
+
+// While settings load, a section opened early says so rather than sitting empty.
+function SettingsLoading() {
+  return (
+    <Text size="sm" tone="muted">
+      Loading…
+    </Text>
+  );
+}
+
+function CalendarBody({ settings }: { settings: Settings }) {
   const update = useUpdateSettings();
   const statusQ = useGoogleStatus();
   const { data: status } = statusQ;
   const connect = useConnectGoogle();
   const disconnect = useDisconnectGoogleAccount();
-  const accounts = settings?.googleAccounts ?? [];
+  const accounts = settings.googleAccounts ?? [];
   const calendarsQ = useGoogleCalendars(accounts.length > 0);
   const { data: calendars = [] } = calendarsQ;
   // Without these, accounts would list with no health and no calendars to pick — said, per read.
   const statusFailed = accounts.length > 0 && statusQ.isError && status === undefined;
   const calendarsFailed = calendarsQ.isError && calendarsQ.data === undefined;
-
-  if (!settings) return null;
 
   const shapeRefs = settings.calendarShapeRefs;
   const inShape = (ref: CalendarRef) => shapeRefs.some((r) => sameRef(r, ref));
@@ -454,17 +483,16 @@ function CalendarSection() {
   const statusFor = (sub: string) => status?.accounts.find((a) => a.sub === sub);
 
   return (
-    <section className="flex flex-col gap-3">
-      <Text size="sm" tone="muted" weight="medium" className="uppercase tracking-wider">
-        Calendar
-      </Text>
-
+    <>
       <Card>
         <div className="flex flex-col gap-3">
           {statusFailed && (
-            <LoadError onRetry={() => void statusQ.refetch()}>
-              Couldn’t check your accounts’ connection.
-            </LoadError>
+            <>
+              <SectionFlag tone="danger" label="Didn’t load" />
+              <LoadError onRetry={() => void statusQ.refetch()}>
+                Couldn’t check your accounts’ connection.
+              </LoadError>
+            </>
           )}
           {accounts.length === 0 ? (
             <Text size="sm" tone="muted">
@@ -478,17 +506,23 @@ function CalendarSection() {
                   <div className="flex min-w-0 flex-col">
                     <Text size="sm">{a.email}</Text>
                     {st?.reconnectRequired && (
-                      <Text size="xs" tone="gold">
-                        Needs reconnecting
-                      </Text>
+                      <>
+                        <SectionFlag tone="gold" label="Reconnect needed" />
+                        <Text size="xs" tone="gold">
+                          Needs reconnecting
+                        </Text>
+                      </>
                     )}
                     {/* Two-way sync health: the last check for edits made in Google, or why it failed. */}
                     {settings.autoCalendar !== false &&
                       (st?.lastPullError ? (
-                        <Text size="xs" tone="gold" className="break-words">
-                          Couldn’t check for changes ({st.lastPullError}) — retries next time you
-                          open the app
-                        </Text>
+                        <>
+                          <SectionFlag tone="gold" label="Sync problem" />
+                          <Text size="xs" tone="gold" className="break-words">
+                            Couldn’t check for changes ({st.lastPullError}) — retries next time you
+                            open the app
+                          </Text>
+                        </>
                       ) : (
                         st?.lastSyncedAt && (
                           <Text size="xs" tone="muted">
@@ -525,9 +559,12 @@ function CalendarSection() {
                 Calendars for your day shape
               </Text>
               {calendarsFailed && (
-                <LoadError onRetry={() => void calendarsQ.refetch()}>
-                  Couldn’t load your calendars.
-                </LoadError>
+                <>
+                  <SectionFlag tone="danger" label="Didn’t load" />
+                  <LoadError onRetry={() => void calendarsQ.refetch()}>
+                    Couldn’t load your calendars.
+                  </LoadError>
+                </>
               )}
               {accounts.map((a) => (
                 <div key={a.sub} className="flex flex-col gap-1">
@@ -606,7 +643,7 @@ function CalendarSection() {
           </div>
         </Card>
       )}
-    </section>
+    </>
   );
 }
 
@@ -643,14 +680,19 @@ function WriteDefaultPicker({
 }
 
 function PreferencesSection() {
-  const { data: settings } = useSettings();
-  const update = useUpdateSettings();
-  if (!settings) return null;
+  const settingsQ = useSettings();
+  if (settingsQ.isError && !settingsQ.data) return null;
   return (
-    <section className="flex flex-col gap-3">
-      <Text size="sm" tone="muted" weight="medium" className="uppercase tracking-wider">
-        Preferences
-      </Text>
+    <SettingsSection id="preferences" title="Preferences">
+      {settingsQ.data ? <PreferencesBody settings={settingsQ.data} /> : <SettingsLoading />}
+    </SettingsSection>
+  );
+}
+
+function PreferencesBody({ settings }: { settings: Settings }) {
+  const update = useUpdateSettings();
+  return (
+    <>
       <Card>
         <div className="flex flex-wrap items-end gap-4">
           <Field
@@ -691,7 +733,7 @@ function PreferencesSection() {
           />
         </div>
       </Card>
-    </section>
+    </>
   );
 }
 
@@ -699,16 +741,21 @@ function PreferencesSection() {
 // until you mark a payment (finance.ts computeFinancePeriod). A bad value says so and isn't saved; it
 // stays in the field so it can be fixed.
 function FinancesSection() {
-  const { data: settings } = useSettings();
+  const settingsQ = useSettings();
+  if (settingsQ.isError && !settingsQ.data) return null;
+  return (
+    <SettingsSection id="finances" title="Finances">
+      {settingsQ.data ? <FinancesBody settings={settingsQ.data} /> : <SettingsLoading />}
+    </SettingsSection>
+  );
+}
+
+function FinancesBody({ settings }: { settings: Settings }) {
   const update = useUpdateSettings();
   const [budgetError, setBudgetError] = useState(false);
   const [dayError, setDayError] = useState(false);
-  if (!settings) return null;
   return (
-    <section className="flex flex-col gap-3">
-      <Text size="sm" tone="muted" weight="medium" className="uppercase tracking-wider">
-        Finances
-      </Text>
+    <>
       <Card>
         <div className="flex flex-wrap items-end gap-4">
           <Field
@@ -744,6 +791,7 @@ function FinancesSection() {
             className="w-36"
           />
         </div>
+        {budgetError && <SectionFlag tone="danger" label="Not saved" />}
         {budgetError && (
           <div role="alert" className="mt-2">
             <Text id="fin-budget-error" size="xs" tone="danger">
@@ -751,6 +799,7 @@ function FinancesSection() {
             </Text>
           </div>
         )}
+        {dayError && <SectionFlag tone="danger" label="Not saved" />}
         {dayError && (
           <div role="alert" className="mt-2">
             <Text id="fin-day-error" size="xs" tone="danger">
@@ -763,33 +812,31 @@ function FinancesSection() {
           payment day is used until you mark a payment — the period starts the day after it.
         </Text>
       </Card>
-    </section>
+    </>
   );
 }
 
 // Flux (docs/areas/flux): which Roll a Flux session counts toward, and the disclaimer reset — synced
 // Settings fields — plus the coach's voice, which is per device (D58); the chips live on the Flux page.
+// Flux's "link a Roll" note deep-links to /settings#flux, which opens this section (SettingsSection).
 function FluxSection() {
-  const { data: settings } = useSettings();
+  const settingsQ = useSettings();
+  if (settingsQ.isError && !settingsQ.data) return null;
+  return (
+    <SettingsSection id="flux" title="Flux">
+      {settingsQ.data ? <FluxBody settings={settingsQ.data} /> : <SettingsLoading />}
+    </SettingsSection>
+  );
+}
+
+function FluxBody({ settings }: { settings: Settings }) {
   const rollsQ = useRolls();
   const { data: rolls = [] } = rollsQ;
   const rollsFailed = rollsQ.isError && rollsQ.data === undefined;
   const update = useUpdateSettings();
-  const { hash } = useLocation();
-  const sectionRef = useRef<HTMLElement>(null);
-  const loaded = !!settings;
-  // Flux's "link a Roll" note deep-links to /settings#flux; the section only exists once settings
-  // load, so the browser's own anchor jump misses it.
-  useEffect(() => {
-    if (loaded && hash === '#flux') sectionRef.current?.scrollIntoView?.({ block: 'start' });
-  }, [loaded, hash]);
-  if (!settings) return null;
   const active = rolls.filter((r) => r.active);
   return (
-    <section ref={sectionRef} id="flux" className="flex flex-col gap-3">
-      <Text size="sm" tone="muted" weight="medium" className="uppercase tracking-wider">
-        Flux
-      </Text>
+    <>
       <Card className="flex flex-col gap-3">
         <Select
           label="Count sessions as reps of"
@@ -803,9 +850,12 @@ function FluxSection() {
           className="w-60"
         />
         {rollsFailed && (
-          <LoadError size="xs" onRetry={() => void rollsQ.refetch()}>
-            Couldn’t load your Rolls.
-          </LoadError>
+          <>
+            <SectionFlag tone="danger" label="Didn’t load" />
+            <LoadError size="xs" onRetry={() => void rollsQ.refetch()}>
+              Couldn’t load your Rolls.
+            </LoadError>
+          </>
         )}
         <Text size="xs" tone="muted">
           The first set of a session (one stopped early too) starts that Roll&apos;s rep for today;
@@ -824,32 +874,40 @@ function FluxSection() {
           </div>
         )}
         {update.isError && (
-          <p role="alert" className="text-xs text-danger">
-            Couldn&apos;t save that — try again.
-          </p>
+          <>
+            <SectionFlag tone="danger" label="Not saved" />
+            <p role="alert" className="text-xs text-danger">
+              Couldn&apos;t save that — try again.
+            </p>
+          </>
         )}
       </Card>
       <FluxVoiceCard />
-    </section>
+    </>
   );
 }
 
 // LeetCode (docs/areas/recruiting): the Roll a sitting is a rep of. The extension's Start is refused until
 // one is picked — a sitting has no task of its own to land on otherwise.
 function LeetcodeSection() {
-  const { data: settings } = useSettings();
+  const settingsQ = useSettings();
+  if (settingsQ.isError && !settingsQ.data) return null;
+  return (
+    <SettingsSection id="leetcode" title="LeetCode">
+      {settingsQ.data ? <LeetcodeBody settings={settingsQ.data} /> : <SettingsLoading />}
+    </SettingsSection>
+  );
+}
+
+function LeetcodeBody({ settings }: { settings: Settings }) {
   const rollsQ = useRolls();
   const { data: rolls = [] } = rollsQ;
   const rollsFailed = rollsQ.isError && rollsQ.data === undefined;
   const update = useUpdateSettings();
-  if (!settings) return null;
   const active = rolls.filter((r) => r.active);
   const linked = settings.leetcodeRollId ?? null;
   return (
-    <section id="leetcode" className="flex flex-col gap-3">
-      <Text size="sm" tone="muted" weight="medium" className="uppercase tracking-wider">
-        LeetCode
-      </Text>
+    <>
       <Card className="flex flex-col gap-3">
         <Select
           label="Sittings are reps of"
@@ -861,9 +919,12 @@ function LeetcodeSection() {
           className="w-60"
         />
         {rollsFailed && (
-          <LoadError size="xs" onRetry={() => void rollsQ.refetch()}>
-            Couldn’t load your Rolls.
-          </LoadError>
+          <>
+            <SectionFlag tone="danger" label="Didn’t load" />
+            <LoadError size="xs" onRetry={() => void rollsQ.refetch()}>
+              Couldn’t load your Rolls.
+            </LoadError>
+          </>
         )}
         <Text size="xs" tone="muted">
           {rollsQ.isPending
@@ -934,12 +995,15 @@ function LeetcodeSection() {
         </fieldset>
         <ExtensionVersionLine />
         {update.isError && (
-          <p role="alert" className="text-xs text-danger">
-            Couldn&apos;t save that — try again.
-          </p>
+          <>
+            <SectionFlag tone="danger" label="Not saved" />
+            <p role="alert" className="text-xs text-danger">
+              Couldn&apos;t save that — try again.
+            </p>
+          </>
         )}
       </Card>
-    </section>
+    </>
   );
 }
 const PLAN_MODE_OPTIONS: { value: CoachPlanMode; label: string; hint: string }[] = [
@@ -968,15 +1032,21 @@ function ExtensionVersionLine() {
   if (!LC_EXTENSION_VERSION || sittingsQ.isPending) return null;
   if (sittingsQ.isError && sittingsQ.data === undefined)
     return (
-      <LoadError size="xs" onRetry={() => void sittingsQ.refetch()}>
-        Couldn’t read which extension build your last Start came from.
-      </LoadError>
+      <>
+        <SectionFlag tone="danger" label="Didn’t load" />
+        <LoadError size="xs" onRetry={() => void sittingsQ.refetch()}>
+          Couldn’t read which extension build your last Start came from.
+        </LoadError>
+      </>
     );
   const row = extensionRow(sittingsQ.data ?? [], LC_EXTENSION_VERSION);
   return (
-    <Text size="xs" tone={row.rebuild ? 'gold' : 'muted'}>
-      {row.text}
-    </Text>
+    <>
+      {row.rebuild && <SectionFlag tone="gold" label="Extension out of date" />}
+      <Text size="xs" tone={row.rebuild ? 'gold' : 'muted'}>
+        {row.text}
+      </Text>
+    </>
   );
 }
 
@@ -984,6 +1054,10 @@ function FluxVoiceCard() {
   const voice = useVoice();
   return (
     <Card className="flex flex-col gap-3">
+      {/* VoicePicker's own gold line; flagged here, since the Flux stage renders the picker outside Settings. */}
+      {voice.ready && voice.voices.length > 0 && voice.missing && (
+        <SectionFlag tone="gold" label="Voice not on device" />
+      )}
       {!voice.ready ? null : voice.voices.length === 0 ? (
         <Text size="sm" tone="muted">
           No voices found on this device — Flux&apos;s spoken cues can&apos;t play here.
@@ -1019,10 +1093,7 @@ function DataSection() {
     URL.revokeObjectURL(url);
   }
   return (
-    <section className="flex flex-col gap-3">
-      <Text size="sm" tone="muted" weight="medium" className="uppercase tracking-wider">
-        Data
-      </Text>
+    <SettingsSection id="data" title="Data">
       <Card>
         <div className="flex items-center justify-between gap-3">
           <Text size="sm" tone="muted">
@@ -1033,6 +1104,6 @@ function DataSection() {
           </Button>
         </div>
       </Card>
-    </section>
+    </SettingsSection>
   );
 }
