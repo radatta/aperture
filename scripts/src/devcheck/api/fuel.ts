@@ -309,12 +309,18 @@ export function fuelWrites(c: Core) {
       await call<DevFuelWrite>('setCheckin', [day, BLANK_CHECKIN]);
       await call<DevWeighInWrite>('setWeighIn', [day, null]);
     },
-    logActivity: (input: Record<string, unknown> & { day: string }) =>
-      making(
-        `fuel activity ${input.day}`,
-        () => call<DevFuelWrite>('logActivity', [input]),
-        ledgerIdsOfActivity,
-      ),
+    // A client id is known before the call: recorded first, so a lost answer never leaves the row unledgered
+    // (a refused call's id then reads as gone at cleanup). Without one, the answer's `created` names it.
+    logActivity: async (input: Record<string, unknown> & { day: string }) => {
+      if (typeof input.id !== 'string')
+        return making(
+          `fuel activity ${input.day}`,
+          () => call<DevFuelWrite>('logActivity', [input]),
+          ledgerIdsOfActivity,
+        );
+      recordOnce(fuelActivityId(input.day, input.id), `fuel activity ${input.day}`);
+      return call<DevFuelWrite>('logActivity', [input]);
+    },
     updateActivity: async (ledgerId: string, patch: Record<string, unknown>) => {
       assertLedger(ledgerId, 'fuelActivity');
       const { day, id } = fuelRowOf(ledgerId);

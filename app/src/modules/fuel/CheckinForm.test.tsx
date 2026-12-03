@@ -162,6 +162,8 @@ describe('CheckinForm — taps (T16)', () => {
     expect(screen.queryByRole('radiogroup')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Edit' }));
     expect(checkedIn('Energy (1–5)')).toEqual(['4']);
+    // Edit unmounted itself: focus is on the opened form, not the page.
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Check-in' }));
     expect(screen.queryByRole('radiogroup', { name: 'Mood (1–5)' })).toBeNull();
     const more = screen.getByRole('button', { name: 'More' });
     await user.click(more);

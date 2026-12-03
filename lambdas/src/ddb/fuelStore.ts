@@ -64,6 +64,22 @@ function bodyOf(items: Item[], rows: Map<string, BodyRows>): void {
   }
 }
 
+const bodyDay = (day: string, items: Item[]): BodyRows => {
+  const rows = new Map<string, BodyRows>();
+  bodyOf(items, rows);
+  return rows.get(day) ?? { day, weighIn: null, checkin: null, activities: [] };
+};
+function bodyExportOf(items: Item[]): BodyExport {
+  const rows = new Map<string, BodyRows>();
+  bodyOf(items, rows);
+  const r = [...rows.values()];
+  return {
+    weighIns: r.flatMap((x) => (x.weighIn ? [x.weighIn] : [])),
+    bodyActivities: r.flatMap((x) => x.activities),
+    bodyCheckins: r.flatMap((x) => (x.checkin ? [x.checkin] : [])),
+  };
+}
+
 const STEPS_CAS_ATTEMPTS = 4;
 
 export class DynamoFuelStore implements FuelStore {
@@ -93,12 +109,19 @@ export class DynamoFuelStore implements FuelStore {
     dayOf(items, rows);
     return [...rows.values()].sort((a, b) => a.day.localeCompare(b.day));
   }
-  // A day's body rows: the same one Query as dayRows, read on its own so the two ports stay apart.
+  // A day's body rows alone: the body engine's compare-and-set reads.
   async bodyRows(day: string, consistent?: boolean): Promise<BodyRows> {
+    return bodyDay(day, await this.doc.query(this.p(), sk.fuelDay(day), { consistent }));
+  }
+  // The day view's read: one Query of the day, parsed for both.
+  async dayWithBody(day: string, consistent?: boolean) {
     const items = await this.doc.query(this.p(), sk.fuelDay(day), { consistent });
-    const rows = new Map<string, BodyRows>();
-    bodyOf(items, rows);
-    return rows.get(day) ?? { day, weighIn: null, checkin: null, activities: [] };
+    const rows = new Map<string, FuelDayRows>();
+    dayOf(items, rows);
+    return {
+      rows: rows.get(day) ?? { day, entries: [], meta: null, steps: null },
+      body: bodyDay(day, items),
+    };
   }
   // One bounded Query over the days, keeping the weigh-in rows (tombstones included).
   async weighIns(from: string, to: string, consistent?: boolean): Promise<WeighIn[]> {
@@ -135,16 +158,8 @@ export class DynamoFuelStore implements FuelStore {
     );
   }
   async bodyAll(): Promise<BodyExport> {
-    const rows = new Map<string, BodyRows>();
-    bodyOf(await this.doc.query(this.p(), sk.fuelDaysPrefix()), rows);
-    const r = [...rows.values()];
-    return {
-      weighIns: r.flatMap((x) => (x.weighIn ? [x.weighIn] : [])),
-      bodyActivities: r.flatMap((x) => x.activities),
-      bodyCheckins: r.flatMap((x) => (x.checkin ? [x.checkin] : [])),
-    };
+    return bodyExportOf(await this.doc.query(this.p(), sk.fuelDaysPrefix()));
   }
-
   async foods(consistent?: boolean): Promise<Food[]> {
     return (await this.doc.query(this.p(), sk.fuelFoodPrefix(), { consistent })).map((i) =>
       toEntity<Food>(i),
@@ -236,7 +251,8 @@ export class DynamoFuelStore implements FuelStore {
   async putProfile(p: NutritionProfile): Promise<void> {
     await this.writes.put(entityItem(this.userId, sk.fuelProfile(), p));
   }
-  async all(): Promise<FoodExport> {
+  // One Query of the day collection for both halves of the export.
+  async all(): Promise<FoodExport & BodyExport> {
     const [days, foods, targets, profile] = await Promise.all([
       this.doc.query(this.p(), sk.fuelDaysPrefix()),
       this.foods(),
@@ -247,6 +263,7 @@ export class DynamoFuelStore implements FuelStore {
     dayOf(days, rows);
     const r = [...rows.values()];
     return {
+      ...bodyExportOf(days),
       foods,
       foodEntries: r.flatMap((x) => x.entries),
       foodDays: r.flatMap((x) => (x.meta ? [x.meta] : [])),

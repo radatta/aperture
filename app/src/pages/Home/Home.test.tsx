@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { createStubClient } from '../../data/stubClient';
 import { renderApp, renderWithProviders, timersAdopted } from '../../test/utils';
 import { FuelCard } from './FuelCard';
+import { qk } from '../../data/queryKeys';
+import type { FuelDayView } from '@aperture/shared';
 import { realWait } from '../../test/realWait';
 
 beforeEach(() => globalThis.localStorage?.clear());
@@ -248,9 +250,9 @@ describe('the night Fuel card: pill, the partial ask and the check-in (T18, T19)
     vi.spyOn(api, 'getFuelDay').mockResolvedValue({ ...real, ...patch });
     const setFoodDay = vi.spyOn(api, 'setFoodDay');
     const setCheckin = vi.spyOn(api, 'setCheckin');
-    renderWithProviders(<FuelCard today={real.day} mode="night" />, { api });
+    const { client } = renderWithProviders(<FuelCard today={real.day} mode="night" />, { api });
     await screen.findByRole('radiogroup', { name: 'Energy (1–5)' });
-    return { real, setFoodDay, setCheckin };
+    return { real, setFoodDay, setCheckin, client };
   };
   const ASK = 'Under 1,000 cal — did you log everything?';
 
@@ -269,6 +271,12 @@ describe('the night Fuel card: pill, the partial ask and the check-in (T18, T19)
     await night({ status: null }); // no target: no status, so no pill
     for (const label of ['On target', 'Close', 'Under', 'Partial day'])
       expect(screen.queryByText(label)).toBeNull();
+    cleanup();
+    // While the ask is open the auto "Partial day" isn't a verdict yet: the pill waits for the answer.
+    at(22, 0);
+    await night({ status: 'partial', totals: { cal: 600, proteinG: 0, fatG: 0, carbsG: 0 } });
+    expect(screen.getByText(ASK)).toBeTruthy();
+    expect(screen.queryByText('Partial day')).toBeNull();
   });
 
   it('the ask: from 21:30 only, with the flag unset and under 1,000 cal; Yes sets false, No sets true', async () => {
@@ -284,10 +292,15 @@ describe('the night Fuel card: pill, the partial ask and the check-in (T18, T19)
     expect(document.body.textContent).not.toMatch(/kcal/);
     await user.click(screen.getByRole('button', { name: 'Yes, it was a light day' }));
     await waitFor(() => expect(a.setFoodDay).toHaveBeenCalledWith(a.real.day, { partial: false }));
-    await user.click(screen.getByRole('button', { name: 'No, mark partial' }));
+    // The answer unmounts the button pressed: focus moves on to the check-in, never to the page.
     await waitFor(() =>
-      expect(a.setFoodDay).toHaveBeenLastCalledWith(a.real.day, { partial: true }),
+      expect(document.activeElement?.contains(screen.getByText('Check-in'))).toBe(true),
     );
+    cleanup();
+
+    const b = await night({ totals: { cal: 600, proteinG: 0, fatG: 0, carbsG: 0 } });
+    await user.click(screen.getByRole('button', { name: 'No, mark partial' }));
+    await waitFor(() => expect(b.setFoodDay).toHaveBeenCalledWith(b.real.day, { partial: true }));
     cleanup();
 
     await night({
@@ -309,6 +322,24 @@ describe('the night Fuel card: pill, the partial ask and the check-in (T18, T19)
     const energy = screen.getByRole('radiogroup', { name: 'Energy (1–5)' });
     await user.click(within(energy).getByRole('radio', { name: '4' }));
     await waitFor(() => expect(setCheckin).toHaveBeenCalledWith(real.day, { energy: 4 }));
+  });
+
+  it('a check-in answer puts only its check-in in the cache: the cached food half stays', async () => {
+    at(20, 0);
+    const user = userEvent.setup();
+    // The cached day says "light day" (flag false); the stub's answer, built from its own row, says null.
+    const { real, setCheckin, client } = await night({
+      partial: { flag: false, effective: false },
+    });
+    const energy = screen.getByRole('radiogroup', { name: 'Energy (1–5)' });
+    await user.click(within(energy).getByRole('radio', { name: '4' }));
+    await waitFor(() => expect(setCheckin).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        client.getQueryData<FuelDayView>(qk.fuelDay(real.day, false))?.body?.checkin?.energy,
+      ).toBe(4),
+    );
+    expect(client.getQueryData<FuelDayView>(qk.fuelDay(real.day, false))?.partial.flag).toBe(false);
   });
 
   it('the night home keeps its card titles: the check-in is inside the Fuel card', async () => {

@@ -3,7 +3,7 @@
 import type { FoodExport, FuelDayRows, FuelStore } from './engine';
 import { emptyBodyTables, MemoryBodyStore } from './bodyMemoryStore';
 import type { BodyTables } from './bodyMemoryStore';
-import type { Activity, BodyCheckin, WeighIn } from './bodyTypes';
+import type { Activity, BodyCheckin, BodyExport, WeighIn } from './bodyTypes';
 import type {
   Food,
   FoodDay,
@@ -79,6 +79,9 @@ export class MemoryFuelStore implements FuelStore {
   }
   async dayRows(day: string) {
     return this.rows(day);
+  }
+  async dayWithBody(day: string) {
+    return { rows: this.rows(day), body: await this.body.bodyRows(day) };
   }
   async rangeRows(from: string, to: string) {
     const t = this.t();
@@ -172,9 +175,10 @@ export class MemoryFuelStore implements FuelStore {
     this.t().nutritionProfile = copy(p);
     this.commit();
   }
-  async all(): Promise<FoodExport> {
+  async all(): Promise<FoodExport & BodyExport> {
     const t = this.t();
     return copy({
+      ...(await this.body.bodyAll()),
       foods: t.foods,
       foodEntries: t.foodEntries,
       foodDays: t.foodDays,

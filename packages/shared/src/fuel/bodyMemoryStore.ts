@@ -1,6 +1,5 @@
 // The in-memory BodyStore: the stub's body tables (they persist with the rest of the stub's store) and the
 // engine's unit tests. Reads hand back copies, as the Lambda's JSON does.
-import { checkinEmpty, liveWeighIns } from './body';
 import type { BodyRows, BodyStore } from './bodyEngine';
 import type { Activity, BodyCheckin, BodyExport, WeighIn } from './bodyTypes';
 
@@ -15,14 +14,6 @@ export const emptyBodyTables = (): BodyTables => ({
   bodyActivities: [],
   bodyCheckins: [],
 });
-
-// The days that hold a live body row: the stub's range read lists these beside the food days. A weigh-in
-// tombstone, an emptied check-in and a deleted activity don't count.
-export const bodyDaysOf = (t: BodyTables): string[] => [
-  ...liveWeighIns(t.weighIns).map((r) => r.day),
-  ...t.bodyActivities.filter((r) => r.deletedAt == null).map((r) => r.day),
-  ...t.bodyCheckins.filter((r) => !checkinEmpty(r)).map((r) => r.day),
-];
 
 const copy = <T>(x: T): T => structuredClone(x);
 

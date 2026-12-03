@@ -42,7 +42,11 @@ export async function timersAdopted(): Promise<void> {
 // A router is part of the baseline: in the real app nothing renders outside one, so any component
 // reaching for router context (a NavLink, a ButtonLink) works here the same way it does in the app.
 // So is the timer engine (PomodoroProvider): the Done and Split forms read its running timers.
-export function renderWithProviders(ui: ReactElement, opts: { api: ApiClient }): RenderResult {
+// The result carries the QueryClient, for a test that reads what a write put in the cache.
+export function renderWithProviders(
+  ui: ReactElement,
+  opts: { api: ApiClient },
+): RenderResult & { client: QueryClient } {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   function Wrapper({ children }: { children: ReactNode }) {
     // Built once, so a rerender() can't reset the router to "/" and throw away navigation the test
@@ -63,7 +67,7 @@ export function renderWithProviders(ui: ReactElement, opts: { api: ApiClient }):
   }
   const result = render(ui, { wrapper: Wrapper });
   noteAdopt(client);
-  return result;
+  return Object.assign(result, { client });
 }
 
 // Render the whole app (real route table + all providers) at a starting path, over an isolated stub.
