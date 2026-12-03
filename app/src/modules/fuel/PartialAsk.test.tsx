@@ -5,13 +5,15 @@ import { PartialAsk } from './PartialAsk';
 import { showPartialAsk } from './nightRules';
 import { StatusPill } from './StatusPill';
 
-const base = { today: true, partialFlag: null, totalCal: 600, hhmm: '21:30' };
+const base = { today: true, partialFlag: null, totalCal: 600, hhmm: '21:30', dayStartHour: 4 };
 
 describe('the partial ask (T18, the rule and the buttons)', () => {
   it('shows from 21:30 on today, with the flag unset and under 1,000 cal', () => {
     expect(showPartialAsk(base)).toBe(true);
     expect(showPartialAsk({ ...base, hhmm: '21:29' })).toBe(false);
     expect(showPartialAsk({ ...base, hhmm: '23:59' })).toBe(true);
+    expect(showPartialAsk({ ...base, hhmm: '01:30' })).toBe(true); // past midnight, before the day start
+    expect(showPartialAsk({ ...base, hhmm: '04:00' })).toBe(false); // the day start: a new day's morning
     expect(showPartialAsk({ ...base, partialFlag: false })).toBe(false);
     expect(showPartialAsk({ ...base, partialFlag: true })).toBe(false);
     expect(showPartialAsk({ ...base, totalCal: 1000 })).toBe(false);

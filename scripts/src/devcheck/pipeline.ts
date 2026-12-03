@@ -808,7 +808,25 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
       }
       case 'fuelProfile': {
         const p = await client.reads.getNutritionProfile();
-        return p.allergens.length > 0 || p.allergenNotes !== '' || p.dietNotes !== '';
+        return (
+          p.allergens.length > 0 ||
+          p.allergenNotes !== '' ||
+          p.dietNotes !== '' ||
+          (p.activityNote ?? '') !== ''
+        );
+      }
+      // The body rows: an activity while its day lists it live; a day's check-in and weigh-in while either reads
+      // (an emptied check-in and a cleared weigh-in read as none).
+      case 'fuelActivity': {
+        const { day, id: activity } = fuelRowOf(id);
+        const body = (await client.reads.getFuelDay(day)).body;
+        if (!body) throw new Error(`${id}: the day carries no body block (an older Lambda)`);
+        return body.activities.some((a) => a.id === activity);
+      }
+      case 'fuelBody': {
+        const body = (await client.reads.getFuelDay(fuelRowOf(id).day)).body;
+        if (!body) throw new Error(`${id}: the day carries no body block (an older Lambda)`);
+        return body.checkin !== null || body.weighIn !== null;
       }
       case 'task':
         return (await client.reads.getTask(id)) !== null;
@@ -902,6 +920,12 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
         return true;
       case 'fuelProfile':
         await client.writes.blankFuelProfile(id);
+        return true;
+      case 'fuelActivity':
+        await client.writes.deleteActivity(id);
+        return true;
+      case 'fuelBody':
+        await client.writes.clearFuelBody(id);
         return true;
       case 'task':
         return safeDelete(client, id);

@@ -3,14 +3,19 @@
 // answer's `created` names, kind-prefixed; a day's meta and the profile are recorded before the write.
 import {
   FUEL_VIA,
+  fuelActivityId,
+  fuelBodyId,
   fuelEntryId,
   fuelFoodId,
   fuelMetaId,
   fuelProfileId,
   fuelRowOf,
   fuelTargetsId,
+  type DevBodyDay,
   type DevFood,
   type DevFuelWarning,
+  type DevWeighIn,
+  type DevWeightSeries,
   type DevNutritionProfile,
   type DevTargets,
 } from '../api';
@@ -30,6 +35,7 @@ export interface DevMcpFuelDay {
   entries: { id: string; name: string; amountText: string; fractionEaten: number; cal: number }[];
   note: string;
   steps: number | null;
+  body?: DevBodyDay; // absent from an older Lambda
 }
 export interface DevMcpFuelWrite {
   day: DevMcpFuelDay;
@@ -60,6 +66,7 @@ export function fuelReads(c: Core) {
     getTargets: (args: Record<string, unknown> = {}) =>
       data<{ live: DevTargets | null; versions: DevTargets[] }>('get_targets', args),
     getNutritionProfile: () => data<DevNutritionProfile>('get_nutrition_profile', {}),
+    listWeights: (from: string, to: string) => data<DevWeightSeries>('list_weights', { from, to }),
   };
   return reads;
 }
@@ -126,6 +133,35 @@ export function fuelWrites(c: Core) {
     setNutritionProfile: (args: Record<string, unknown>) => {
       recordOnce(fuelProfileId(run), 'mcp fuel profile');
       return data<DevNutritionProfile>('set_nutrition_profile', args);
+    },
+    // The body tools (lambdas/src/mcp/bodyTools.ts): a day's check-in and weigh-in recorded first, an activity
+    // ledgered from `created`. Each names its day (cleanup can't name the server's today).
+    logCheckin: (day: string, fields: Record<string, unknown>) => {
+      recordOnce(fuelBodyId(run, day), `mcp fuel body ${day}`);
+      return data<DevMcpFuelWrite>('log_checkin', { day, ...fields });
+    },
+    logWeight: (day: string, args: Record<string, unknown> & { kg: number | null }) => {
+      recordOnce(fuelBodyId(run, day), `mcp fuel body ${day}`);
+      return data<DevMcpFuelWrite & { replaced: DevWeighIn | null; weights: DevWeightSeries }>(
+        'log_weight',
+        { day, ...args },
+      );
+    },
+    logActivity: (args: Record<string, unknown> & { day: string }) =>
+      making(
+        `mcp fuel activity ${args.day}`,
+        () => data<DevMcpFuelWrite>('log_activity', args),
+        (r) => r.created.map((id) => fuelActivityId(r.day.day, id)),
+      ),
+    updateActivity: (ledgerId: string, patch: Record<string, unknown>) => {
+      assertLedger(ledgerId, 'fuelActivity');
+      const { day, id } = fuelRowOf(ledgerId);
+      return data<DevMcpFuelWrite>('update_activity', { day, id, ...patch });
+    },
+    deleteActivity: (ledgerId: string) => {
+      assertLedger(ledgerId, 'fuelActivity');
+      const { day, id } = fuelRowOf(ledgerId);
+      return data<DevMcpFuelWrite>('delete_activity', { day, id });
     },
     // A Fuel write the server must refuse before writing (the mcp-refusals row): a param error or an isError
     // answer resolves its intent. A `day` is recorded first — a regression that took a day write would set its

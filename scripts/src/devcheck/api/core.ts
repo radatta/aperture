@@ -724,19 +724,25 @@ export const financeRowOf = (id: string): string => id.slice(id.lastIndexOf(':')
 // `fuel-entry:<day>:<id>` (an entry's key needs its day), `fuel-food:<id>`, `fuel-targets:<id>`. A day's flags,
 // note and steps and the profile have no id of their own: like the reminder toggles, `fuel-meta:<run>:<day>` and
 // `fuel-profile:<run>` are recorded before the first write. The test user's canonical Fuel day and profile are
-// blank, so cleanup clears them rather than restoring a snapshot.
+// blank, so cleanup clears them rather than restoring a snapshot. The body rows (docs/areas/fuel/body.md) follow
+// the same two shapes: an activity `fuel-activity:<day>:<id>` from `created`, and a day's check-in and weigh-in
+// `fuel-body:<run>:<day>`, recorded before the first write, cleared by emptying the check-in and the weigh-in.
 export const FUEL_VIA = { api: 'api:fuel', mcp: 'mcp:fuel' } as const;
 export const fuelEntryId = (day: string, id: string): string => `fuel-entry:${day}:${id}`;
 export const fuelFoodId = (id: string): string => `fuel-food:${id}`;
 export const fuelTargetsId = (id: string): string => `fuel-targets:${id}`;
 export const fuelMetaId = (run: string, day: string): string => `fuel-meta:${run}:${day}`;
 export const fuelProfileId = (run: string): string => `fuel-profile:${run}`;
+export const fuelActivityId = (day: string, id: string): string => `fuel-activity:${day}:${id}`;
+export const fuelBodyId = (run: string, day: string): string => `fuel-body:${run}:${day}`;
 // The server's id (and the day, for an entry or a day's meta) a Fuel ledger id names.
 export function fuelRowOf(ledgerId: string): { day: string; id: string } {
   const parts = ledgerId.split(':');
   const id = parts[parts.length - 1]!;
-  if (ledgerId.startsWith('fuel-entry:')) return { day: parts[1]!, id };
-  if (ledgerId.startsWith('fuel-meta:')) return { day: id, id };
+  if (ledgerId.startsWith('fuel-entry:') || ledgerId.startsWith('fuel-activity:'))
+    return { day: parts[1]!, id };
+  if (ledgerId.startsWith('fuel-meta:') || ledgerId.startsWith('fuel-body:'))
+    return { day: id, id };
   return { day: '', id };
 }
 const FUEL_KINDS = [
@@ -745,6 +751,8 @@ const FUEL_KINDS = [
   ['fuel-targets:', 'fuelTargets'],
   ['fuel-meta:', 'fuelMeta'],
   ['fuel-profile:', 'fuelProfile'],
+  ['fuel-activity:', 'fuelActivity'],
+  ['fuel-body:', 'fuelBody'],
 ] as const;
 export const fuelKindOf = (id: string) => FUEL_KINDS.find(([p]) => id.startsWith(p))?.[1];
 
