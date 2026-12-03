@@ -781,6 +781,7 @@ export function duration(cell: string): Duration | string {
   if (!u[1]!.startsWith('h')) return { lo, hi };
   const m = HMIN.exec(rest);
   if (!m && /^\d/.test(rest)) return 'not minutes or hours';
+  if (m && /^\s*[–-]\s*\d/.test(rest.slice(m[0].length))) return 'not minutes or hours'; // `1 h 30 min–2 h`
   const add = m ? Number(m[1]) : 0;
   return { lo: lo * 60 + add, hi: hi * 60 + add };
 }
