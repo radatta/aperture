@@ -77,9 +77,10 @@ export function CaptureTokensSection() {
 }
 
 // What a scope's token does, for its row's revoke line and its button's name. Shared with Settings › Fuel.
-const SCOPE_COPY: Record<TokenScope, { noun: string; stops: string }> = {
-  capture: { noun: 'capture', stops: 'stops adding tasks' },
-  health: { noun: 'health', stops: 'stops sending steps' },
+// field: each scope's own name field label, so two on one Settings page never share one.
+const SCOPE_COPY: Record<TokenScope, { noun: string; stops: string; field: string }> = {
+  capture: { noun: 'capture', stops: 'stops adding tasks', field: 'New token for' },
+  health: { noun: 'health', stops: 'stops sending steps', field: 'New health token for' },
 };
 
 export function MintToken({
@@ -131,7 +132,7 @@ export function MintToken({
     <Card>
       <div className="flex flex-wrap items-end gap-3">
         <Field
-          label="New token for"
+          label={SCOPE_COPY[scope].field}
           value={name}
           onChange={(e) => {
             acted.current = true;
