@@ -21,18 +21,18 @@ Light only when all four hold; a re-plan is always full, scoped to the piece it 
    program parses;
 4. no write path or async hop added or reordered.
 
-| Section            | Full                         | Light          |
-| ------------------ | ---------------------------- | -------------- |
-| Operator steps     | a table, or `none`           | same           |
-| Files              | a table                      | at most 5 rows |
-| Change census      | 2 searches per row           | 1 per row      |
-| Unknowns           | a table, or `none`           | same           |
-| Invariants         | 3–7                          | 1–3            |
-| Ordering and races | a table, or `N/A — <reason>` | left out       |
-| Pre-mortem         | 6 or more, every class       | left out       |
-| Test matrix        | a table                      | same           |
-| Step plan          | a table                      | same           |
-| Open questions     | a table, or `none`           | same           |
+| Section            | Full                         | Light           |
+| ------------------ | ---------------------------- | --------------- |
+| Operator steps     | a table, or `none`           | same            |
+| Files              | a table                      | at most 5 files |
+| Change census      | 2 searches per row           | 1 per row       |
+| Unknowns           | a table, or `none`           | same            |
+| Invariants         | 3–7                          | 1–3             |
+| Ordering and races | a table, or `N/A — <reason>` | left out        |
+| Pre-mortem         | 6 or more, every class       | left out        |
+| Test matrix        | a table                      | same            |
+| Step plan          | a table                      | same            |
+| Open questions     | a table, or `none`           | same            |
 
 ## Sections
 
@@ -55,7 +55,10 @@ flag, a name another file matches on.
   `SEARCH_FLAGS` in `scripts/src/plan-lint/lint.ts`, patterns in
   single quotes when they hold anything the shell reads, and the repo paths it searched — each one existing,
   relative, with no `..` (never the root as a whole). No pipe (one `-e` per form), `;`, `&`, redirection or `$`
-  outside quotes. Searches in one cell are separated by `;`.
+  outside quotes. Searches in one cell are separated by `;`. A search the Bash hooks would refuse (a secrets-dir
+  name, a slash before `curl`, a kill shape, a wide `.{M,N}` pad) is refused too, since the reviewer couldn't type
+  it: respell the pattern (a one-letter bracket class such as `secre[t]`) or describe it in words. The check is
+  `scripts/src/plan-lint/hook-deny.ts`, held to the hooks' own fixtures.
 - Full takes two searches per row: the identifier, and its other form (a string literal, snake or kebab case, the
   wire name). Between them they cover docs, shell, infra, tests and the extension wherever the name can occur.
 

@@ -127,12 +127,12 @@ describe('template', () => {
         '| 2 | `packages/x/src/` | the same one |',
         '| 3 | the lane status file | no repo path |',
       ];
-      expect(lint6(table([...rows, ...six.slice(0, 3).map((f) => `| 4 | ${f} | commit |`)]))).toEqual(
-        [],
-      );
-      expect(lint6(table([...rows, ...six.slice(0, 4).map((f) => `| 4 | ${f} | commit |`)]))).toEqual(
-        [over],
-      );
+      expect(
+        lint6(table([...rows, ...six.slice(0, 3).map((f) => `| 4 | ${f} | commit |`)])),
+      ).toEqual([]);
+      expect(
+        lint6(table([...rows, ...six.slice(0, 4).map((f) => `| 4 | ${f} | commit |`)])),
+      ).toEqual([over]);
     });
 
     it('reads only the File column when the table has one', () => {
@@ -211,6 +211,36 @@ describe('census', () => {
     expect(checks(plan('full', { 'Change census': tail }))).toEqual([
       `census: text after the hit count of "${g1.replace(/`/g, '').slice(0, 40)}": put each search in its own \`…\` → n, separated by ;`,
     ]);
+  });
+
+  // F425: the reviewer re-runs every search through Bash, so one the hooks refuse is flagged, alone and unechoed.
+  // The refused patterns are built from fragments: no refused shape sits in this file as one string.
+  describe('a search the Bash hooks refuse', () => {
+    const cases: [string, string, string][] = [
+      ['the secrets dir', ['', 'secrets'].join('.'), "'\\.secre[t]s'"],
+      ['a slash before curl or wget', ['', 'curl'].join('/'), "'[/]curl'"],
+      ['kill shape', ['socket', 'socket'].join('.'), "'socket[.]socket'"],
+      ['search load: pad', `'x.{0,${8 * 10}}'`, "'x.{0,19}'"],
+    ];
+
+    it.each(cases)('refuses %s, and passes its respelling', (cls, refused, respelt) => {
+      const bad = `\`git grep -n -e ${refused} -- docs\``;
+      const out = checks(plan('full', { 'Change census': row(`${bad} → 2; ${g2} → 1`) }));
+      expect(out).toHaveLength(1);
+      expect(out[0]).toMatch(new RegExp(`^census: a search the Bash hooks refuse \\(${cls}\\)`));
+      expect(out[0]).not.toContain(refused);
+      const good = `\`git grep -n -e ${respelt} -- docs\``;
+      expect(checks(plan('full', { 'Change census': row(`${good} → 2; ${g2} → 1`) }))).toEqual([]);
+    });
+
+    it('still counts the refused search toward the minimum, and checks the rest', () => {
+      const bad = `\`git grep -n -e ${['', 'curl'].join('/')} -- docs\``;
+      const out = checks(
+        plan('full', { 'Change census': row(`${bad} → 2; \`cat docs/x.md\` → 1`) }),
+      );
+      expect(out).toHaveLength(2);
+      expect(out[1]).toBe('census: not a census search: "cat docs/x.md" (git grep)');
+    });
   });
 
   it('the census row reports what searchProblem finds', () => {
