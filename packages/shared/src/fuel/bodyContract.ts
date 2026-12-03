@@ -1,11 +1,13 @@
 import { expect, it } from 'vitest';
 import { addDays } from '../dates';
 import { ulid } from '../ulid';
+import type { RecordFluxSetInput } from '../api';
 import { bodyOf } from './bodyTypes';
 import type {
   ActivityInput,
   ActivityPatch,
   BodyDayView,
+  BodySummary,
   BodyWriteResult,
   CheckinPatch,
   WeighInInput,
@@ -28,6 +30,37 @@ export interface BodyApi {
   logActivity(input: ActivityInput): Promise<BodyWriteResult<View>>;
   updateActivity(day: string, id: string, patch: ActivityPatch): Promise<BodyWriteResult<View>>;
   deleteActivity(day: string, id: string): Promise<BodyWriteResult<View>>;
+  getBodySummary(input?: { days?: number; to?: string }): Promise<BodySummary>;
+  recordFluxSet(input: RecordFluxSetInput): Promise<unknown>;
+  deleteFluxSet(id: string): Promise<void>;
+}
+
+// A Flux set as the app records one: an angle exercise with its peak, or a count kind with none.
+export function fluxSetInput(
+  day: string,
+  exerciseId: 'cervical-rotation' | 'cervical-lateral-flexion' | 'chin-tuck',
+  avgPeakDeg: number | null,
+  durationSec: number,
+): RecordFluxSetInput {
+  return {
+    id: ulid(),
+    day,
+    exerciseId,
+    kind: exerciseId === 'chin-tuck' ? 'holdAtTarget' : 'romReps',
+    side: null,
+    condition: null,
+    count: 5,
+    avgPeakDeg,
+    avgErrorDeg: null,
+    rom: { pitch: 0, yaw: 0, roll: 0 },
+    calibrated: true,
+    delegate: null,
+    durationSec,
+    completedAt: Date.parse(`${day}T18:00:00Z`),
+    repTaskId: null,
+    stoppedEarly: false,
+    planned: 5,
+  };
 }
 
 export interface BodyHarness {
@@ -215,5 +248,79 @@ export function bodyContract(h: BodyHarness) {
         text: "The profile's activity note: Sample note: easy movement only",
       },
     ]);
+  });
+  it('body: the summary (T41) — weight, weeks, neck and stats from the rows; a deleted Flux set leaves them; 6 and 93 days refused', async () => {
+    h.at(DAY); // a Thursday: its week starts on the 17th
+    const api = h.api();
+    for (const [d, kg] of [
+      [-10, 72],
+      [-7, 72.5],
+      [-4, 73],
+      [-1, 73.5],
+    ] as const)
+      await api.setWeighIn(addDays(DAY, d), { kg });
+    await api.setCheckin(addDays(DAY, -2), { energy: 3, neckPain: 2, stomach: 'off' });
+    await api.setCheckin(addDays(DAY, -1), { energy: 4, neckPain: 1, sleepHours: 7 });
+    await api.setCheckin(addDays(DAY, -3), { energy: 5 });
+    await api.setCheckin(addDays(DAY, -3), { energy: null }); // emptied: not a check-in day
+    await api.logActivity({ day: addDays(DAY, -2), kind: 'walk', minutes: 30 });
+    await api.logActivity({ day: addDays(DAY, -1), kind: 'sport', minutes: 20 });
+    await api.logActivity({ day: addDays(DAY, -8), kind: 'walk', minutes: 10 });
+    const gone = await api.logActivity({ day: addDays(DAY, -1), kind: 'walk', minutes: 50 });
+    await api.deleteActivity(addDays(DAY, -1), gone.created[0]!);
+    await api.recordFluxSet(fluxSetInput(addDays(DAY, -2), 'cervical-rotation', 40, 120));
+    await api.recordFluxSet(fluxSetInput(addDays(DAY, -2), 'cervical-rotation', 44, 120));
+    await api.recordFluxSet(fluxSetInput(addDays(DAY, -1), 'cervical-lateral-flexion', 30, 60));
+    await api.recordFluxSet(fluxSetInput(addDays(DAY, -1), 'chin-tuck', null, 60)); // a count kind
+    const deleted = fluxSetInput(addDays(DAY, -8), 'cervical-rotation', 20, 600);
+    const deletedToday = fluxSetInput(DAY, 'cervical-rotation', 20, 600);
+    for (const x of [deleted, deletedToday]) {
+      await api.recordFluxSet(x);
+      await api.deleteFluxSet(x.id);
+    }
+
+    const s = await api.getBodySummary({ days: 14 });
+    expect([s.from, s.to]).toEqual([addDays(DAY, -13), DAY]);
+    expect(s.weight).toEqual(await api.listWeights({ from: s.from, to: s.to }));
+    expect(s.weighInDue).toBe(false); // the last one was yesterday
+    expect(s.weeks.map((w) => w.weekStart)).toEqual([
+      addDays(DAY, -17),
+      addDays(DAY, -10),
+      addDays(DAY, -3),
+    ]);
+    const [, prev, cur] = s.weeks;
+    expect(cur).toMatchObject({
+      fluxDays: 2,
+      fluxMinutes: 6,
+      activityMinutes: { walk: 30, light_gym: 0, sport: 20, other: 0 },
+    });
+    expect(prev).toMatchObject({ fluxDays: 0, fluxMinutes: 0, activityMinutes: { walk: 10 } });
+    expect(s.flux).toEqual({ lastDay: addDays(DAY, -1), daysSince: 1, weekDays: 2, goal: null });
+    expect(s.neck.map((n) => [n.exerciseId, n.target, n.points])).toEqual([
+      ['cervical-rotation', 50, [{ day: addDays(DAY, -2), value: 42 }]],
+      ['cervical-lateral-flexion', 40, [{ day: addDays(DAY, -1), value: 30 }]],
+    ]);
+    expect(s.checkins.map((c) => c.day)).toEqual([addDays(DAY, -2), addDays(DAY, -1)]);
+    expect(s.stats).toEqual({
+      days: 2,
+      sleepHours: 7,
+      sleepQuality: null,
+      energy: 3.5,
+      neckPain: 1.5,
+      mood: null,
+      stomachOffDays: 1,
+    });
+    expect(s.patterns.map((p) => [p.kind, p.ready])).toEqual([
+      ['energy_vs_cal', false],
+      ['neck_vs_flux', false],
+    ]);
+    // No days: 92 ending today.
+    const all = await api.getBodySummary();
+    expect([all.from, all.to]).toEqual([addDays(DAY, -91), DAY]);
+    for (const days of [6, 93, 7.5])
+      await expect(api.getBodySummary({ days })).rejects.toThrow(
+        'days must be a whole number from 7 to 92',
+      );
+    await expect(api.getBodySummary({ to: addDays(DAY, 2) })).rejects.toThrow('in the future');
   });
 }

@@ -64,7 +64,28 @@ Each row sits in the food day's collection, so one day read returns food and bod
 - **Writes** use CAS on `updatedAt` with 4 tries, as the food rows do. After a write, reads in the same
   request are strong.
 
-## 3. The night card (`app/src/modules/fuel/`)
+## 3. The summary (`bodySummary.ts`, `bodyPatterns.ts`)
+
+`getBodySummary({days, to})` serves the Body page and `body_summary`: `days` is 7–92 (default 92), ending
+`to` (default today). It reads the body rows, the food days (`listFuelDays`) and the Flux sets for the range
+and the day before it. Flux is joined, never copied, and a deleted set drops out of every number. The three
+reads are not one snapshot; nothing is stored from the join, so the next read is whole.
+
+- **Weight:** the same `weightSeries` as `listWeights`. **`weighInDue`:** the last weigh-in is 3–13 days back;
+  quiet at 14 or with none, so someone who never started is never nagged.
+- **Weeks** (Monday start, as Flux): Flux days (an app day with a live set), Flux minutes from set durations,
+  activity minutes by kind, and the average steps over the days with a count. Days outside the range don't
+  count.
+- **Neck:** per angle exercise, the day's mean of its Flux metric (`setMetric`) and the catalogue's target.
+  Count kinds are left out, as Flux History does.
+- **Check-ins:** the days with an answer; averages skip a null; stomach-off days counted.
+- **Flux:** the last day in the range, days since, this week's days and the goal (null: no "of M").
+- **Patterns,** two pairs, each two groups and their means, never a cause:
+  - energy on days at 85% of the cal target or more against days under it (a partial day is in neither);
+  - neck pain on days with Flux that day or the day before against days without.
+  - Each shows at 14 paired days with 4 in each group. Under that it answers `have` and `need`.
+
+## 4. The night card (`app/src/modules/fuel/`)
 
 - **`CheckinForm`:**
   - Sleep chips, plus Other with a half-hour stepper.
@@ -84,7 +105,7 @@ Each row sits in the food day's collection, so one day read returns food and bod
   - `showPartialAsk` in `nightRules.ts` decides this.
 - **`StatusPill`:** the status labels, kept once in `nightRules.ts` (`STATUS_LABEL`).
 
-## 4. MCP (`lambdas/src/mcp/bodyTools.ts`)
+## 5. MCP (`lambdas/src/mcp/bodyTools.ts`)
 
 `BODY_TOOLS` is a separate array beside `FUEL_TOOLS`:
 
@@ -104,7 +125,7 @@ are static, and each one says the same things:
 - kg to one decimal, with pounds converted first;
 - "on an error, read the day before retrying".
 
-## 5. Wiring
+## 6. Wiring
 
 The body rows are part of Fuel, not a module beside it:
 
@@ -120,11 +141,14 @@ The body rows are part of Fuel, not a module beside it:
 - `tools.ts` spreads `BODY_TOOLS`, and `get_fuel_day` and `get_day` carry `body`;
 - the Home card's night state mounts the form and the ask, keyed by the day (`key={day}`), so a rollover
   never carries a failed tap's Retry or the draft onto the next day;
-- the dev check's ledger knows the body kinds.
+- the dev check's ledger knows the body kinds;
+- the summary's three ports: `fuelDays` is `listFuelDays`, `fluxSets` the store's bounded Flux read (the
+  day before `from` to `to`, never the whole prefix), `fluxGoal` the targets' `fluxDaysPerWeek`.
 
-## 6. Tests
+## 7. Tests
 
 - `packages/shared/src/fuel/body.test.ts`: the pure rules, the trend, the rate and the series.
+- `bodySummary.test.ts` and `bodyPatterns.test.ts`: weeks, neck, stats, the prompt and the pattern gates.
 - `bodyEngine.test.ts`: runs the `bodyContract` suite on the memory store; `contractTests.ts` runs the same
   suite on both clients (the stub and the Lambda through `handleRpc`).
 - `lambdas/src/ddb/fuelStore.test.ts`: the body keys beside the food keys, one Query per day view and per

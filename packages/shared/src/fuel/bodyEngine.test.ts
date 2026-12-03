@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { USER_TIME_ZONE } from '../dates';
+import { fluxSetError } from '../flux/history';
+import type { FluxSet } from '../types';
 import { createUlid } from '../ulid';
 import { bodyContract } from './bodyContract';
 import type { BodyApi } from './bodyContract';
@@ -18,6 +20,8 @@ describe('body engine — contract on the memory store', () => {
     const s = new MemoryBodyStore(() => tables);
     let note = '';
     let strong = false;
+    // Flux's table, as the stub keeps it: the summary joins it read-only.
+    const sets: FluxSet[] = [];
     const view = async (day: string): Promise<{ day: string; body: BodyDayView }> => ({
       day,
       body: engine.dayView(await s.bodyRows(day)),
@@ -35,6 +39,9 @@ describe('body engine — contract on the memory store', () => {
       },
       view,
       activityNote: async () => note,
+      fuelDays: async () => [],
+      fluxSets: async (from, to) => sets.filter((x) => x.day >= from && x.day <= to),
+      fluxGoal: async () => null,
     });
     api = {
       getFuelDay: async (input = {}) => view(input.day!),
@@ -47,6 +54,25 @@ describe('body engine — contract on the memory store', () => {
       logActivity: (i) => engine.logActivity(i),
       updateActivity: (d, id, p) => engine.updateActivity(d, id, p),
       deleteActivity: (d, id) => engine.deleteActivity(d, id),
+      getBodySummary: (i) => engine.getBodySummary(i),
+      recordFluxSet: async (i) => {
+        const err = fluxSetError(i);
+        if (err) throw new Error(err);
+        const t = clock;
+        sets.push({
+          ...i,
+          avgPeakDeg: i.avgPeakDeg ?? null,
+          avgErrorDeg: i.avgErrorDeg ?? null,
+          userId: 'u',
+          createdAt: t,
+          updatedAt: t,
+          deletedAt: null,
+        });
+      },
+      deleteFluxSet: async (id) => {
+        const x = sets.find((s) => s.id === id);
+        if (x) x.deletedAt = clock;
+      },
     };
   });
   bodyContract({
