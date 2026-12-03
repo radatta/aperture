@@ -1393,7 +1393,7 @@ sim_op_expect() {
     return 1
   fi
   a="$(jq -r .as <<<"$1")"
-  r="$(sim_read_get "$a")"
+  r="$(sim_read_view "$(sim_read_get "$a")")"
   if jq -e 'has("aboveKeyboard")' <<<"$1" >/dev/null; then
     sim_kb_up || { sim_kb_missing; return 1; }
     top="$(sim_accessory_top)" || { sim_kb_missing; return 1; }
@@ -1660,8 +1660,9 @@ sim_tap_selected() {
 # an unlabelled run whose text is the typed text with letters missing. Anything else (a checkbox's "0" where the
 # field was, job …060606Z…-idle5-1) counts nothing.
 sim_typed_read() {
-  local e r="${4:-}"
+  local e r="${4:-}" strict=false
   [ -n "$r" ] || r='{}'
+  [ -z "${5:-}" ] || strict=true # a walk's read: an unlabelled run counts only inside the field's (moved) frame
   SIM_TYPED_OK="" SIM_TYPED_LEN=0 SIM_TYPED_FIELD=""
   rm -f "$SIM_P.unread"
   e="$(sim_point "$2" "$3")" || return 1
@@ -1670,15 +1671,50 @@ sim_typed_read() {
   # letters held, for a trial's count: the placeholder `in` recorded while empty (iOS reads it as the value) is none
   SIM_TYPED_LEN="$(jq -r --argjson r "$r" '(.value // "") | if . == "" or . == ($r.value // "") then 0 else length end' <<<"$e")"
   if jq -e --arg t "$1" '((.value // "") | ascii_downcase) == $t' <<<"$e" >/dev/null 2>&1; then SIM_TYPED_OK=1; fi
-  if jq -e --argjson r "$r" --arg t "$1" '
+  if jq -e --argjson r "$r" --arg t "$1" --argjson strict "$strict" '
     def subseq($s; $t): reduce ($s | explode[]) as $c ({ok: true, t: ($t | explode)};
       if .ok then (.t | index([$c])) as $k | if $k == null then {ok: false} else {ok: true, t: .t[($k + 1):]} end else . end) | .ok;
+    def inframe: ((.frame.x // 0) + (.frame.w // 0) / 2) as $cx | ((.frame.y // 0) + (.frame.h // 0) / 2) as $cy
+      | ($r.frame // {}) as $f | ($f.w // 0) > 0 and $cx >= $f.x and $cx <= ($f.x + $f.w) and $cy >= $f.y and $cy <= ($f.y + $f.h);
     ((.role // "") != "" and (.role // "") == ($r.role // "")
       and (($r.label // "") == "" or ((.label // "") | ascii_downcase) == (($r.label // "") | ascii_downcase)))
-    or ((.label // "") == "" and (.value // "") != "" and subseq((.value | ascii_downcase); $t))' <<<"$e" >/dev/null 2>&1; then
+    or ((.label // "") == "" and (.value // "") != "" and subseq((.value | ascii_downcase); $t) and (($strict | not) or inframe))' <<<"$e" >/dev/null 2>&1; then
     SIM_TYPED_FIELD=1
   fi
 }
+
+# Neither look is the field, but the dock can sit off the spot `in` was found at: an AX frame 62 pt high (job
+# …082402Z…-capture-1067, whose centre look then read the private toggle's "0"), or 36 pt lower after deletes
+# (…074836Z…-capture-long-61d5). So the found point's column is walked, nearest first, on screen only, once per op,
+# with the same identity tests at a frame moved by the step (keys: strict, so an unlabelled run must sit inside it).
+# The first read that is the field is kept as the record's `moved`, which later reads of that name use; its `frame`
+# stays the find's, as calibration compares it (IOS-CHECK.md → Probe check). SIM_WALK_DY is the step, empty for none;
+# the read globals are then the walk's last read, so a caller that finds nothing restores its own.
+# Args: keys|erase, the field's name, its record (as read), x, y, the typed text (keys).
+sim_walk_field() {
+  local d y2 r2
+  SIM_WALK_DY=""
+  for d in 30 -30 60 -60 90 -90; do
+    y2=$(($5 + d))
+    [ "$y2" -ge 0 ] && [ "$y2" -lt "$SIM_H" ] || continue
+    r2="$(jq -c --argjson d "$d" 'if (.frame.y | type) == "number" then .frame.y += $d else . end' <<<"$3")"
+    if [ "$1" = keys ]; then
+      sim_typed_read "${6:-}" "$4" "$y2" "$r2" strict || return 1
+      [ -n "$SIM_TYPED_FIELD" ] || continue
+    else
+      sim_erased_read "$r2" "$4" "$y2" || return 1
+      [ -n "$SIM_ERASED_FIELD" ] || continue
+    fi
+    SIM_WALK_DY="$d"
+    sim_read_put "$2" "$(jq -c --argjson x "$4" --argjson y "$y2" --argjson r2 "$r2" \
+      '. + {moved: {at: {x: $x, y: $y}, frame: $r2.frame}}' <<<"$(sim_read_get "$2")")"
+    SIM_NOTE="$SIM_NOTE; re-found ${d#-} pt $(case "$d" in -*) echo higher ;; *) echo lower ;; esac)"
+    return 0
+  done
+}
+
+# A record as its reads see it: a field `sim_walk_field` re-found is read where it was re-found.
+sim_read_view() { jq -c 'if .moved then .at = .moved.at | .frame = .moved.frame else . end' <<<"$1"; }
 
 # Taps can be dropped silently, and a key AXe reports done may never land. With `in`, the field is read back: a slow
 # tap gets a second look (at the field's frame centre: the point it was found at can sit outside its frame, as the
@@ -1686,7 +1722,7 @@ sim_typed_read() {
 # the note says so, so a rising drop rate stays visible. Assumes the field held nothing before.
 # A trial's `via` also counts the first read-back's drops (letters missing; at least 1 when it reads wrong) in trial.jsonl.
 sim_op_keys() {
-  local text field r x y cx cy tries=0 first="" via t0 ms drops f1 l1
+  local text field r x y cx cy tries=0 first="" via t0 ms drops f1 l1 walked="" saved
   text="$(jq -r .text <<<"$1")"
   field="$(jq -r '.in // ""' <<<"$1")"
   via="$(jq -r '.via // ""' <<<"$1")"
@@ -1697,7 +1733,7 @@ sim_op_keys() {
   ms=$(($(sim_ms) - t0))
   SIM_NOTE="typed ${#text} keys"
   [ -n "$field" ] || return 0
-  r="$(sim_read_get "$field")"
+  r="$(sim_read_view "$(sim_read_get "$field")")"
   read -r x y cx cy < <(jq -r '"\(.at.x // 0) \(.at.y // 0) \((.frame.x // 0) + (.frame.w // 0) / 2 | floor) \((.frame.y // 0) + (.frame.h // 0) / 2 | floor)"' <<<"$r")
   while :; do
     sim_typed_read "$text" "$x" "$y" "$r" || return 1
@@ -1722,6 +1758,17 @@ sim_op_keys() {
         SIM_NOTE="$SIM_NOTE; via $via, uncounted (not the field)"
       fi
     fi
+    # counted above, from the looks: a field the walk re-finds still counted as not the field (IOS-CHECK.md → Trial)
+    if [ -z "$SIM_TYPED_OK" ] && [ -z "$SIM_TYPED_FIELD" ] && [ -z "$f1" ] && [ -z "$walked" ]; then
+      walked=1 saved="$SIM_TYPED"
+      sim_walk_field keys "$field" "$r" "$x" "$y" "$text" || return 1
+      if [ -n "$SIM_WALK_DY" ]; then
+        r="$(sim_read_view "$(sim_read_get "$field")")"
+        y=$((y + SIM_WALK_DY)) cy=$((cy + SIM_WALK_DY))
+      else
+        SIM_TYPED_OK="" SIM_TYPED="$saved"
+      fi
+    fi
     [ -z "$SIM_TYPED_OK" ] || break
     [ -n "$first" ] || first="$SIM_TYPED"
     if [ "$tries" -ge 2 ]; then
@@ -1736,7 +1783,7 @@ sim_op_keys() {
     1) SIM_NOTE="$SIM_NOTE; retyped once (first read $first)" ;;
     2) SIM_NOTE="$SIM_NOTE; retyped twice (first read $first)" ;;
   esac
-  sim_read_put "$field" "$(jq -c --arg t "$text" '. + {typed: $t}' <<<"$r")" # what erase may find left of it
+  sim_read_put "$field" "$(jq -c --arg t "$text" '. + {typed: $t}' <<<"$(sim_read_get "$field")")" # what erase may find left of it
 }
 
 # The field read where `in` found it: SIM_ERASED_OK=1 when it is the same role (and label) and holds nothing: "" or the
@@ -1777,7 +1824,7 @@ sim_erased_read() {
 # A trial's `via` also counts the first read-back's letters left in trial.jsonl (with n = the letters typed, each is a
 # dropped delete).
 sim_op_erase() {
-  local n field r x y cx cy rounds=0 more first="" more1="" found left via t0 ms drops
+  local n field r x y cx cy rounds=0 more first="" more1="" found left via t0 ms drops walked="" saved
   n="$(jq -r '.n | floor' <<<"$1")"
   via="$(jq -r '.via // ""' <<<"$1")"
   SIM_VIA="${via:-tap}"
@@ -1788,7 +1835,7 @@ sim_op_erase() {
   SIM_NOTE="erased $n"
   field="$(jq -r '.in // ""' <<<"$1")"
   [ -n "$field" ] || return 0
-  r="$(sim_read_get "$field")"
+  r="$(sim_read_view "$(sim_read_get "$field")")"
   read -r x y cx cy < <(jq -r '"\(.at.x // 0) \(.at.y // 0) \((.frame.x // 0) + (.frame.w // 0) / 2 | floor) \((.frame.y // 0) + (.frame.h // 0) / 2 | floor)"' <<<"$r")
   while :; do
     sim_erased_read "$r" "$x" "$y" || return 1
@@ -1809,6 +1856,19 @@ sim_op_erase() {
       SIM_NOTE="$SIM_NOTE; via $via, drops $drops"
     elif [ -n "$via" ] && [ "$rounds" = 0 ]; then
       sim_trial erase "$n" null "$ms" notfield
+    fi
+    # counted above, from the looks, as keys does
+    if [ -z "$found" ] && [ -z "$walked" ]; then
+      walked=1 saved="$SIM_ERASED"
+      sim_walk_field erase "$field" "$r" "$x" "$y" || return 1
+      if [ -n "$SIM_WALK_DY" ]; then
+        r="$(sim_read_view "$(sim_read_get "$field")")"
+        y=$((y + SIM_WALK_DY)) cy=$((cy + SIM_WALK_DY))
+        found=1 left="$SIM_LEFT"
+        [ "$left" -ge 1 ] || left=1
+      else
+        SIM_ERASED_OK="" SIM_ERASED="$saved"
+      fi
     fi
     [ -z "$SIM_ERASED_OK" ] || break
     if [ -z "$found" ]; then # the field moved, or the page changed: not dropped input, and more deletes can't help

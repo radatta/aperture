@@ -134,9 +134,9 @@ S="$ORCH/summary.json"
 why=""
 [ -f "$ORCH/summary.md" ] || why="no summary.md"
 [ -n "$why" ] || jqe '[.jobs[].name] == ["prelude", "launch", "capture", "done-form", "capture-long", "relaunch"]' "$S" || why="jobs $(jq -c '[.jobs[].name]' "$S")"
-# capture: 18 ops × 3000 / 2000 / 1000 ms → run 1 54 s; runs 2..3 [36, 18] → p50 18, p95 36
-[ -n "$why" ] || jqe '.jobs[] | select(.name == "capture") | .run1Ms == 54000 and .runs2toN.p50 == 18000 and .runs2toN.p95 == 36000 and .runs2toN.max == 36000
-  and .all.min == 18000 and .all.max == 54000 and .runs == 3 and .pass == 3' "$S" || why="capture $(jq -c '.jobs[] | select(.name == "capture")' "$S")"
+# capture: 19 ops × 3000 / 2000 / 1000 ms → run 1 57 s; runs 2..3 [38, 19] → p50 19, p95 38
+[ -n "$why" ] || jqe '.jobs[] | select(.name == "capture") | .run1Ms == 57000 and .runs2toN.p50 == 19000 and .runs2toN.p95 == 38000 and .runs2toN.max == 38000
+  and .all.min == 19000 and .all.max == 57000 and .runs == 3 and .pass == 3' "$S" || why="capture $(jq -c '.jobs[] | select(.name == "capture")' "$S")"
 # an op over runs 1..3 [3000, 2000, 1000]: nearest-rank p50 2000, p95 3000
 [ -n "$why" ] || jqe '.ops[] | select(.job == "capture" and .i == 0) | .n == 3 and .p50 == 2000 and .p95 == 3000 and .max == 3000 and .min == 1000 and .run1Ms == 3000' "$S" || why="capture op 0"
 [ -n "$why" ] || jqe '.signals.retap == 1 and .signals.retype == 1 and .signals.iconRetap == 2 and .signals.extraDelete == 2
@@ -148,7 +148,7 @@ why=""
 [ -n "$why" ] || jqe '.jobs[] | select(.name == "capture-long") | .skippedSetup == ["16 createTask", "16 upsertPlan"]' "$S" || why="capture-long's skipped setup"
 [ -n "$why" ] || jqe '.devBuildChanged == true and (.devBuilds | length) == 2' "$S" || why="dev builds"
 [ -n "$why" ] || grep -q 'Done form task missing' "$ORCH/summary.md" || why="summary.md doesn't name the missing seed"
-[ -n "$why" ] || grep -q '^| capture | 3 | 54 | 18 | 36 | 36 | 18–54 | 3/0/0 |' "$ORCH/summary.md" || why="summary.md's capture row: $(grep '^| capture |' "$ORCH/summary.md")"
+[ -n "$why" ] || grep -q '^| capture | 3 | 57 | 19 | 38 | 38 | 19–57 | 3/0/0 |' "$ORCH/summary.md" || why="summary.md's capture row: $(grep '^| capture |' "$ORCH/summary.md")"
 check "summary: per-job run 1 vs runs 2–N wall, per-op percentiles, signals, fails by reason, a missing seed named" "$why" "$ORCH/summary.md"
 
 # --- 3. machine load from planted samples: overall and inside one job's window -----------------------------------------
@@ -170,8 +170,8 @@ check "summary: memory, swap deltas, compressor, load and per-process peaks; a j
 why=""
 jq '.tag = "m3" | .jobs |= map(.runs2toN.p50 = (if .runs2toN.p50 then .runs2toN.p50 / 2 else null end)) | .ops |= map(.p50 = .p50 / 2)' "$S" >"$ORCH_T/m3.json"
 /bin/bash "$HERE/summarize.sh" "$ORCH" --against "$ORCH_T/m3.json" >"$ORCH_T/sum.log" 2>&1 || why="summarize exited $?"
-[ -n "$why" ] || jqe '.against.tag == "m3" and (.jobs[] | select(.name == "capture") | .against.p50 == 9000)' "$S" || why="against $(jq -c .against "$S")"
-[ -n "$why" ] || grep -q '^| capture | 3 | 54 | 18 | 36 | 36 | 18–54 | 9 | ×2 |' "$ORCH/summary.md" || why="md: $(grep '^| capture |' "$ORCH/summary.md")"
+[ -n "$why" ] || jqe '.against.tag == "m3" and (.jobs[] | select(.name == "capture") | .against.p50 == 9500)' "$S" || why="against $(jq -c .against "$S")"
+[ -n "$why" ] || grep -q '^| capture | 3 | 57 | 19 | 38 | 38 | 19–57 | 9.5 | ×2 |' "$ORCH/summary.md" || why="md: $(grep '^| capture |' "$ORCH/summary.md")"
 [ -n "$why" ] || grep -q '| ×2 |$' "$ORCH/summary.md" || why="no op ratio"
 check "summary --against: this / that per job and per op" "$why" "$ORCH/summary.md"
 rm -r -f -- "$ORCH_T"

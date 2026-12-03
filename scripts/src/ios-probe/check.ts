@@ -74,6 +74,8 @@ const denied = (label: string) => {
 // The calibration's largest error was 7 pt (the Done form's Reflection, keyboard up): a match only this close to a
 // probe point is a warning that the probe is fragile — neither a pass the Simulator might not repeat nor a fail.
 export const NEAR_MISS_PT = 8;
+// sim.sh's sim_walk_field steps, nearest first.
+const WALK_PT = [30, -30, 60, -60, 90, -90];
 const NUDGES: [number, number][] = [NEAR_MISS_PT / 2, NEAR_MISS_PT].flatMap(
   (d): [number, number][] => [
     [0, -d],
@@ -481,8 +483,21 @@ export async function checkJob(
             ? !!e && e.value.toLowerCase() === op.text
             : isField(e) && (e.value === '' || e.value === rec.el.value);
         const first = await page.read(rec.at);
-        const now = holds(first) ? first : await page.read(centre);
-        const where = `${op.in} read back at (${rec.at.x},${rec.at.y})`;
+        let now = holds(first) ? first : await page.read(centre);
+        let where = `${op.in} read back at (${rec.at.x},${rec.at.y})`;
+        // sim_walk_field: neither look is the field (the dock moved), so the found point's column is walked, nearest
+        // first, on screen only; the first read that is the field is kept, and later reads of the name use it.
+        if (!isField(first) && !isField(now))
+          for (const d of WALK_PT) {
+            const at = { x: rec.at.x, y: rec.at.y + d };
+            if (at.y < 0 || at.y >= VIEWPORT.h) continue;
+            const e = await page.read(at);
+            if (!isField(e)) continue;
+            now = e;
+            where = `${op.in} re-found ${Math.abs(d)} pt ${d > 0 ? 'lower' : 'higher'}, at (${at.x},${at.y})`;
+            found.set(op.in, { ...rec, at, el: { ...rec.el, frame: { ...fr, y: fr.y + d } } });
+            break;
+          }
         if (holds(now)) add(i, op, 'pass', where);
         else if (op.op === 'erase' && !isField(first) && !isField(now))
           await fail(`MISS: ${op.in} is at neither its point nor its frame's centre (it moved)`);

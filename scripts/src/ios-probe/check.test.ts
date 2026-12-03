@@ -379,7 +379,27 @@ describe('checkJob mirrors sim.sh', () => {
     expect(again.ops.at(-1)).toMatchObject({ status: 'pass' });
   });
 
-  it('fails an erase that leaves text (ERASED), and one whose field moved off both looks (MISS)', async () => {
+  it('re-finds a field the dock moved within the walk (sim_walk_field), and later reads use that spot', async () => {
+    const page = DOCK();
+    const backspace = page.backspace;
+    page.backspace = async (n) => (await backspace(n), page.move('Capture log', 36)); // the deletes' 36 pt drop
+    const r = await checkJob(
+      page,
+      job([
+        tapBar,
+        bar300,
+        { op: 'keys', text: 'zz', in: 'bar' },
+        { op: 'erase', n: 2, in: 'bar' },
+        { op: 'expect', as: 'bar', valueIs: 'What happened?' },
+      ]),
+    );
+    expect(r.ops.slice(-2)).toMatchObject([
+      { status: 'pass', note: 'bar re-found 30 pt lower, at (300,540)' },
+      { status: 'pass' },
+    ]);
+  });
+
+  it('fails an erase that leaves text (ERASED), and one whose field moved past the walk (MISS)', async () => {
     const left = await checkJob(
       DOCK(),
       job([

@@ -830,6 +830,36 @@ spass('sim: a keys read-back that hits a checkbox both looks is uncounted, not a
 spass('sim: other page text where the field was is uncounted too', KV('tap'),
       tape=[pt(220, 895, CAPTURE, n=2), pt(220, 895, el('AXStaticText', '', 'Today', 33, 469, 50, 22), n=1), pt(198, 895, {}, n=1), typed('Ab')],
       fileHas=[[TRIAL, '"drops":null'], [TRIAL, '"un":"notfield"']])
+# F280: neither look is the field because the dock sat off the find's spot (job …082402Z…-capture-1067: 62 pt, its
+# centre look read the private toggle's "0"; …074836Z…-capture-long-61d5: 36 pt lower after the deletes). The find's
+# column is walked at ±30, ±60, ±90 pt, nearest first, on screen only (y 985 is off the 956-pt screen).
+WALK = ['--point 220,925 ', '--point 220,865 ', '--point 220,955 ', '--point 220,835 ', '--point 220,805 ']
+def moved(v, dy, role='AXTextArea', **k): return pt(220, 895 + dy, el(role, 'Capture log', v, 25, 877 + dy, 346, 36), **k)
+spass('sim: keys re-finds a field the dock moved (both looks off it) and reads the text there, no retype', [L, BAR, {'op': 'keys', 'text': 'ab', 'in': 'bar'}],
+      tape=[pt(220, 895, CAPTURE, n=2), pt(220, 895, CB0), pt(198, 895, CB0), moved('ab', 60)],
+      notes={'2': 'typed 2 keys; re-found 60 pt lower'}, simCount={DEL: 0, WALK[0]: 1, WALK[1]: 1, WALK[2]: 1, WALK[3]: 0, '--point 220,985 ': 0},
+      fileHas=[['result.json', '"moved":{"at":{"x":220,"y":955},"frame":{"x":25,"y":937,"w":346,"h":36}}'], ['result.json', '"frame":{"x":25,"y":877,"w":346,"h":36}']])
+spass('sim: a re-found field missing a letter is retyped where it was re-found', [L, BAR, {'op': 'keys', 'text': 'ab', 'in': 'bar'}],
+      tape=[pt(220, 895, CAPTURE, n=2), pt(220, 895, CB0), pt(198, 895, CB0), pt(220, 865, el('AXStaticText', '', 'A', 33, 850, 10, 22), n=1),
+            pt(220, 865, el('AXStaticText', '', 'Ab', 33, 850, 20, 22))],
+      notes={'2': 'typed 2 keys; re-found 30 pt higher; retyped once (first read AXStaticText "A")'}, simCount={'--point 220,865 ': 2, WALK[2]: 0})
+sfail('sim: under the walk an unlabelled run outside the moved frame is not the field: TYPED as before', 'TYPED', [L, BAR, {'op': 'keys', 'text': 'ab', 'in': 'bar'}],
+      tape=[pt(220, 895, CAPTURE, n=2), pt(220, 895, CB0), pt(198, 895, CB0)] + [{'m': w, 'out': el('AXStaticText', '', 'a', 33, 469, 10, 22)} for w in WALK],
+      notes={'2': 'typed "ab" 3 times; the field reads AXCheckBox "0" at 220,895'}, simCount={WALK[0]: 1, WALK[4]: 1, 'tap -x 48 -y 744': 3})
+spass('sim: a via keys walk keeps the uncounted trial line (the looks decide it), then passes there', KV('batch'),
+      tape=[pt(220, 895, CAPTURE, n=2), pt(220, 895, CB0), pt(198, 895, CB0), moved('ab', 60)],
+      notes={'2': 'via batch, uncounted (not the field); re-found 60 pt lower'}, simCount={'batch --tap-style': 1},
+      fileHas=[[TRIAL, '"op":"keys","via":"batch","n":2,"drops":null'], [TRIAL, '"un":"notfield"']], fileLines=[[TRIAL, 2]])
+spass('sim: erase re-finds a field the dock moved and deletes the letter left there (the capture-long "v")', ER,
+      tape=[pt(220, 895, CAPTURE, n=2), pt(220, 895, el('AXStaticText', '', 'Today', 33, 880, 50, 22)), pt(198, 895, {}),
+            moved('A', 30, n=1), moved('What happened?', 30)],
+      notes={'2': 'erased 2; re-found 30 pt lower; deleted 3 more (first read AXTextArea "A")'}, simCount={DEL: 5, WALK[0]: 2, WALK[1]: 0})
+sfail('sim: an erase walk that finds nothing keeps the MISS, word for word', 'MISS', ER,
+      tape=[pt(220, 895, CAPTURE, n=2), pt(220, 895, el('AXStaticText', 'Reflection', '', 53, 205, 80, 20)), pt(198, 895, el('AXStaticText', 'Reflection', '', 53, 205, 80, 20))],
+      notes={'2': "the field `bar` found isn't at 220,895 or its centre after erasing (saw AXStaticText \"\")"},
+      simCount={DEL: 2, **{w: 1 for w in WALK}, '--point 220,985 ': 0})
+spass('sim: an expect after the walk reads the field where it was re-found', [L, BAR, {'op': 'keys', 'text': 'ab', 'in': 'bar'}, {'op': 'expect', 'as': 'bar', 'valueIs': 'ab'}],
+      tape=[pt(220, 895, CAPTURE, n=2), pt(220, 895, CB0), pt(198, 895, CB0), moved('ab', 60)], notes={'3': 'bar value as expected'}, simCount={WALK[2]: 2})
 spass('sim: the second look being the field still counts its letters', KV('tap'),
       tape=[pt(220, 895, CAPTURE, n=2), pt(220, 895, CB0, n=1), typed('A', 198, n=1), typed('Ab')],
       notes={'2': 'via tap, drops 1'}, fileHas=[[TRIAL, '"op":"keys","via":"tap","n":2,"drops":1']])
