@@ -25,7 +25,7 @@ const CAS_ATTEMPTS = 8;
 const CAS_TAIL_ATTEMPTS = 3;
 const CAS_BACKOFF_MS = 25;
 const CAS_BACKOFF_MAX_MS = 200;
-const backoff = (attempt: number) =>
+export const backoff = (attempt: number) =>
   new Promise<void>((r) =>
     setTimeout(r, Math.random() * Math.min(CAS_BACKOFF_MAX_MS, CAS_BACKOFF_MS * 2 ** attempt)),
   );

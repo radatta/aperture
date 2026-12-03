@@ -24,15 +24,39 @@ const num = (s: string) => (s.trim() === '' ? null : Number(s));
 // One entry's sheet: amount, the share eaten, the portion's macros, delete. Save keeps the sheet open and
 // says so; a failed write says why and keeps what was typed. Changing the amount of a library food without
 // touching its macros re-scales them from the food (the engine's rule), so the numbers follow the amount.
-export function EntrySheet({ entry, onClose }: { entry: FoodEntry | null; onClose: () => void }) {
+// It opens on the dialog, not the Amount field, so a tap on a row doesn't raise the iOS keyboard. A delete
+// calls onDeleted instead of onClose: the opener row is gone, so the page places focus itself.
+export function EntrySheet({
+  entry,
+  onClose,
+  onDeleted,
+}: {
+  entry: FoodEntry | null;
+  onClose: () => void;
+  onDeleted: (id: string) => void;
+}) {
   return (
-    <Modal open={entry !== null} onClose={onClose} label="Food entry" contentKey={entry?.id}>
-      {entry && <SheetBody key={entry.id} entry={entry} onClose={onClose} />}
+    <Modal
+      open={entry !== null}
+      onClose={onClose}
+      label="Food entry"
+      contentKey={entry?.id}
+      initialFocus="dialog"
+    >
+      {entry && <SheetBody key={entry.id} entry={entry} onClose={onClose} onDeleted={onDeleted} />}
     </Modal>
   );
 }
 
-function SheetBody({ entry, onClose }: { entry: FoodEntry; onClose: () => void }) {
+function SheetBody({
+  entry,
+  onClose,
+  onDeleted,
+}: {
+  entry: FoodEntry;
+  onClose: () => void;
+  onDeleted: (id: string) => void;
+}) {
   const update = useUpdateFoodEntry(entry.day);
   const del = useDeleteFoodEntry(entry.day);
   const [amount, setAmount] = useState(str(entry.amount));
@@ -45,6 +69,7 @@ function SheetBody({ entry, onClose }: { entry: FoodEntry; onClose: () => void }
   }));
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   // The saved entry comes back through the day's view; show its numbers once a save lands.
   useEffect(() => {
     setMacros({
@@ -94,7 +119,7 @@ function SheetBody({ entry, onClose }: { entry: FoodEntry; onClose: () => void }
     if (del.isPending) return;
     setError(null);
     del.mutate(entry.id, {
-      onSuccess: onClose,
+      onSuccess: () => onDeleted(entry.id),
       onError: (e) => setError(e instanceof Error ? e.message : 'Couldn’t delete. Try again.'),
     });
   };
@@ -132,6 +157,11 @@ function SheetBody({ entry, onClose }: { entry: FoodEntry; onClose: () => void }
           options={fractions.map((f) => ({ value: String(f), label: `${Math.round(f * 100)}%` }))}
         />
       </div>
+      {!entry.foodId && (
+        <Text as="p" size="xs" tone="muted">
+          Not a library food, so its numbers don’t follow the amount — change them below too.
+        </Text>
+      )}
       <Text as="p" size="xs" tone="muted">
         The portion’s numbers, before the share eaten:
       </Text>
@@ -158,10 +188,27 @@ function SheetBody({ entry, onClose }: { entry: FoodEntry; onClose: () => void }
           Saved
         </Text>
       )}
+      {confirmDelete && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Text size="sm" tone="muted" className="basis-full">
+            Delete this entry from the day?
+          </Text>
+          <Button variant="gold" size="sm" onClick={remove} aria-disabled={del.isPending}>
+            Delete
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(false)}>
+            Keep it
+          </Button>
+        </div>
+      )}
       <div className="flex items-center justify-between gap-2">
-        <Button variant="quiet" onClick={remove} aria-disabled={del.isPending}>
-          Delete
-        </Button>
+        {confirmDelete ? (
+          <span />
+        ) : (
+          <Button variant="quiet" onClick={() => setConfirmDelete(true)}>
+            Delete…
+          </Button>
+        )}
         <div className="flex gap-2">
           <Button variant="ghost" onClick={onClose}>
             Close

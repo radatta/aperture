@@ -142,9 +142,9 @@ describe('Settings › Fuel: import', () => {
     const check = await screen.findByRole('region', { name: 'Import check' });
     expect(check.textContent).toMatch(/Food library — nothing written yet/);
     expect(check.textContent).toMatch(/Foods: 2 new, 0 updated, 0 unchanged/);
-    expect(check.textContent).toMatch(/1 foods had no serving unit/);
+    expect(check.textContent).toMatch(/1 food had no serving unit/);
     expect(check.textContent).toMatch(new RegExp(`Allergen tags in the file: ${FX_ALLERGEN}`));
-    expect(check.textContent).toMatch(/1 rows skipped/);
+    expect(check.textContent).toMatch(/1 row skipped/);
     expect(check.textContent).toMatch(/a macro is missing/);
     expect(await api.searchFoods({ query: 'Sample' })).toHaveLength(0);
 
@@ -207,6 +207,36 @@ describe('Settings › Fuel: import', () => {
     await user.click(screen.getByRole('button', { name: 'Import' }));
     await waitFor(() => expect(alerts()).toMatch(/Stopped at part 2 of \d+: Network down/));
     expect(alerts()).toMatch(/Import again is safe/);
+  });
+});
+
+describe('Settings › Fuel: import in flight', () => {
+  it('a second Import or a Check while a part is in flight sends nothing', async () => {
+    const api = stub();
+    const real = api.importFuel.bind(api);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const imp = vi.spyOn(api, 'importFuel').mockImplementation(async (c) => {
+      if (!c.dryRun) await gate;
+      return real(c);
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<FuelSection />, { api });
+    await user.click(await screen.findByLabelText('Or paste it'));
+    await user.paste(fuelLibraryFixtureMd());
+    await user.click(screen.getByRole('button', { name: 'Check' }));
+    await screen.findByRole('region', { name: 'Import check' });
+    const dryCalls = imp.mock.calls.length;
+    const button = screen.getByRole('button', { name: 'Import' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await screen.findByText(/Importing part 1 of/);
+    await user.click(screen.getByRole('button', { name: 'Check' }));
+    expect(imp.mock.calls.filter(([c]) => !c.dryRun)).toHaveLength(1);
+    expect(imp.mock.calls.length).toBe(dryCalls + 1);
+    release();
+    await screen.findByRole('region', { name: 'Import result' });
+    expect(imp.mock.calls.filter(([c]) => !c.dryRun)).toHaveLength(1);
   });
 });
 

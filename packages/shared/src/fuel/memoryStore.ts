@@ -104,7 +104,7 @@ export class MemoryFuelStore implements FuelStore {
     const t = this.t();
     const cur = t.stepsDays.find((d) => d.day === day);
     if (cur && cur.steps !== null && cur.steps >= steps) return { ...copy(cur), steps: cur.steps };
-    const next: PostedSteps = { day, steps, updatedAt: now };
+    const next: PostedSteps = { day, steps, updatedAt: Math.max(now, (cur?.updatedAt ?? 0) + 1) };
     t.stepsDays = [...t.stepsDays.filter((d) => d.day !== day), next];
     this.commit();
     return copy(next);

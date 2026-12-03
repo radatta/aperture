@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, afterAll, beforeEach, vi } from 'vitest';
 import {
+  addDays,
   API_METHODS,
   CAPTURE_DAILY_CAP,
   CAPTURE_SAY,
@@ -56,6 +57,8 @@ import { liveWrites } from './ddb/writes';
 import { PlaceTokenStore } from './ddb/placeTokens';
 import { ScopedTokenStore } from './ddb/scopedTokens';
 import { BackendClient } from './backend';
+import { DynamoFuelStore } from './ddb/fuelStore';
+import { CaptureBusyError } from './auth/scopedToken';
 import { hashPlaceToken } from './auth/placeToken';
 import { pk, placeTokenPk, PLACE_TOKEN_SK, sk } from './ddb/keys';
 
@@ -1044,6 +1047,7 @@ describe('handler steps route', () => {
       [{ date: today(), steps: '12k' }, '/api/steps'],
       [{ date: today() }, '/api/steps'],
       [{ date: '2020-01-01', steps: 1 }, '/api/steps'],
+      [{ date: addDays(today(), 3), steps: 1 }, '/api/steps'], // past the window's far edge: a future day
     ] as const) {
       const res = await post(bearer(token), body, { path });
       expect(res.statusCode).toBe(422);
@@ -1069,6 +1073,23 @@ describe('handler steps route', () => {
       error: 'Daily steps cap reached',
       text: STEPS_TEXT.cap,
     });
+    expect(await stored(today())).toBeNull();
+  });
+
+  it('a post reads the settings, never writes them: no settings row is created by a token', async () => {
+    const token = await mint();
+    const repo = new Repo(doc, liveWrites(doc), 'u1');
+    expect(await repo.getSettingsRow()).toBeNull();
+    expect((await post(bearer(token), { date: today(), steps: 10 })).statusCode).toBe(200);
+    expect(await repo.getSettingsRow()).toBeNull();
+  });
+
+  it('409s a steps row that kept changing under the write: nothing saved, a text that says so', async () => {
+    const token = await mint();
+    vi.spyOn(DynamoFuelStore.prototype, 'raiseSteps').mockRejectedValueOnce(new CaptureBusyError());
+    const res = await post(bearer(token), { date: today(), steps: 10 });
+    expect(res.statusCode).toBe(409);
+    expect(JSON.parse(res.body)).toEqual({ error: 'Steps token busy', text: STEPS_TEXT.busy });
     expect(await stored(today())).toBeNull();
   });
 

@@ -14,10 +14,15 @@ shows this recipe with the URL and header filled in.
    2. _Get Contents of URL_ `https://<app>/api/steps`, Method **POST**, header `x-aperture-authorization` =
       `Bearer aph_…`, Request Body **JSON**: `date` = Current Date formatted `yyyy-MM-dd`, `steps` = the sum,
       as a Number.
-   3. The same two steps again for **yesterday** (Start Date is yesterday, `date` = yesterday), so a day's
-      final count lands on the next run.
+   3. The same two steps again for **yesterday**, so a day's final count lands on the next run. Shortcuts has
+      no "is yesterday" (its Start Date filters are is today, is on, is between, is in the last): use
+      _Adjust Date_ (Current Date, subtract 1 day), then Start Date **is between** the start of yesterday and
+      the start of today, and that adjusted date formatted `yyyy-MM-dd` for `date`.
    4. Optional: _Get Dictionary Value_ `text` → _Show Notification_, to see the answer while setting it up.
-3. Automation → **+** → **Time of Day** at 12:00, 16:00, 20:00 and 23:30, and another on **Charger** (is
+3. Once, check the sum against the Health app's Steps total for a past day. Summing raw samples may count
+   iPhone and Watch steps twice (the Health app de-duplicates; whether Shortcuts' Sum does is undocumented);
+   if it reads high, set _Find Health Samples_ to **Group by Day**, and compare again.
+4. Automation → **+** → **Time of Day** at 12:00, 16:00, 20:00 and 23:30, and another on **Charger** (is
    connected) → _Run Shortcut_ **Aperture steps**. **Run Immediately** on, **Notify When Run** off.
 
 ## What it answers

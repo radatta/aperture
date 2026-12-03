@@ -11,7 +11,7 @@
 // Days: the MCP rows log on a past day (PAST), the seed lands further back (SEED…SEED+4), and the UI rows use
 // the app's today — targets start before all of them, so each has a live target. Order 380: after the MCP
 // scenarios, before none that read Fuel.
-import type { DevFuelDay } from '../api';
+import { fuelTargetsId, type DevFuelDay } from '../api';
 import { laDay, noConsoleErrors, type Ctx, type Scenario } from '../scenario';
 
 // The slice of @aperture/shared the scenario reads — loaded from source at run time (as siri-capture.ts does),
@@ -56,7 +56,8 @@ export const FUEL_TOOL_NAMES = [
   'set_nutrition_profile',
 ] as const;
 const TAG = 'devcheck_allergen'; // a synthetic allergen tag — never a real one
-const TARGET = { cal: 2000, proteinG: 150, fatG: 60, carbsG: 200, steps: 8000 };
+// The run's own targets; the seed's (2,000 cal, from SEED+2) differ in every number, so a read shows which is live.
+const TARGET = { cal: 2100, proteinG: 150, fatG: 65, carbsG: 200, steps: 8000 };
 
 const fail = (msg: string): never => {
   throw new Error(msg);
@@ -101,6 +102,20 @@ async function days(ctx: Ctx) {
   made.seed = S.addDays(made.today, -50);
   made.from = S.addDays(made.today, -60);
 }
+// Every step's first line: the days once per run (mcp-log sets them; a run that skips it still has them), and
+// what an earlier step made, named, so a filtered run fails on what it lacks rather than on an empty id.
+async function ready(ctx: Ctx, ...needs: ('food' | 'entries' | 'token')[]) {
+  if (!made.today) await days(ctx);
+  const have = { food: made.foodId, entries: made.entries.length, token: made.healthToken };
+  const lacking = needs.filter((k) => !have[k]);
+  if (lacking.length)
+    fail(
+      `needs mcp-log${needs.includes('token') ? ' / api-steps' : ''} first (${lacking.join(', ')})`,
+    );
+}
+// An MCP refusal: the server answered an error, and its text says why.
+const refusedWith = (what: string, r: { isError: boolean; text: string }, why: RegExp) =>
+  expect(r.isError && why.test(r.text), `${what} refused (${why})`, r);
 
 // The day's totals as the API reads them, for a UI or MCP read to match.
 const apiDay = (ctx: Ctx, day: string): Promise<DevFuelDay> => ctx.api.reads.getFuelDay(day);
@@ -136,34 +151,40 @@ export const fuel: Scenario = {
       what: 'parse_food writes nothing; edit, delete, day facts and every read agree with the API',
     },
     {
+      id: 'mcp-refusals',
+      entry: 'mcp',
+      kind: 'edge',
+      what: 'log_food refuses an unknown food with no numbers, 26 items, a made-up unit and an eatenAt in seconds; a bad day, steps out of range and an unknown entry are refused; nothing changes',
+    },
+    {
       id: 'api-import',
       entry: 'api',
       kind: 'edge',
-      what: 'The synthetic seed imports; a second import makes nothing; a partial day reads partial',
+      what: 'The synthetic seed imports with its five day kinds and its targets live; a second import writes nothing',
     },
     {
       id: 'api-steps',
       entry: 'api',
       kind: 'edge',
-      what: 'The steps route refuses no token, a capture token and a bad date; a lower count never lowers the day',
+      what: 'The steps route refuses no token, a capture token, a bad date and a count out of range; a lower count never lowers the day',
     },
     {
       id: 'ui-today',
       entry: 'ui',
       kind: 'nominal',
-      what: 'Today’s label matches the API at 440 and 390, light and dark; every field is 16px or more',
+      what: 'Today’s label matches the API at 440 and 390, light and dark, with no sideways scroll; every field is 16px or more',
     },
     {
       id: 'ui-writes',
       entry: 'ui',
       kind: 'nominal',
-      what: 'A usual chip logs; an entry’s eaten share and delete follow into the totals and survive a reload',
+      what: 'A usual chip and quick add log; an unknown food blocks with the text kept; an entry’s eaten share and delete follow into the totals and survive a reload',
     },
     {
       id: 'ui-day',
       entry: 'ui',
       kind: 'nominal',
-      what: 'Day arrows and Today move the view; the partial flag and note survive a reload on their day only',
+      what: 'Day arrows, ← and Today move the view; the partial flag, note and typed steps survive a reload on their day only; bad steps are refused',
     },
     {
       id: 'ui-home',
@@ -175,7 +196,7 @@ export const fuel: Scenario = {
       id: 'ui-settings',
       entry: 'ui',
       kind: 'nominal',
-      what: 'Settings: the nudge toggles survive a reload, a health token mints and revokes, a pasted library imports once',
+      what: 'Settings: both nudge toggles survive a reload, a targets version adds and removes, the allergen tags save, a health token mints and revokes, a pasted library imports once',
     },
   ],
   steps: [
@@ -261,6 +282,7 @@ export const fuel: Scenario = {
       entry: 'mcp',
       proves: ['mcp-reads'],
       async run(ctx) {
+        await ready(ctx, 'food', 'entries');
         const before = await apiDay(ctx, made.past);
         const parsed = await ctx.mcp.reads.parseFood(`1 ${foodName(ctx, 'bar')}`);
         expect(parsed.items[0]?.foodId === made.foodId, 'parse_food matched the food', parsed);
@@ -276,6 +298,12 @@ export const fuel: Scenario = {
           note: `devcheck ${ctx.nonce}`,
         });
         expect(set.day.partial && set.day.partialSetBy === 'user', 'partial set by you', set.day);
+        const back = await apiDay(ctx, made.past);
+        expect(
+          back.partial.flag === true && back.note === `devcheck ${ctx.nonce}`,
+          'the API reads the flag and note back',
+          back,
+        );
 
         const mcpDay = await ctx.mcp.reads.getFuelDay({ day: made.past });
         const api = await apiDay(ctx, made.past);
@@ -297,6 +325,79 @@ export const fuel: Scenario = {
 
         const del = await ctx.mcp.writes.deleteFoodEntry(barId);
         expect(del.day.totals.cal === 300, 'deleting the bars leaves the bowl', del.day.totals);
+        const gone = await apiDay(ctx, made.past);
+        expect(
+          !gone.entries.some((e) => e.id === bar.id) && gone.totals.cal === 300,
+          'the API reads the delete back',
+          gone,
+        );
+      },
+    },
+    {
+      id: 'mcp-refusals',
+      title: 'Fuel writes the server must refuse, over MCP; the day and the library are unchanged',
+      entry: 'mcp',
+      proves: ['mcp-refusals'],
+      async run(ctx) {
+        await ready(ctx, 'food');
+        const before = await apiDay(ctx, made.past);
+        const foods = (await ctx.api.reads.searchFoods(ctx.nonce, 50)).length;
+        const w = ctx.mcp.writes;
+        const log = (items: Record<string, unknown>[]) =>
+          w.refusal('log_food', { day: made.past, items });
+        refusedWith(
+          'an unknown food with no numbers',
+          await log([{ name: foodName(ctx, 'unlisted') }]),
+          /is not in the library/,
+        );
+        const many = Array.from({ length: 26 }, () => ({ foodId: made.foodId, amount: 1 }));
+        refusedWith('26 items', await log(many), /25/);
+        refusedWith(
+          'a made-up unit',
+          await log([{ foodId: made.foodId, amount: 6, unit: 'oz' }]),
+          /unit must be one of/,
+        );
+        refusedWith(
+          'eatenAt in seconds',
+          await w.refusal('log_food', {
+            items: [{ foodId: made.foodId, amount: 1, eatenAt: Math.floor(Date.now() / 1000) }],
+          }),
+          /eatenAt must be epoch milliseconds/,
+        );
+        for (const steps of [-5, 200_001])
+          refusedWith(
+            `steps ${steps}`,
+            await w.refusal('set_food_day', { day: made.past, steps }, { day: made.past }),
+            /steps must be a whole number/,
+          );
+        // A ULID no row can have (the spec's own example): a regression that took the call can't touch a row.
+        refusedWith(
+          'an unknown entry',
+          await w.refusal('update_food_entry', {
+            day: made.past,
+            id: '01ARZ3NDEKTSV4RRFFQ69G5FAV',
+            fractionEaten: 0.5,
+          }),
+          /No entry/,
+        );
+        const badDay: unknown = await ctx.mcp.reads
+          .getFuelDay({ day: '2026-13-40' })
+          .catch((err: unknown) => String(err));
+        expect(
+          typeof badDay === 'string' && /Invalid day/.test(badDay),
+          'a bad day refused',
+          badDay,
+        );
+        const after = await apiDay(ctx, made.past);
+        expect(
+          after.entries.length === before.entries.length &&
+            after.totals.cal === before.totals.cal &&
+            after.steps.count === before.steps.count,
+          'the day is unchanged',
+          [before.totals, after.totals, after.steps],
+        );
+        const foodsAfter = (await ctx.api.reads.searchFoods(ctx.nonce, 50)).length;
+        expect(foodsAfter === foods, 'the library is unchanged', [foods, foodsAfter]);
       },
     },
     {
@@ -305,25 +406,45 @@ export const fuel: Scenario = {
       entry: 'api',
       proves: ['api-import'],
       async run(ctx) {
+        await ready(ctx);
         const S = await shared();
         const text = JSON.stringify(S.fuelSeedFixture(made.seed, ` ${ctx.nonce}`));
         const chunks = S.chunkFuelImport(S.parseFuelImport(text));
+        // What a run made, and what it wrote over: a second run must do neither.
         const run = async () => {
-          let count = 0;
+          const t = { made: 0, wrote: 0 };
           for (const c of chunks) {
             const r = await ctx.api.writes.importFuel(c);
-            count += r.foods.created + r.entries.created + r.targets.created;
+            t.made += r.foods.created + r.entries.created + r.targets.created;
+            t.wrote += r.foods.updated + r.days.written;
           }
-          return count;
+          return t;
         };
         const first = await run();
-        expect(first > 0, 'the first import made rows', first);
+        expect(first.made > 0, 'the first import made rows', first);
         const second = await run();
-        expect(second === 0, 'a second import makes nothing', second);
+        expect(second.made === 0 && second.wrote === 0, 'a second import writes nothing', second);
+        // The fixture's five days (packages/shared/src/fuel/fixtures.ts): under, flagged partial, partial by the
+        // under-1,000 rule, hit, close.
         const listed = await ctx.api.reads.listFuelDays(made.seed, S.addDays(made.seed, 4));
-        expect(listed.length === 5, 'five seeded days', listed);
-        const partial = listed.find((d) => d.day === S.addDays(made.seed, 1));
-        expect(!!partial?.partial && partial.status !== 'under', 'the seed’s partial day', partial);
+        const kinds = listed.map((d) =>
+          d.status === 'partial'
+            ? `partial:${d.partial.flag === true ? 'flag' : 'auto'}`
+            : d.status,
+        );
+        expect(
+          JSON.stringify(kinds) ===
+            JSON.stringify(['under', 'partial:flag', 'partial:auto', 'hit', 'close']),
+          'the five seeded days, in order',
+          listed,
+        );
+        // The seed's targets version (from SEED+2) is newer than the run's (from FROM): live from then on.
+        const { live } = await ctx.api.reads.getNutritionTargets();
+        expect(
+          live?.effectiveFrom === S.addDays(made.seed, 2) && live.cal !== TARGET.cal,
+          'the seed’s targets are live',
+          live,
+        );
       },
     },
     {
@@ -332,6 +453,7 @@ export const fuel: Scenario = {
       entry: 'api',
       proves: ['api-steps'],
       async run(ctx) {
+        await ready(ctx);
         const health = await ctx.api.writes.mintScopedToken(
           `devcheck ${ctx.nonce} health`,
           'health',
@@ -362,6 +484,12 @@ export const fuel: Scenario = {
           422,
           ctx.api.writes.stepsRaw(made.healthToken, body(100, '2026-13-40')),
         );
+        for (const steps of [-5, 200_001])
+          await refused(
+            `steps ${steps}`,
+            422,
+            ctx.api.writes.stepsRaw(made.healthToken, body(steps)),
+          );
         const post = async (steps: number) => {
           const r = await ctx.api.writes.stepsRaw(made.healthToken, body(steps));
           expect(r.status === 200, `posting ${steps}`, r);
@@ -382,6 +510,7 @@ export const fuel: Scenario = {
       entry: 'ui',
       proves: ['ui-today'],
       async run(ctx) {
+        await ready(ctx);
         await ctx.api.writes.logFood({
           day: made.today,
           items: [
@@ -401,23 +530,34 @@ export const fuel: Scenario = {
         await ctx.ui.expectText(foodName(ctx, 'plate'));
         const label =
           (await ctx.page.getByRole('region', { name: 'Day totals' }).textContent()) ?? '';
-        expect(label.includes(`${n(api.totals.cal)} / ${n(TARGET.cal)} cal`), 'label = API', [
-          label,
-          api.totals,
-        ]);
+        // The live target is the seed's by now (api-import), not TARGET: the label reads the API's.
+        expect(
+          !!api.target && label.includes(`${n(api.totals.cal)} / ${n(api.target.cal)} cal`),
+          'label = API',
+          [label, api.totals, api.target],
+        );
         // Text fields under 16px zoom iOS Safari on focus (CONVENTIONS.md → Text fields are 16px or larger).
         const small = await ctx.page.evaluate<string[]>(
           `[...document.querySelectorAll('main input:not([type=checkbox]):not([type=file]), main textarea, main select')].filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16).map((el) => el.getAttribute('aria-label') || el.closest('label')?.textContent || el.tagName)`,
         );
         expect(!small.length, 'every Fuel field is 16px or more', small);
+        // Nothing wider than the screen: a sideways scroll on the phone is a layout bug a shot can hide.
+        const fits = async (where: string) => {
+          const w = await ctx.page.evaluate<[number, number]>(
+            `[document.documentElement.scrollWidth, document.documentElement.clientWidth]`,
+          );
+          expect(w[0] <= w[1], `no sideways scroll at ${where}`, w);
+        };
         for (const theme of ['light', 'dark'] as const) {
           await ctx.ui.setTheme(theme);
+          await fits(`440 ${theme}`);
           await ctx.shot(`today-440-${theme}`);
         }
         await ctx.page.setViewportSize({ width: 390, height: 844 });
         try {
           for (const theme of ['light', 'dark'] as const) {
             await ctx.ui.setTheme(theme);
+            await fits(`390 ${theme}`);
             await ctx.shot(`today-390-${theme}`);
           }
         } finally {
@@ -431,6 +571,7 @@ export const fuel: Scenario = {
       entry: 'ui',
       proves: ['ui-writes'],
       async run(ctx) {
+        await ready(ctx, 'food');
         const bar = new RegExp(`^${escapeRe(foodName(ctx, 'bar'))}`);
         await ctx.page
           .getByRole('list', { name: 'Usuals' })
@@ -458,7 +599,8 @@ export const fuel: Scenario = {
         const e = half.entries.find((x) => x.id === chip!.id);
         expect(e?.fractionEaten === 0.5, 'Eaten 50% saved', e);
         await ctx.shot('entry-sheet');
-        await sheet.getByRole('button', { name: 'Delete' }).click();
+        await sheet.getByRole('button', { name: 'Delete…' }).click(); // two steps: then the confirm
+        await sheet.getByRole('button', { name: 'Delete', exact: true }).click();
         const gone = await poll(
           () => apiDay(ctx, made.today),
           (d) => !d.entries.some((x) => x.id === chip!.id),
@@ -469,6 +611,51 @@ export const fuel: Scenario = {
         const label =
           (await ctx.page.getByRole('region', { name: 'Day totals' }).textContent()) ?? '';
         expect(label.includes(n(gone.totals.cal)), 'the label follows after a reload', label);
+
+        // Quick add: Check reads the text, Log writes it (the recorder files it from logFood's `created`).
+        const add = ctx.page.getByRole('form', { name: 'Add food' });
+        const field = add.getByLabel('Quick add');
+        await field.fill(`1 ${foodName(ctx, 'bar')}`);
+        await add.getByRole('button', { name: 'Check' }).click();
+        await add.getByRole('list', { name: 'What quick add read' }).waitFor();
+        await ctx.shot('quick-add-check');
+        const bars = (d: DevFuelDay) =>
+          d.entries.filter((e) => e.name === foodName(ctx, 'bar')).length;
+        const barsBefore = bars(gone);
+        await add.getByRole('button', { name: 'Log' }).click();
+        const logged = await poll(
+          () => apiDay(ctx, made.today),
+          (d) => bars(d) > barsBefore,
+        );
+        expect(bars(logged) === barsBefore + 1, 'quick add logged the food once', logged.entries);
+        const cleared = await poll(
+          () => field.inputValue(),
+          (v) => v === '',
+        );
+        expect(cleared === '', 'the field clears once it logged', cleared);
+        // An unknown food: Log blocks, the text stays, nothing is written.
+        const unknown = `1 bowl unlisted${ctx.nonce}`;
+        await field.fill(unknown);
+        await add.getByRole('button', { name: 'Check' }).click();
+        await add.getByRole('list', { name: 'What quick add read' }).waitFor();
+        await add.getByRole('button', { name: 'Log' }).click();
+        await add
+          .getByRole('alert')
+          .getByText(/add its numbers/)
+          .waitFor();
+        expect(
+          (await field.inputValue()) === unknown,
+          'the typed text stays',
+          await field.inputValue(),
+        );
+        await ctx.shot('quick-add-unknown');
+        const still = await apiDay(ctx, made.today);
+        expect(
+          still.entries.length === logged.entries.length,
+          'an unknown food writes nothing',
+          still.entries,
+        );
+        await field.fill(''); // leaves the page as it found it for the next step
       },
     },
     {
@@ -477,8 +664,9 @@ export const fuel: Scenario = {
       entry: 'ui',
       proves: ['ui-day'],
       async run(ctx) {
+        await ready(ctx);
         const S = await shared();
-        ctx.api.writes.recordFuelDay(made.today); // the browser writes the day's flag and note below
+        ctx.api.writes.recordFuelDay(made.today); // the browser writes the day's flag, note and steps below
         await ctx.page.getByRole('checkbox', { name: /Partial day/ }).click();
         const note = ctx.page.getByLabel('Day note');
         await note.fill(`devcheck ${ctx.nonce} note`);
@@ -486,6 +674,27 @@ export const fuel: Scenario = {
         await poll(
           () => apiDay(ctx, made.today),
           (d) => d.partial.flag === true && d.note === `devcheck ${ctx.nonce} note`,
+        );
+        // Steps typed by hand: a bad count is refused with the text kept, a whole one saves (a set, not a raise).
+        const steps = ctx.page.getByLabel(/^Steps/);
+        const stepsBefore = (await apiDay(ctx, made.today)).steps.count;
+        await steps.fill('12.5');
+        await steps.press('Enter'); // blur commits
+        await ctx.page
+          .getByRole('alert')
+          .getByText(/Steps must be a whole number/)
+          .waitFor();
+        expect((await steps.inputValue()) === '12.5', 'the bad count stays typed', null);
+        expect(
+          (await apiDay(ctx, made.today)).steps.count === stepsBefore,
+          'a bad count writes nothing',
+          stepsBefore,
+        );
+        await steps.fill('8123');
+        await steps.press('Enter');
+        await poll(
+          () => apiDay(ctx, made.today),
+          (d) => d.steps.count === 8123,
         );
         await ctx.page.reload();
         await ctx.page.getByRole('region', { name: 'Day totals' }).waitFor();
@@ -499,6 +708,11 @@ export const fuel: Scenario = {
           'the partial flag survived a reload',
           null,
         );
+        expect(
+          (await ctx.page.getByLabel(/^Steps/).inputValue()) === '8123',
+          'the typed steps survived a reload',
+          await ctx.page.getByLabel(/^Steps/).inputValue(),
+        );
         await ctx.page.getByRole('button', { name: 'Previous day' }).click();
         await ctx.ui.expectText(/Fuel · /);
         expect(
@@ -511,10 +725,26 @@ export const fuel: Scenario = {
           'the neighbour day has no note',
           await note.inputValue(),
         );
+        // Its partial state is its own: automatic (an empty day counts as partial), never today's flag.
+        expect(
+          (await ctx.page.getByText('Set by you').count()) === 0 &&
+            (await ctx.page.getByRole('button', { name: 'Back to automatic' }).count()) === 0,
+          'the neighbour day has no flag of its own',
+          null,
+        );
+        const before2 = S.addDays(made.today, -2);
+        await ctx.page.keyboard.press('ArrowLeft'); // focus sits on the arrow button, not a field
+        await ctx.page.waitForURL(new RegExp(`day=${before2}`));
+        await ctx.page.getByRole('button', { name: 'Next day' }).click();
+        await ctx.page.waitForURL(new RegExp(`day=${S.addDays(made.today, -1)}`));
         await ctx.page.getByRole('button', { name: 'Today', exact: true }).click();
         expect(!ctx.page.url().includes('day='), 'Today returned', ctx.page.url());
         const v = await apiDay(ctx, made.today);
-        expect(v.partial.flag === true && v.note.length > 0, 'the API reads both', v.partial);
+        expect(
+          v.partial.flag === true && v.note.length > 0 && v.steps.count === 8123,
+          'the API reads all three',
+          v,
+        );
       },
     },
     {
@@ -523,6 +753,7 @@ export const fuel: Scenario = {
       entry: 'ui',
       proves: ['ui-home'],
       async run(ctx) {
+        await ready(ctx);
         await ctx.ui.goto('/');
         // Day and night show a card with its link; morning a one-line link (Home's morning cap).
         const card = ctx.page.getByRole('link', { name: 'Log food' });
@@ -544,38 +775,76 @@ export const fuel: Scenario = {
       entry: 'ui',
       proves: ['ui-settings'],
       async run(ctx) {
+        await ready(ctx);
         const S = await shared();
         await ctx.ui.goto('/settings');
         ctx.api.writes.recordReminderToggles(); // before the click: cleanup switches every toggle back on
-        const toggle = ctx.page.getByRole('checkbox', { name: /^Log food at/ });
-        await toggle.click();
+        const logToggle = ctx.page.getByRole('checkbox', { name: /^Log food at/ });
+        const proteinToggle = ctx.page.getByRole('checkbox', { name: /^Protein at/ });
+        await logToggle.click();
+        await proteinToggle.click();
         await poll(
-          () => ctx.api.reads.getSettings() as Promise<{ nudgeFuelLog?: boolean }>,
-          (st) => st.nudgeFuelLog === false,
+          () => ctx.api.reads.getSettings(),
+          (st) => st.nudgeFuelLog === false && st.nudgeFuelProtein === false,
         );
         await ctx.page.reload();
-        expect(!(await toggle.isChecked()), 'the toggle stayed off after a reload', null);
+        expect(
+          !(await logToggle.isChecked()) && !(await proteinToggle.isChecked()),
+          'both toggles stayed off after a reload',
+          null,
+        );
 
+        // Targets: a version from today adds (the recorder files it), reads back, and Remove takes it out.
         const section = ctx.page.locator('#fuel');
+        const form = section.getByRole('form', { name: 'New targets' });
+        await form.getByLabel('Cal', { exact: true }).fill('2345');
+        await form.getByRole('button', { name: 'Save targets' }).click();
+        await form.getByRole('status').getByText('Saved').waitFor();
+        const added = await poll(
+          () => ctx.api.reads.getNutritionTargets(),
+          (t) => t.versions.some((v) => v.effectiveFrom === made.today && v.cal === 2345),
+        );
+        const mine = added.versions.find((v) => v.effectiveFrom === made.today && v.cal === 2345);
+        expect(
+          !!mine && ctx.createdIds().includes(fuelTargetsId(mine.id)) && added.live?.id === mine.id,
+          'the new version is live and recorded',
+          added,
+        );
+        const versions = section.getByRole('list', { name: 'Target versions' });
+        await versions.getByRole('button', { name: `Remove targets from ${made.today}` }).click();
+        await versions.getByRole('button', { name: 'Remove', exact: true }).click();
+        const removed = await poll(
+          () => ctx.api.reads.getNutritionTargets(),
+          (t) => !t.versions.some((v) => v.id === mine!.id),
+        );
+        expect(!removed.versions.some((v) => v.id === mine!.id), 'Remove took it out', removed);
+
+        // Allergen tags (synthetic): saved through Settings, read back from the profile.
+        ctx.api.writes.recordFuelProfile(); // before the click: cleanup blanks the profile
+        const rules = section.getByRole('form', { name: 'Food rules' });
+        await rules.getByLabel('Allergen tags, comma-separated').fill(`${TAG}, devcheck_other`);
+        await rules.getByRole('button', { name: 'Save rules' }).click();
+        const profile = await poll(
+          () => ctx.api.reads.getNutritionProfile(),
+          (p) => p.allergens.includes('devcheck_other'),
+        );
+        expect(profile.allergens.includes('devcheck_other'), 'the tags saved', profile);
+
         await section.getByLabel('New token for').fill(`devcheck ${ctx.nonce} phone`);
         await section.getByRole('button', { name: 'Make health token' }).click();
         await section.getByLabel('Health token').waitFor();
         await ctx.shot('settings-health-token');
         await section.getByRole('button', { name: 'Done' }).click();
         const listed = await ctx.api.reads.listScopedTokens('health');
-        const mine = listed.find((t) => t.name === `devcheck ${ctx.nonce} phone`);
-        expect(
-          !!mine && ctx.createdIds().includes(mine.id),
-          'the minted token was recorded',
-          listed,
-        );
+        const tok = listed.find((t) => t.name === `devcheck ${ctx.nonce} phone`);
+        expect(!!tok && ctx.createdIds().includes(tok.id), 'the minted token was recorded', listed);
         await section.getByRole('button', { name: `Revoke devcheck ${ctx.nonce} phone` }).click();
         await section.getByRole('button', { name: 'Revoke', exact: true }).click();
         const after = await poll(
           () => ctx.api.reads.listScopedTokens('health'),
-          (ts) => !ts.some((t) => t.id === mine!.id),
+          (ts) => !ts.some((t) => t.id === tok!.id),
         );
-        expect(!after.some((t) => t.id === mine!.id), 'Revoke removed it', after);
+        expect(!after.some((t) => t.id === tok!.id), 'Revoke removed it', after);
 
         const box = section.getByLabel('Or paste it');
         await box.fill(S.fuelLibraryFixtureMd(` ${ctx.nonce}`));

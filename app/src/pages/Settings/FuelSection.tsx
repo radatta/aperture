@@ -361,7 +361,7 @@ function ProfileCard() {
 // --- Import -----------------------------------------------------------------
 
 const EMPTY_RESULT: FuelImportResult = {
-  foods: { created: 0, updated: 0, unchanged: 0 },
+  foods: { created: 0, updated: 0, unchanged: 0, deletedEarlier: 0 },
   entries: { created: 0, unchanged: 0, deletedEarlier: 0 },
   days: { written: 0, unchanged: 0 },
   targets: { created: 0, unchanged: 0 },
@@ -375,6 +375,7 @@ function addResult(a: FuelImportResult, b: FuelImportResult): FuelImportResult {
       created: a.foods.created + b.foods.created,
       updated: a.foods.updated + b.foods.updated,
       unchanged: a.foods.unchanged + b.foods.unchanged,
+      deletedEarlier: a.foods.deletedEarlier + b.foods.deletedEarlier,
     },
     entries: {
       created: a.entries.created + b.entries.created,
@@ -402,7 +403,7 @@ function addResult(a: FuelImportResult, b: FuelImportResult): FuelImportResult {
 function resultLines(r: FuelImportResult, dry: boolean): string[] {
   const verb = dry ? 'would be' : 'were';
   return [
-    `Foods: ${r.foods.created} new, ${r.foods.updated} updated, ${r.foods.unchanged} unchanged`,
+    `Foods: ${r.foods.created} new, ${r.foods.updated} updated, ${r.foods.unchanged} unchanged${r.foods.deletedEarlier ? `, ${r.foods.deletedEarlier} deleted earlier (left deleted)` : ''}`,
     `Entries: ${r.entries.created} new, ${r.entries.unchanged} already there${r.entries.deletedEarlier ? `, ${r.entries.deletedEarlier} deleted earlier (left deleted)` : ''}`,
     `Days: ${r.days.written} ${verb} written, ${r.days.unchanged} unchanged`,
     `Targets: ${r.targets.created} new, ${r.targets.unchanged} unchanged`,
@@ -411,6 +412,8 @@ function resultLines(r: FuelImportResult, dry: boolean): string[] {
       : []),
   ];
 }
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 const uniqueWarnings = (ws: FuelWarning[]) => [...new Set(ws.map((w) => w.text))];
 
@@ -486,7 +489,7 @@ function ImportCard() {
         <input
           type="file"
           accept=".json,.md,.txt,application/json,text/markdown,text/plain"
-          className="text-base"
+          className="text-base text-ink-muted file:mr-3 file:rounded-full file:border file:border-solid file:border-line file:bg-panel file:px-3 file:py-1.5 file:text-base file:text-ink"
           onChange={(e) => {
             const f = e.target.files?.[0];
             if (!f) return;
@@ -556,12 +559,13 @@ function DryRun({ parsed, dry }: { parsed: ParsedFuelImport; dry: FuelImportResu
       ))}
       {parsed.counts.weightsSkipped > 0 && (
         <Text size="sm" tone="muted">
-          {parsed.counts.weightsSkipped} weight rows skipped (not imported).
+          {count(parsed.counts.weightsSkipped, 'weight row', 'weight rows')} skipped (not imported).
         </Text>
       )}
       {parsed.counts.servingUnitAssumed > 0 && (
         <Text size="sm" tone="gold">
-          {parsed.counts.servingUnitAssumed} foods had no serving unit — read as grams.
+          {count(parsed.counts.servingUnitAssumed, 'food', 'foods')} had no serving unit — read as
+          grams.
         </Text>
       )}
       {parsed.tags.length > 0 && (
@@ -577,7 +581,7 @@ function DryRun({ parsed, dry }: { parsed: ParsedFuelImport; dry: FuelImportResu
       {parsed.skipped.length > 0 && (
         <details>
           <summary className="cursor-pointer text-sm text-gold">
-            {parsed.skipped.length} rows skipped
+            {count(parsed.skipped.length, 'row', 'rows')} skipped
           </summary>
           <ul className="mt-1 flex flex-col gap-0.5">
             {parsed.skipped.map((s, i) => (
@@ -668,7 +672,14 @@ function StepsRecipe() {
             </div>
           </li>
           <li>
-            Repeat both steps for <b>yesterday</b>, so the last count of a day lands too.
+            Repeat both steps for <b>yesterday</b>, so the last count of a day lands too: there is
+            no &ldquo;is yesterday&rdquo;, so use Start Date <b>is between</b> the start of
+            yesterday and the start of today (<b>Adjust Date</b>, subtract 1 day), and that date for{' '}
+            <b>date</b>.
+          </li>
+          <li>
+            Once: compare a day&rsquo;s sum with the Health app&rsquo;s Steps total. If a Watch
+            makes it higher, set Find Health Samples to <b>Group by Day</b>.
           </li>
           <li>
             In Automation, run it at 12:00, 16:00, 20:00 and 23:30 and when charging starts: Run

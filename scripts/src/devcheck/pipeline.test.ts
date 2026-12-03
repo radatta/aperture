@@ -146,7 +146,7 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
   };
   const fuelView = (day: string) => ({
     day,
-    today: day,
+    today: false,
     entries: [...fuel.entries]
       .filter((k) => k.startsWith(`${day}:`))
       .map((k) => ({ id: k.slice(day.length + 1) }) as DevFuelDay['entries'][number]),
@@ -154,7 +154,7 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
     target: null,
     remaining: null,
     status: 'none',
-    partial: { flag: null, effective: false },
+    partial: { flag: null, auto: false, effective: false },
     note: fuel.notes.get(day) ?? '',
     hunger: null,
     steps: { count: null, target: null },

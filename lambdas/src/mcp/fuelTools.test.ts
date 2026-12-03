@@ -7,6 +7,7 @@ import { liveWrites } from '../ddb/writes';
 import { BackendClient } from '../backend';
 import { handleRpc } from '../handler';
 import { TOOLS } from './tools';
+import { handleMcpMessage } from './protocol';
 import { FUEL_TOOLS } from './fuelTools';
 import { RpcParamError } from './types';
 import type { ToolContext } from './types';
@@ -100,12 +101,21 @@ describe('fuel MCP tools (T27)', () => {
       expect(FUEL_TOOLS.find((t) => t.name === name)!.description).toContain(
         "Call get_nutrition_profile first: it holds the user's allergens and food rules.",
       );
+    // What a client is served, with a profile set: the same static text, naming no tag or note of it.
+    const listed = (await handleMcpMessage(
+      { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+      ctx,
+    )) as {
+      result: { tools: { name: string; description: string }[] };
+    };
+    const served = new Map(listed.result.tools.map((t) => [t.name, t.description]));
     for (const t of FUEL_TOOLS) {
-      expect(t.description.replace('Energy is "cal", never kcal.', '')).not.toMatch(/kcal/i);
-      expect(t.description).not.toContain(FX_ALLERGEN);
-      expect(t.description).not.toContain(FX_OTHER_TAG);
-      expect(t.description).not.toContain('Fixture diet note');
-      expect(typeof t.description).toBe('string'); // static text, not a function of the profile
+      const text = served.get(t.name)!;
+      expect(text).toBe(t.description);
+      expect(text.replace('Energy is "cal", never kcal.', '')).not.toMatch(/kcal/i);
+      expect(text).not.toContain(FX_ALLERGEN);
+      expect(text).not.toContain(FX_OTHER_TAG);
+      expect(text).not.toContain('Fixture diet note');
       expect(t.annotations?.readOnlyHint).toBe(
         t.name.startsWith('get_') ||
           t.name.startsWith('list_') ||

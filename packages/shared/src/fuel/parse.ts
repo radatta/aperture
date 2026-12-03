@@ -37,7 +37,8 @@ const FRACTION_WORDS: Record<string, number> = {
   'one half': 0.5,
 };
 
-const NUM = String.raw`(\d+(?:\.\d+)?|\d+\s*/\s*\d+|\d+\s+\d+\s*/\s*\d+)`;
+// Mixed first, then a fraction, then a plain number: the plain one would win on the "1" of "1 1/2".
+const NUM = String.raw`(\d+\s+\d+\s*/\s*\d+|\d+\s*/\s*\d+|\d+(?:\.\d+)?)`;
 const FRACTION_RE = new RegExp(
   String.raw`^(?:ate\s+)?(${Object.keys(FRACTION_WORDS)
     .sort((a, b) => b.length - a.length)
@@ -69,9 +70,13 @@ const fractionValue = (s: string): number => {
 
 const SEP_RE = /(\s*(?:,|;|\n|\+|\s&\s|\band\b|\bwith\b|\bplus\b)\s*)/i;
 
-// Splits at commas, "and", "+" and the rest; `isName` rejoins a run of up to 4 pieces whose text (separators
-// kept) names one library food exactly, so "rice, cooked" or "beans and greens" stays one item.
-export function splitFoodText(text: string, isName: (piece: string) => boolean = () => false): string[] {
+// Splits at commas, semicolons, newlines, "+", " & ", "and", "with" and "plus"; `isName` rejoins a run of up to 4
+// pieces whose raw text, separators included, is one library food's name, so "rice, cooked" or "beans and
+// greens" stays one item while "pears, beans" never becomes a food called "Pears beans".
+export function splitFoodText(
+  text: string,
+  isName: (piece: string) => boolean = () => false,
+): string[] {
   const bits = text.split(SEP_RE);
   const parts: string[] = [];
   for (let i = 0; i < bits.length; i += 2) {
@@ -82,7 +87,12 @@ export function splitFoodText(text: string, isName: (piece: string) => boolean =
         break;
       }
     }
-    parts.push(bits.slice(i, i + 2 * take - 1).join('').trim());
+    parts.push(
+      bits
+        .slice(i, i + 2 * take - 1)
+        .join('')
+        .trim(),
+    );
     i += 2 * (take - 1);
   }
   return parts.filter(Boolean);
@@ -170,6 +180,10 @@ export function parseItemText(raw: string): Pieces {
 // several such foods → low with candidates (usuals first); none → unknown.
 const namesExactly = (f: Food, n: string) =>
   normText(f.name) === n || normText(`${f.brand ?? ''} ${f.name}`) === n;
+// The rejoin's test: raw text, case and spacing aside, so a separator counts only if the name holds it.
+const rawKey = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+const namesRaw = (f: Food, k: string) =>
+  rawKey(f.name) === k || (!!f.brand && rawKey(`${f.brand} ${f.name}`) === k);
 
 export function matchFood(
   name: string,
@@ -234,13 +248,28 @@ export function parseFoodText(
   const items: ParsedFoodItem[] = [];
   const warnings: ParseFoodResult['warnings'] = [];
   const isName = (piece: string) => {
-    const n = normText(parseItemText(piece).name);
-    return !!n && foods.some((f) => f.deletedAt == null && !f.archived && namesExactly(f, n));
+    const k = rawKey(parseItemText(piece).name);
+    return !!k && foods.some((f) => f.deletedAt == null && !f.archived && namesRaw(f, k));
   };
-  const parts = splitFoodText(text, isName).slice(0, FUEL_LIMITS.itemsPerLog);
+  const all = splitFoodText(text, isName);
+  const parts = all.slice(0, FUEL_LIMITS.itemsPerLog);
+  if (all.length > parts.length)
+    warnings.push({
+      kind: 'note',
+      text: `Only the first ${FUEL_LIMITS.itemsPerLog} of ${all.length} items were read; log the rest separately`,
+    });
   for (const part of parts) {
-    const p = parseItemText(part);
-    const m = matchFood(p.name, foods, p.usual);
+    let p = parseItemText(part);
+    let m = matchFood(p.name, foods, p.usual);
+    // "a quarter …": a leading fraction word that is part of a food's name, not a share eaten.
+    if (p.fraction !== 1 && m.confidence !== 'high') {
+      const full = part.trim().replace(/^(?:a|an|the)\s+/i, '');
+      const whole = matchFood(full, foods, p.usual);
+      if (whole.confidence === 'high') {
+        p = { ...p, fraction: 1, amount: null, unit: null, name: full };
+        m = whole;
+      }
+    }
     const assumptions: string[] = [];
     if (m.candidates.length > 1 && m.food)
       assumptions.push(`matched "${m.food.name}" of ${m.candidates.length} candidates`);

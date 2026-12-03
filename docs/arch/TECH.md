@@ -190,7 +190,8 @@ SK (type-prefixed range keys):
   flux#<day>#<ulid>             Flux sets, day-bucketed; the client mints the ulid (idempotent put-if-absent; soft-delete tombstones)
   fluxnote#<weekStart>          Flux's weekly note cache (direct get, consistent): {text, fingerprint, generatedAt} — derived from the sets, rebuilt when they change, so no userId/ulid/updatedAt
   fuel#d#<day>#e#<ulid>         Fuel food entries, day-bucketed; app-made ids client-minted (put-if-absent), imported ones hashed
-  fuel#d#<day>#m · fuel#d#<day>#s   a Fuel day's partial flag/note/hunger, and its steps (CAS, never lowered by the route)
+  fuel#d#<day>#m · fuel#d#<day>#s   a Fuel day's partial flag/note/hunger, and its steps (CAS, never lowered by the route); with
+                                fuel#profile, key-scoped singletons: no userId/createdAt/deletedAt — never deleted, a clear overwrites with the empty value
   fuel#food#<id> · fuel#target#<effectiveFrom>#<id> · fuel#profile   Fuel's foods, targets versions, food rules ([fuel](../areas/fuel/index.md) → _Storage_)
   hcheck#<date>#<habitId>       habit checks (also enforces one-per-day)
   day#<date>                    day singleton (direct get)

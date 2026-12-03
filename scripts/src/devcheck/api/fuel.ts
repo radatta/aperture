@@ -39,16 +39,22 @@ export interface DevMacros {
 }
 export interface DevFuelDay {
   day: string;
-  today: string;
+  today: boolean;
   entries: DevFoodEntry[];
   totals: DevMacros;
-  target: (DevMacros & { id: string }) | null;
+  target: DevMacros | null;
   remaining: DevMacros | null;
   status: string;
-  partial: { flag: boolean | null; effective: boolean };
+  partial: { flag: boolean | null; auto: boolean; effective: boolean };
   note: string;
   hunger: number | null;
   steps: { count: number | null; target: number | null };
+}
+// One day of listFuelDays (shared FuelDaySummary): status is null with no target.
+export interface DevFuelDaySummary {
+  day: string;
+  status: string | null;
+  partial: { flag: boolean | null; auto: boolean; effective: boolean };
 }
 export interface DevFuelWarning {
   kind: string;
@@ -81,13 +87,21 @@ export interface DevNutritionProfile {
   dietNotes: string;
 }
 export interface DevFuelImportResult {
-  foods: { created: number; updated: number; unchanged: number };
+  foods: { created: number; updated: number; unchanged: number; deletedEarlier: number };
   entries: { created: number; unchanged: number; deletedEarlier: number };
   days: { written: number; unchanged: number };
   targets: { created: number; unchanged: number };
   created: { foods: string[]; targets: string[]; entries: { day: string; id: string }[] };
   warnings: DevFuelWarning[];
 }
+// A zero-padded YYYY-MM-DD that names a real date (2026-13-40 and 2026-02-30 don't) — shared's isDayKey, which
+// scripts can't import statically.
+export function isCalendarDay(s: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const ms = Date.parse(`${s}T12:00:00Z`);
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === s;
+}
+
 export const BLANK_FUEL_PROFILE = { allergens: [], allergenNotes: '', dietNotes: '' } as const;
 export const BLANK_FUEL_DAY = { partial: null, note: '', hunger: null, steps: null } as const;
 
@@ -105,7 +119,7 @@ export function fuelReads(c: Core) {
   const reads = {
     getFuelDay: (day: string) => call<DevFuelDay>('getFuelDay', [{ day }]),
     listFuelDays: (from: string, to: string) =>
-      call<{ day: string; status: string; partial: boolean }[]>('listFuelDays', [{ from, to }]),
+      call<DevFuelDaySummary[]>('listFuelDays', [{ from, to }]),
     searchFoods: (query: string, limit?: number) =>
       call<DevFood[]>('searchFoods', [{ query, ...(limit ? { limit } : {}) }]),
     listUsuals: () => call<DevFood[]>('listUsuals', []),
@@ -226,7 +240,9 @@ export function fuelWrites(c: Core) {
     },
     // The steps Shortcut's route, raw (docs/areas/fuel/steps-shortcut.md): POST /api/steps with `bearer` — a
     // health token, 'jwt' for the test user's session (refused), or none — and `body` as JSON (a string goes as
-    // sent). The day a body names is recorded first: a post that lands raises its steps, cleared by clearFuelDay.
+    // sent). A real day the body names is recorded first, since a post that lands raises its steps (cleared by
+    // clearFuelDay); a date that isn't a calendar day is refused before any write, and a ledgered one could never
+    // be read back at cleanup.
     async stepsRaw(
       bearer: string | null,
       body: string | object,
@@ -235,7 +251,7 @@ export function fuelWrites(c: Core) {
       const url = `${targetOrigin()}/api/steps`;
       assertDevOrigin(url);
       const date = typeof body === 'object' ? (body as { date?: unknown }).date : undefined;
-      if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) writes.recordFuelDay(date);
+      if (typeof date === 'string' && isCalendarDay(date)) writes.recordFuelDay(date);
       const method = opts.method ?? 'POST';
       const send = () => {
         const headers: Record<string, string> = {};

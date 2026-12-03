@@ -38,10 +38,19 @@ point at `get_nutrition_profile`.
   one level deep; its macros are derived on read.
 - **The day view** (`getFuelDay`) is one call: entries, totals, target, status, partial
   `{flag, auto, effective}`, remaining, split, note, steps `{count, target, updatedAt}`, and stats when asked.
-  On today it also carries `lastFluxDay` and `daysSinceFlux`, from a bounded Flux read (the last 7 days, then
-  days 8–60). `listFuelDays` gives per-day summaries without entries, at most 92 days.
+  On today it also carries `lastFluxDay` and `daysSinceFlux`, from one bounded Flux range read (the last 60
+  days). `listFuelDays` gives per-day summaries without entries, at most 92 days.
 - **Limits** (`FUEL_LIMITS`): 25 items per log call, 100 live entries a day, 1,000 foods, 200 rows per import
-  call, steps 0–200,000.
+  call, steps 0–200,000, an entry's amount up to 100,000 and its scaled macros up to 20,000 each.
+- **Checked input.** Every enum field (unit, meal, source, loggedBy, kind, servingUnit) is refused outside its
+  values, since a model can send any string. `eatenAt` is epoch ms after 2000 and not past tomorrow, which
+  refuses seconds before they file a food on a 1970 day.
+- **Duplicates warn.** A log item whose id is new to the day, matching a live entry's name, amount and cal
+  from the last 2 minutes, warns `duplicate`. A retry that re-sends its ids (the app mints them once per
+  parse or chip tap) lands on the same rows instead.
+- **Edits.** An amount change on a library entry rescales its macros unless the same edit sets a macro. A
+  free-text entry (no food) has nothing to rescale from: its amount words follow the new amount, its macros
+  stay the user's. A food that a live combo lists can't be deleted until it's out of the combo.
 
 ## 2. Storage
 
@@ -58,7 +67,9 @@ The user's partition, no GSI:
 
 - One prefix Query on `fuel#d#<day>#` returns everything a day view needs; a range is a BETWEEN Query.
 - Entries, foods and targets versions are soft-deleted (`deletedAt`). The meta, steps and profile rows are
-  singletons: an emptied one is deleted outright.
+  singletons that are never deleted: clearing one overwrites it with its empty value, and reads, lists and
+  export treat an empty row as none ([TECH §2](../../arch/TECH.md)). Clearing steps on a day without a count
+  writes nothing.
 - App-made entries carry client-minted ULIDs, written put-if-absent (as Flux sets are). Imported rows carry
   deterministic ids (_Importer_).
 - Once a request writes, every later read in it is strongly consistent, so a compare-and-set retry and the
@@ -81,16 +92,20 @@ The profile holds free lowercase allergen tags, allergen notes and diet notes (S
 
 Deterministic, shared (`parse.ts`), and writes nothing. The in-app quick add calls the same method.
 
-- Splits on commas, semicolons, "and", plus signs and new lines. Each item takes an optional share eaten
+- Splits on commas, semicolons, new lines, plus signs, " & ", "and", "with" and "plus" — except where a run
+  of up to 4 pieces, separators included, is exactly a library food's name ("rice, cooked"), which stays one
+  item. Past 25 items the rest are named in a note, never dropped silently. Each item takes an optional share eaten
   (half, quarter, third, `n/m`, `n%`), "usual" (the food's default amount), a quantity and unit, then a name.
-  A fraction right before a unit is an amount ("1/2 cup"), not a share.
+  A fraction right before a unit is an amount ("1/2 cup"), not a share; a leading fraction word that is part
+  of a food's name ("a quarter …") stays in the name. A mixed number ("1 1/2 cups") reads whole.
 - Units: g, kg, ml, l, oz, lb, cup, tbsp, tsp, fl oz, serving, piece, or a bare count, by the NIST factors
   (`units.ts`).
 - Matching against the library: the exact normalised name is `high`; all the words inside one food's name is
   `medium`; several candidates is `low`, with `candidates[]`; none is `unknown` with null macros, which the
   caller supplies.
 - A mass against a volume serving (or the reverse) scales 1:1, is marked low, and says so in `assumptions`.
-- The quick add shows the assumption on a low item. An unknown food blocks with an inline error, keeps the
+- The quick add shows the assumption on a low item, and a "Did you mean" select when it has several
+  candidates; picking another with no amount words takes that food's own default. An unknown food blocks with an inline error, keeps the
   text and offers macro fields.
 
 ## 5. MCP
@@ -113,15 +128,18 @@ An iPhone Shortcut posts HealthKit's day total to `POST /api/steps` with a **hea
 (`aph_`, a second scope beside capture's: [tasks/capture](../tasks/capture.md) → _Scoped tokens_). The recipe
 is [steps-shortcut.md](steps-shortcut.md).
 
-- Body `{date, steps}`. `steps` may be a number or a numeric string. `date` is a day key from today − 7 to
+- Body `{date, steps}`. `steps` may be a number or a numeric string; a fraction rounds and thousands separators
+  drop. `date` is a day key from today − 7 to
   today + 1 in the user's zone.
 - The answer ladder is 405 → 413 → 401 → 422 → 429 → 200 (409 when the token's counter is busy, 500 on an error), never 404 (CloudFront would turn a 404 into the
   app's page). Every answer is JSON with a `text` the Shortcut can show (`STEPS_TEXT`). The log line carries
   the outcome only, never the date, count, header or token.
-- Stored as the higher of what was there and what came, by compare-and-set. A late, repeated or
+- Stored as the higher of what was there and what came, by compare-and-set with backoff; four lost tries answer
+  409 busy, with nothing saved. A late, repeated or
   out-of-order post never lowers a day; a lower post answers 200 with the stored count.
 - 200 posts per token a UTC day (`reserveUse`, capture's counter).
-- `set_food_day {steps}` and the page's Steps field set the count exactly, or clear it: the manual entry
+- `set_food_day {steps}` and the page's Steps field set the count exactly, or clear it (the API rounds a
+  fraction, as the route does; the page asks for a whole number): the manual entry
   and the downward correction.
 - HealthKit counts by calendar day, and the app day starts at the day start. Steps walked between midnight
   and the day start land on the calendar day. Accepted.
@@ -131,17 +149,21 @@ is [steps-shortcut.md](steps-shortcut.md).
 Two push kinds on the existing poller (`lambdas/src/push/fuelNudges.ts`, the rules in
 `packages/shared/src/fuel/nudges.ts`), each with a Settings › Notifications toggle, on by default:
 
-| Kind          | When                                                                       | Toggle             |
-| ------------- | -------------------------------------------------------------------------- | ------------------ |
-| `fuelLog`     | 19:00, when nothing was eaten or logged since 14:00                        | `nudgeFuelLog`     |
-| `fuelProtein` | 20:30, when the day has an entry, isn't partial, and protein is 30 g short | `nudgeFuelProtein` |
+| Kind          | When                                                                                            | Toggle             |
+| ------------- | ----------------------------------------------------------------------------------------------- | ------------------ |
+| `fuelLog`     | 19:00, when nothing was eaten or logged since 14:00                                             | `nudgeFuelLog`     |
+| `fuelProtein` | 20:30, when the day has an entry, the user hasn't flagged it partial, and protein is 30 g short | `nudgeFuelProtein` |
 
 - Both need a live target on the day: without one, Fuel isn't in use.
 - Never caught up, sent once a day, and gated by the toggle and its arm stamp. A tap opens `/fuel`.
 - No nudge goes between 23:00 and 09:00 (`NUDGE_QUIET_HOURS`); [reminders](../tasks/reminders.md) has the
   rule for every kind.
-- Reads stay near zero: a toggle off, a time outside the window or a nudge already sent reads nothing; then
-  the targets, then the day.
+- The first tick at or after the fire time decides, and records the verdict (sent or skipped) in the dedup
+  row, so a change later in the window can't fire it late and a target set mid-window can't either.
+- Reads: a toggle off, a time outside the window or a nudge already decided reads nothing; the deciding tick
+  reads the targets, then the day — at most two reads per nudge per day.
+- A throw in the Fuel source is logged as `fuel_nudge_error` (outcome only) and yields nothing; the tick's other
+  kinds still go. That line is log-only: no alarm watches it, so a lasting fault shows as nudges that stop.
 
 ## 8. Importer
 
@@ -155,6 +177,12 @@ sends the chunks to `importFuel`; a chunk that fails says where it stopped, and 
 - Library rows: `chain` or `brand_or_chain` becomes the brand, `item` the name. A row missing a macro is
   skipped with its row number. Confidence reads by its leading word. A missing serving unit reads as g and is
   counted in the check.
+- **Leaves the user's edits alone, except the profile's.** A food the user deleted is counted `deletedEarlier`, never recreated. A
+  day's partial flag and note are written only while the day has none. The profile sends only the fields the
+  file carries, and those overwrite any later edit to the same field. A usual with a default amount keeps its basis and serving (the default is counted in them) and
+  the check says so. The usual flags never move.
+- **One read per chunk.** The library and profile are read once per chunk and kept current in memory, and days
+  are written without composing a view, so a 200-row chunk stays well inside the BFF's timeout.
 - **Idempotent.** Foods dedupe on the normalised name plus brand. An entry's id is a hash of its day, name,
   amount, cal and its occurrence within the day; a targets id derives from its start date. A second run of
   the same file creates nothing.

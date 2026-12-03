@@ -23,7 +23,8 @@ import {
   ledgerKind,
 } from './core';
 
-// The BFF's token scopes (packages/shared/src/capture.ts TOKEN_SCOPES — scripts can't import shared).
+// The BFF's token scopes (packages/shared/src/capture.ts TOKEN_SCOPES — scripts can't import shared;
+// scenarios/fuel.test.ts pins the copy).
 export const TOKEN_SCOPES = ['capture', 'health'] as const;
 export type TokenScope = (typeof TOKEN_SCOPES)[number];
 

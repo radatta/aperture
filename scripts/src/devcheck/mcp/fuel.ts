@@ -15,7 +15,7 @@ import {
   type DevTargets,
 } from '../api';
 import { pendingIds } from '../ledger';
-import type { Core } from './core';
+import { McpRpcError, PARAM_ERROR, type Core, type ToolResult } from './core';
 
 // What the day tools answer (fuelDayOut) — the fields the scenario reads.
 export interface DevMcpFuelDay {
@@ -65,7 +65,7 @@ export function fuelReads(c: Core) {
 }
 
 export function fuelWrites(c: Core) {
-  const { ledger, run, data, refusedBeforeWrite, assertLedger } = c;
+  const { ledger, run, tool, data, refusedBeforeWrite, assertLedger } = c;
   async function making<T>(title: string, send: () => Promise<T>, ids: (r: T) => string[]) {
     ledger.append({ run, op: 'intent', via: FUEL_VIA.mcp, title });
     let r: T;
@@ -126,6 +126,47 @@ export function fuelWrites(c: Core) {
     setNutritionProfile: (args: Record<string, unknown>) => {
       recordOnce(fuelProfileId(run), 'mcp fuel profile');
       return data<DevNutritionProfile>('set_nutrition_profile', args);
+    },
+    // A Fuel write the server must refuse before writing (the mcp-refusals row): a param error or an isError
+    // answer resolves its intent. A `day` is recorded first — a regression that took a day write would set its
+    // meta. One that took the call anyway has what its answer's `created` names ledgered (cleanup removes it),
+    // and the step fails on the answer it gets back.
+    async refusal(
+      name: string,
+      args: Record<string, unknown>,
+      opts: { day?: string } = {},
+    ): Promise<ToolResult> {
+      const title = `mcp fuel refusal ${name}`;
+      if (opts.day) recordOnce(fuelMetaId(run, opts.day), `mcp fuel day ${opts.day}`);
+      ledger.append({ run, op: 'intent', via: FUEL_VIA.mcp, title });
+      let r: ToolResult;
+      try {
+        r = await tool(name, args);
+      } catch (err) {
+        if (!(err instanceof McpRpcError && err.code === PARAM_ERROR)) throw err;
+        r = { text: err.message, isError: true };
+      }
+      if (r.isError) {
+        ledger.append({ run, op: 'refused', via: FUEL_VIA.mcp, title });
+        return r;
+      }
+      try {
+        const out = JSON.parse(r.text) as { created?: unknown; day?: { day?: unknown } };
+        const day = out.day?.day;
+        if (Array.isArray(out.created) && typeof day === 'string')
+          for (const id of out.created)
+            if (typeof id === 'string' && !ledger.has(fuelEntryId(day, id)))
+              ledger.append({
+                run,
+                op: 'created',
+                id: fuelEntryId(day, id),
+                via: FUEL_VIA.mcp,
+                title,
+              });
+      } catch {
+        // not JSON: nothing to ledger; the intent stays open and the report names it
+      }
+      return r;
     },
   };
   return writes;

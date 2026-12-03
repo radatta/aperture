@@ -213,6 +213,8 @@ Effectively free at single-user scale: DynamoDB / Lambda / Cognito within always
 
 **Task search** ([mcp](../areas/mcp/index.md) → _Finding a task_): each `search_tasks` or compact `list_tasks` call is one read of the user's task partition, the same read `list_tasks` makes — usage-priced and growing with history (tombstones included); no standing charge and no new resource.
 
+**Fuel** ([fuel](../areas/fuel/index.md)): usage-priced, no standing charge and no new resource. Home's Fuel card adds one `/api` call per cold load (one day Query, the targets, and a 60-day `flux#` range read on today). The push poller decides each Fuel nudge once a day: at most two reads per nudge, nothing on the window's other ticks. `POST /api/steps` is one counter write plus one compare-and-set per Shortcut post. An import chunk reads the library and profile once.
+
 ---
 
 ## Status

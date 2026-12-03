@@ -3,7 +3,7 @@ import type { ApiClient } from '../api';
 import { addDays } from '../dates';
 import { ulid } from '../ulid';
 import { chunkFuelImport, parseFuelImport } from './import';
-import { fuelFoodFixtures, fuelSeedFixture, FX_ALLERGEN, FX_OTHER_TAG } from './fixtures';
+import { fuelFoodFixtures, fuelSeedFixture, FX_ALLERGEN } from './fixtures';
 import { foodInputOf } from './engine';
 import { FUEL_LIMITS } from './types';
 import type { FuelImportChunk, FuelImportCreated } from './types';
@@ -63,6 +63,100 @@ export function fuelContract(h: FuelHarness) {
     });
     expect(dup.warnings.map((w) => w.kind)).toEqual(['duplicate']);
     expect(dup.view.entries).toHaveLength(4);
+    // The app always sends ids: a re-tap that minted new ones still warns.
+    const minted = await api.logFood({
+      day: DAY,
+      items: [{ id: ulid(), name: 'sample rice', amount: 100, unit: 'g' }],
+    });
+    expect(minted.warnings.map((w) => w.kind)).toEqual(['duplicate']);
+  });
+
+  it('fuel: a made-up enum, an eatenAt in seconds and an amount past the cap are refused, nothing written', async () => {
+    h.at(DAY);
+    const api = h.api();
+    const rice = (await api.upsertFood(RICE!)).food;
+    const item = { name: 'Sample soup', cal: 300, proteinG: 12, fatG: 9, carbsG: 40 };
+    await expect(
+      api.logFood({ day: DAY, items: [{ foodId: rice.id, amount: 6, unit: 'oz' as never }] }),
+    ).rejects.toThrow('unit must be one of g, ml, serving, piece');
+    await expect(
+      api.logFood({ day: DAY, items: [{ ...item, meal: 'brunch' as never }] }),
+    ).rejects.toThrow('meal must be one of');
+    await expect(api.logFood({ items: [{ ...item, eatenAt: 1_780_000_000 }] })).rejects.toThrow(
+      'eatenAt must be epoch milliseconds',
+    );
+    await expect(
+      api.logFood({ day: DAY, items: [{ foodId: rice.id, amount: 90_000, unit: 'g' }] }),
+    ).rejects.toThrow('cal at that amount is over');
+    await expect(
+      api.upsertFood({ ...RICE!, name: 'Sample other', servingUnit: 'oz' as never }),
+    ).rejects.toThrow('servingUnit must be one of g, ml');
+    expect((await day()).entries).toEqual([]);
+    const ok = await api.logFood({ day: DAY, items: [item] });
+    await expect(
+      api.updateFoodEntry(DAY, ok.created[0]!, { eatenAt: 1_780_000_000 }),
+    ).rejects.toThrow('eatenAt must be epoch milliseconds');
+  });
+
+  it('fuel: an edit keeps a patched macro over the rescale; a new amount always rewrites its words', async () => {
+    h.at(DAY);
+    const api = h.api();
+    const yog = (await api.upsertFood(YOGURT!)).food;
+    const [a, b] = (
+      await api.logFood({
+        day: DAY,
+        items: [
+          { foodId: yog.id, amount: 100, unit: 'g' },
+          {
+            name: 'Sample toast',
+            amountText: '2 slices',
+            amount: 2,
+            unit: 'piece',
+            cal: 400,
+            proteinG: 10,
+            fatG: 10,
+            carbsG: 60,
+          },
+        ],
+      })
+    ).created;
+    const up = await api.updateFoodEntry(DAY, a!, { amount: 200, proteinG: 20 });
+    expect(up.view.entries.find((e) => e.id === a)).toMatchObject({
+      amount: 200,
+      amountText: '200 g',
+      proteinG: 20,
+    });
+    const ft = await api.updateFoodEntry(DAY, b!, { amount: 3 });
+    expect(ft.view.entries.find((e) => e.id === b)).toMatchObject({
+      amount: 3,
+      amountText: '3 pieces',
+      cal: 400,
+    });
+  });
+
+  it('fuel: a food a live combo uses cannot be deleted; clearing steps that were never set writes nothing', async () => {
+    h.at(DAY);
+    const api = h.api();
+    const rice = (await api.upsertFood(RICE!)).food;
+    const bowl = (
+      await api.upsertFood({
+        name: 'Sample bowl',
+        basis: 'per_serving',
+        cal: 0,
+        proteinG: 0,
+        fatG: 0,
+        carbsG: 0,
+        components: [{ foodId: rice.id, amount: 100, unit: 'g' }],
+      })
+    ).food;
+    await expect(api.deleteFood(rice.id)).rejects.toThrow(
+      `${RICE!.name} is in the combo "Sample bowl": take it out of the combo first`,
+    );
+    await api.deleteFood(bowl.id);
+    await api.deleteFood(rice.id);
+    const v = (await api.setFoodDay(DAY, { steps: null })).view;
+    expect([v.steps.count, v.steps.updatedAt]).toEqual([null, null]);
+    expect((await api.exportData()).stepsDays).toEqual([]);
   });
 
   it('fuel: update rescales from the food, delete is soft, and a deleted entry is gone from totals and export', async () => {
@@ -198,10 +292,21 @@ export function fuelContract(h: FuelHarness) {
     expect(p.allergens).toEqual([FX_ALLERGEN.toUpperCase()]);
   });
 
+  it('fuel: an import check counts a version already live as unchanged, as the import does', async () => {
+    h.at(DAY);
+    const api = h.api();
+    const v = { effectiveFrom: '2026-08-01', cal: 2100, proteinG: 125, fatG: 65, carbsG: 250 };
+    await api.setNutritionTargets(v);
+    const chunk: FuelImportChunk = { targets: [{ ...v, steps: null, id: 'tgt-import-twin' }] };
+    const dry = await api.importFuel({ ...chunk, dryRun: true });
+    const real = await api.importFuel(chunk);
+    for (const r of [dry, real]) expect(r.targets).toEqual({ created: 0, unchanged: 1 });
+  });
+
   it('fuel: an import is idempotent, a dry run writes nothing, and the chunk cap holds', async () => {
     h.at(DAY);
     const api = h.api();
-    const parsed = parseFuelImport(JSON.stringify(fuelSeedFixture('2026-08-03', FX_OTHER_TAG)));
+    const parsed = parseFuelImport(JSON.stringify(fuelSeedFixture('2026-08-03', ' b')));
     const chunks = chunkFuelImport(parsed);
     const dry = { foods: 0, entries: 0, created: 0 };
     for (const c of chunks) {
@@ -273,6 +378,37 @@ export function fuelContract(h: FuelHarness) {
     expect((await day('2026-08-03')).entries.map((e) => e.id)).not.toContain(first.id);
     const after = (await api.listUsuals()).find((f) => f.id === shake.id)!;
     expect([after.isUsual, after.usualOrder, after.defaultAmount]).toEqual([true, 5, 2]);
+    // A changed carried field updates (T53); the usual flags still stand; a usual's basis never moves under
+    // its default amount; a day the user changed since keeps the change.
+    await api.setFoodDay('2026-08-04', { partial: false });
+    const variant = structuredClone(seed);
+    variant.usuals.shake.cal = 210;
+    variant.usuals.yogurt.per = '';
+    const upd = { updated: 0, notes: [] as string[], written: 0 };
+    for (const c of chunkFuelImport(parseFuelImport(JSON.stringify(variant)))) {
+      const r = await api.importFuel(c);
+      upd.updated += r.foods.updated;
+      upd.written += r.days.written;
+      upd.notes.push(...r.warnings.filter((w) => w.kind === 'note').map((w) => w.text));
+    }
+    expect([upd.updated, upd.written]).toEqual([1, 0]);
+    expect(upd.notes).toEqual([expect.stringContaining('Sample yogurt: kept its basis')]);
+    const re = (await api.listUsuals()).find((f) => f.id === shake.id)!;
+    expect([re.cal, re.isUsual, re.usualOrder, re.defaultAmount]).toEqual([210, true, 5, 2]);
+    expect((await api.listUsuals()).find((f) => f.name === 'Sample yogurt')!.basis).toBe(
+      'per_100g',
+    );
+    expect((await day('2026-08-04')).partial.flag).toBe(false);
+    // A deleted food stays deleted on the next import.
+    await api.deleteFood(shake.id);
+    const gone = { deletedEarlier: 0, created: 0 };
+    for (const c of chunkFuelImport(parseFuelImport(JSON.stringify(seed)))) {
+      const r = await api.importFuel(c);
+      gone.deletedEarlier += r.foods.deletedEarlier;
+      gone.created += r.foods.created;
+    }
+    expect(gone).toEqual({ deletedEarlier: 1, created: 0 });
+    expect((await api.listUsuals()).map((f) => f.name)).not.toContain('Sample protein shake');
   });
 
   it('fuel: the day view carries steps, the last Flux day within the lookback, and stats only on request', async () => {

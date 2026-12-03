@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { addDays } from '@aperture/shared';
+import { addDays, FUEL_PARTIAL_BELOW_CAL } from '@aperture/shared';
 import type { FuelDayView, FuelStats, FuelWarning } from '@aperture/shared';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
@@ -20,6 +20,8 @@ import { QuickAdd } from './QuickAdd';
 import { UsualsChips } from './UsualsChips';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+// The day arrows are small icon buttons; give them a 44 px tap box.
+const ARROW = 'min-h-11 min-w-11 justify-center';
 
 // Fuel: one food day per page (`?day=` for a past one). The label on top, the itemized day under it, then
 // the ways in (usuals, quick add) and the day's own facts (partial, note, steps). Past days are editable:
@@ -34,6 +36,9 @@ export function FuelPage() {
 
   const q = useFuelDay(day, true);
   const [openId, setOpenId] = useState<string | null>(null);
+  // After a delete the opener row is gone: focus the row that took its place, else Quick add.
+  const page = useRef<HTMLDivElement>(null);
+  const [refocusAt, setRefocusAt] = useState<number | null>(null);
   const [warnings, setWarnings] = useState<FuelWarning[]>([]);
   useEffect(() => setWarnings([]), [day]);
 
@@ -54,8 +59,23 @@ export function FuelPage() {
 
   const view = q.data;
   const open = view?.entries.find((e) => e.id === openId) ?? null;
+  const entries = view?.entries;
+  useEffect(() => {
+    if (refocusAt === null || !entries || entries.some((e) => e.id === openId)) return;
+    const rows = page.current?.querySelectorAll<HTMLElement>('[aria-label="Food entries"] button');
+    const next =
+      rows?.[Math.min(refocusAt, rows.length - 1)] ??
+      page.current?.querySelector<HTMLElement>('form[aria-label="Add food"] input');
+    next?.focus();
+    setRefocusAt(null);
+    setOpenId(null);
+  }, [entries, refocusAt, openId]);
+  const onDeleted = (id: string) => {
+    const at = view?.entries.findIndex((e) => e.id === id) ?? -1;
+    setRefocusAt(Math.max(0, at));
+  };
   return (
-    <div className="flex flex-col gap-4">
+    <div ref={page} className="flex flex-col gap-4">
       <header className="flex items-center justify-between gap-4">
         <div>
           <Text as="h1" size="2xl" weight="semibold">
@@ -72,6 +92,7 @@ export function FuelPage() {
             variant="ghost"
             size="sm"
             aria-label="Previous day"
+            className={ARROW}
             onClick={() => go(addDays(day, -1))}
           >
             <ChevronLeftIcon />
@@ -83,6 +104,7 @@ export function FuelPage() {
             variant="ghost"
             size="sm"
             aria-label="Next day"
+            className={ARROW}
             onClick={() => go(addDays(day, 1))}
             disabled={isToday}
           >
@@ -136,7 +158,7 @@ export function FuelPage() {
           {view.stats && <StatsLine d7={view.stats.d7} d30={view.stats.d30} />}
         </>
       )}
-      <EntrySheet entry={open} onClose={() => setOpenId(null)} />
+      <EntrySheet entry={open} onClose={() => setOpenId(null)} onDeleted={onDeleted} />
     </div>
   );
 }
@@ -180,7 +202,7 @@ function DayFacts({ view }: { view: FuelDayView }) {
           <Text size="sm">Partial day — not everything was logged</Text>
           <Text size="xs" tone="muted">
             {partial.flag === null
-              ? `Automatic: ${partial.auto ? 'under 1,000 cal logged' : 'counts as a full day'}`
+              ? `Automatic: ${partial.auto ? `under ${fmtCal(FUEL_PARTIAL_BELOW_CAL)} cal logged` : 'counts as a full day'}`
               : 'Set by you'}
           </Text>
         </span>
@@ -202,7 +224,7 @@ function DayFacts({ view }: { view: FuelDayView }) {
         value={note}
         onChange={(e) => setNote(e.target.value)}
         onBlur={() => note.trim() !== view.note && write({ note: note.trim() })}
-        placeholder="Anything worth remembering about today’s eating…"
+        placeholder="Anything worth remembering about this day’s eating…"
       />
       <div className="grid grid-cols-2 items-end gap-2">
         <Field

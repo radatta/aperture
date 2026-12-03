@@ -60,7 +60,7 @@ describe('fuel nudges', () => {
       body: 'Nothing logged today',
     });
     expect(fuelNudgeCopy('fuelLog', input([entry('12:00', 20)]))!.body).toBe(
-      'Nothing logged since 2 PM',
+      'Nothing logged since 2pm',
     );
     expect(fuelNudgeCopy('fuelLog', input([entry('14:00', 20)]))).toBeNull();
     // eaten at noon, logged at 15:00: logging it counts

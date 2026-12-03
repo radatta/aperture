@@ -46,13 +46,9 @@ describe('parse_food pieces', () => {
   });
 
   it('splits on commas, plus, "and", newlines', () => {
-    expect(splitFoodText('120g beans + 300 g stew, a pear and 3 biscuits\nhalf the noodles')).toEqual([
-      '120g beans',
-      '300 g stew',
-      'a pear',
-      '3 biscuits',
-      'half the noodles',
-    ]);
+    expect(
+      splitFoodText('120g beans + 300 g stew, a pear and 3 biscuits\nhalf the noodles'),
+    ).toEqual(['120g beans', '300 g stew', 'a pear', '3 biscuits', 'half the noodles']);
   });
 
   it('reads units to metric, fractions eaten, and fractions that are amounts', () => {
@@ -92,7 +88,11 @@ describe('parse_food pieces', () => {
       unit: 'piece',
       name: 'biscuits',
     });
-    expect(parseItemText('~40 g lentils')).toMatchObject({ amount: 40, unit: 'g', name: 'lentils' });
+    expect(parseItemText('~40 g lentils')).toMatchObject({
+      amount: 40,
+      unit: 'g',
+      name: 'lentils',
+    });
     expect(parseItemText('beans 120g')).toMatchObject({ amount: 120, unit: 'g', name: 'beans' });
     expect(parseItemText('2 fl oz juice')).toMatchObject({ amount: 59.1, unit: 'ml' });
     expect(parseItemText('120 peas')).toMatchObject({
@@ -133,6 +133,42 @@ describe('parse_food against the library', () => {
     expect(parseFoodText('sample rice, cooked', twins).items).toHaveLength(1);
     // Without a whole-name match the separator still splits.
     expect(parseFoodText('sample rice, a pear', foods).items).toHaveLength(2);
+    // A separator the name doesn't hold never joins: "pears, beans" isn't the food "Pears beans".
+    const near = resolveFoods(
+      lib([
+        { ...fuelFoodFixtures()[0]!, name: 'Pears' },
+        { ...fuelFoodFixtures()[0]!, name: 'Beans' },
+        { ...fuelFoodFixtures()[0]!, name: 'Pears beans' },
+      ]),
+    );
+    expect(parseFoodText('2 pears, beans', near).items.map((i) => [i.foodId, i.amount])).toEqual([
+      ['F0', 2],
+      ['F1', 1],
+    ]);
+  });
+
+  it('a mixed number at the start reads whole; a fraction word inside a name stays in the name', () => {
+    expect(parseItemText('1 1/2 cups oats')).toMatchObject({
+      amount: Math.round(1.5 * ML_PER_CUP * 10) / 10,
+      unit: 'ml',
+      name: 'oats',
+    });
+    const q = resolveFoods(lib([{ ...fuelFoodFixtures()[0]!, name: 'Quarter sample pie' }]));
+    expect(parseFoodText('a quarter sample pie', q).items[0]).toMatchObject({
+      foodId: 'F0',
+      fractionEaten: 1,
+      confidence: 'high',
+    });
+    expect(parseFoodText('a quarter of the quarter sample pie', q).items[0]).toMatchObject({
+      foodId: 'F0',
+      fractionEaten: 0.25,
+    });
+  });
+
+  it('past the item cap, the rest are named in a note, never dropped silently', () => {
+    const r = parseFoodText(Array.from({ length: 27 }, (_, i) => `food ${i}`).join(', '), foods);
+    expect(r.items).toHaveLength(25);
+    expect(r.warnings.find((w) => w.kind === 'note')!.text).toContain('first 25 of 27');
   });
 
   it('an exact name is high; a serving food counts servings; a fraction is kept apart from the amount', () => {
