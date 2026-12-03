@@ -253,6 +253,7 @@ describe('createApiClient', () => {
       'draftSittingReview',
       'exportLogEntries',
       'getAttachmentDownloadUrl',
+      'getBodySummary',
       'getCalibration',
       'getCatalogStatus',
       'getCoachDay',

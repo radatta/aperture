@@ -10,9 +10,16 @@
 // Fuel's writes answer what they made: logFood and importFuel a `created` list (read alone, never the day view's
 // entries — those include rows the call didn't make), setNutritionTargets and a new upsertFood a `created` flag;
 // each id goes in kind-prefixed (api/core.ts FUEL_VIA), an entry with its day. A dry-run import makes nothing.
+// The Body page's logActivity answers `created` the same way: each id with the view's day. A retry that re-sends
+// its id answers an empty list, and the first answer already recorded it.
 // An import's day meta and profile have no id in the answer: they're read off the request (metaIdsOfImport) and
 // recorded as it goes out, as the API client does.
-import { isCalendarDay, ledgerIdsOfImport, ledgerIdsOfWrite } from './api/fuel';
+import {
+  isCalendarDay,
+  ledgerIdsOfActivity,
+  ledgerIdsOfImport,
+  ledgerIdsOfWrite,
+} from './api/fuel';
 import { fuelFoodId, fuelMetaId, fuelProfileId, fuelTargetsId } from './api/core';
 
 export const CREATE_METHODS = [
@@ -30,6 +37,7 @@ export const CREATE_METHODS = [
   'importFuel',
   'setNutritionTargets',
   'upsertFood',
+  'logActivity',
 ] as const;
 const UPSERTS: readonly string[] = [
   'upsertPlace',
@@ -100,6 +108,10 @@ export function idsFromCreateResponse(
   if (method === 'logFood')
     return Array.isArray(o.created) && typeof (o.view as { day?: unknown })?.day === 'string'
       ? ledgerIdsOfWrite(o as { view: { day: string }; created: string[] })
+      : [];
+  if (method === 'logActivity')
+    return Array.isArray(o.created) && typeof (o.view as { day?: unknown })?.day === 'string'
+      ? ledgerIdsOfActivity(o as { view: { day: string }; created: string[] })
       : [];
   if (method === 'importFuel') {
     const c = o.created as { foods?: unknown; targets?: unknown; entries?: unknown } | undefined;

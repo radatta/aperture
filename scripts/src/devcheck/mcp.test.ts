@@ -109,6 +109,7 @@ describe('createMcpClient', () => {
     const c = client(server({}));
     expect(Object.keys(c.reads).sort()).toEqual([
       'agentTokenProbe',
+      'bodySummary',
       'catalogStatus',
       'coachStats',
       'financeOverview',

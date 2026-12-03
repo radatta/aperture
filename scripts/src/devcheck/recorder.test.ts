@@ -104,6 +104,15 @@ describe('recorder', () => {
       'fuel-entry:2026-01-05:E1',
     ]);
     expect(idsFromCreateResponse('logFood', { view, created: [], warnings: [] })).toEqual([]);
+    // T54: an activity from `created` with the view's day, never off the day's activity list.
+    const body = { day: '2026-01-05', body: { activities: [{ id: 'OLD' }, { id: 'A1' }] } };
+    expect(
+      idsFromCreateResponse('logActivity', { view: body, created: ['A1'], warnings: [] }),
+    ).toEqual(['fuel-activity:2026-01-05:A1']);
+    expect(idsFromCreateResponse('logActivity', { view: body, created: [], warnings: [] })).toEqual(
+      [],
+    );
+    expect(idsFromCreateResponse('logActivity', { created: ['A1'] })).toEqual([]);
     expect(
       idsFromCreateResponse('importFuel', {
         created: {

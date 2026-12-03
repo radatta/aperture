@@ -34,6 +34,7 @@ export interface PwLocator {
   boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | null>;
   or(other: PwLocator): PwLocator;
   textContent(): Promise<string | null>;
+  allTextContents(): Promise<string[]>;
   inputValue(): Promise<string>;
   scrollIntoViewIfNeeded(opts?: { timeout?: number }): Promise<void>;
   count(): Promise<number>;
