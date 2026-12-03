@@ -21,18 +21,18 @@ Light only when all four hold; a re-plan is always full, scoped to the piece it 
    program parses;
 4. no write path or async hop added or reordered.
 
-| Section            | Full                         | Light          |
-| ------------------ | ---------------------------- | -------------- |
-| Operator steps     | a table, or `none`           | same           |
-| Files              | a table                      | at most 5 rows |
-| Change census      | 2 searches per row           | 1 per row      |
-| Unknowns           | a table, or `none`           | same           |
-| Invariants         | 3–7                          | 1–3            |
-| Ordering and races | a table, or `N/A — <reason>` | left out       |
-| Pre-mortem         | 6 or more, every class       | left out       |
-| Test matrix        | a table                      | same           |
-| Step plan          | a table                      | same           |
-| Open questions     | a table, or `none`           | same           |
+| Section            | Full                         | Light           |
+| ------------------ | ---------------------------- | --------------- |
+| Operator steps     | a table, or `none`           | same            |
+| Files              | a table                      | at most 5 files |
+| Change census      | 2 searches per row           | 1 per row       |
+| Unknowns           | a table, or `none`           | same            |
+| Invariants         | 3–7                          | 1–3             |
+| Ordering and races | a table, or `N/A — <reason>` | left out        |
+| Pre-mortem         | 6 or more, every class       | left out        |
+| Test matrix        | a table                      | same            |
+| Step plan          | a table                      | same            |
+| Open questions     | a table, or `none`           | same            |
 
 ## Sections
 

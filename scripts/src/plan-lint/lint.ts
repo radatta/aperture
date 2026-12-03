@@ -334,6 +334,21 @@ export function pathClaims(line: string, tree: Tree): PathClaim[] {
   return out;
 }
 
+// Light's cap counts files, not rows: the distinct paths in the File column (every cell when there is none), a
+// trailing slash dropped; a row that names no path counts as one file.
+function fileCount(t: Table, tree: Tree): number {
+  const c = col(t, /^files?\b/i);
+  const seen = new Set<string>();
+  let bare = 0;
+  for (const r of t.rows) {
+    const text = c < 0 ? r.cells.join(' | ') : (r.cells[c] ?? '');
+    const ps = pathClaims(text, tree).map((p) => p.path.replace(/\/+$/, ''));
+    if (!ps.length) bare++;
+    for (const p of ps) seen.add(p);
+  }
+  return seen.size + bare;
+}
+
 // The markers in capitals only ("todo apps" is product prose); quoted text is a mention, not a gap.
 const PLACEHOLDER = /\b(TODO|TBD|FIXME|XXX)\b(?!\()|\?\?\?|\b[Tt]o be (decided|determined)\b/;
 
@@ -407,12 +422,15 @@ export function lint(text: string, tree: Tree): { mode?: Mode; problems: Problem
   need('Open questions');
 
   const files = need('Files');
-  if (files && mode === 'light' && files.rows.length > LIGHT_MAX_FILES)
-    add(
-      byName.get('Files')!.line,
-      'template',
-      `light allows at most ${LIGHT_MAX_FILES} files; this plan lists ${files.rows.length}`,
-    );
+  if (files && mode === 'light') {
+    const n = fileCount(files, tree);
+    if (n > LIGHT_MAX_FILES)
+      add(
+        byName.get('Files')!.line,
+        'template',
+        `light allows at most ${LIGHT_MAX_FILES} files; this plan lists ${n}`,
+      );
+  }
 
   // census
   const census = need('Change census');

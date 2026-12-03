@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   backtest,
   bandOf,
+  CHECKERS,
   fitUnits,
+  LENSES,
   inputsOf,
   mainOf,
   MIN_FIT,
@@ -14,7 +16,7 @@ import {
 } from './estimate.ts';
 import { prRow } from './fixtures.ts';
 import { estimateBasis } from './model.ts';
-import type { PRRow } from './prs.ts';
+import { isReviewLens, type PRRow } from './prs.ts';
 import { ols } from './stats.ts';
 
 // A planted world, every number invented: turns, main QU, context, rechecks and agent prices follow known laws, so
@@ -114,13 +116,48 @@ describe('priors', () => {
     expect(mergePriors(full)).toMatchObject({ bad: [], placeholders: [] });
   });
 
+  it('knows a price for each plan checker, so a priors file can set it', () => {
+    const { priors, bad, placeholders } = mergePriors({ prices: { 'plan-reviewer': 3 } });
+    expect(bad).toEqual([]);
+    expect(priors.prices['plan-reviewer']).toBe(3);
+    expect(placeholders).not.toContain('prices.plan-reviewer');
+    expect(placeholders).toContain('prices.plan-link-checker');
+    for (const c of CHECKERS) expect(DEFAULT_PRIORS.prices[c]).toBeGreaterThan(0);
+  });
+
+  it('prices a checker per PR from 5 PRs that ran it, else at its prior', () => {
+    const withChecker = (rows: PRRow[], n: number) =>
+      rows.map((r, i) =>
+        i < n
+          ? {
+              ...r,
+              runs: [
+                ...r.runs,
+                // a re-plan's second pass sums into its PR: 2 + 1 + i/10
+                { agentType: 'plan-link-checker', model: 'm', qu: 2 },
+                { agentType: 'plan-link-checker', model: 'm', qu: 1 + i / 10 },
+              ],
+            }
+          : r,
+      );
+    const four = fitUnits(withChecker(planted(20), 4)).prices.get('plan-link-checker');
+    expect(four).toEqual({ v: DEFAULT_PRIORS.prices['plan-link-checker'], basis: 'prior', n: 8 });
+    const five = fitUnits(withChecker(planted(20), 5)).prices.get('plan-link-checker');
+    expect(five).toMatchObject({ basis: 'fitted', n: 10 });
+    expect(five!.v).toBeCloseTo(3.2); // the median of 3.0, 3.1, 3.2, 3.3, 3.4
+    // with no runs at all it still has a price: the prior, never a silent 0
+    expect(fitUnits(planted(20)).prices.get('plan-reviewer')).toMatchObject({ basis: 'prior' });
+  });
+
   it('the fit and its fallbacks use the priors it is given', () => {
     const P = mergePriors({ turns: { a: 1 }, prices: { 'review-infra': 7 }, band: 4 }).priors;
     const u = fitUnits(planted(MIN_FIT - 1), P);
     expect(u.turns.v.a).toBe(1);
     expect(u.prices.get('review-infra')!.v).toBe(7);
-    expect(predict(u, { lines: 500, ui: false, lenses: [], fanout: 0 }).quRange.hi).toBeCloseTo(
-      predict(u, { lines: 500, ui: false, lenses: [], fanout: 0 }).qu * 4,
+    expect(
+      predict(u, { lines: 500, ui: false, lenses: [], checkers: [], fanout: 0 }).quRange.hi,
+    ).toBeCloseTo(
+      predict(u, { lines: 500, ui: false, lenses: [], checkers: [], fanout: 0 }).qu * 4,
     );
     expect(bandOf(null, P)).toEqual({ lo: 0.25, hi: 4, basis: 'prior' });
   });
@@ -231,7 +268,7 @@ describe('fitting the units', () => {
 
 describe('predicting a task', () => {
   const u = fitUnits(planted(20));
-  const base = { lines: 1000, ui: false, lenses: ['review-correctness'], fanout: 0 };
+  const base = { lines: 1000, ui: false, lenses: ['review-correctness'], checkers: [], fanout: 0 };
 
   it('composes turns, main and agents; grows with lines, ui, lenses and fan-out', () => {
     const e = predict(u, base);
@@ -272,6 +309,27 @@ describe('predicting a task', () => {
     expect(p.pct).toBeCloseTo(p.qu * DEFAULT_PRIORS.k.k);
   });
 
+  it('prices each plan checker it is given once, right after Plan, and none it is not', () => {
+    const none = predict(u, base);
+    const both = predict(u, { ...base, checkers: [...CHECKERS] });
+    expect(both.agents.map((a) => a.what.split(' ')[0])).toEqual([
+      'Plan',
+      'plan-reviewer',
+      'plan-link-checker',
+      'code-reviewer',
+      'review-correctness',
+      'review-fixes',
+    ]);
+    expect(both.qu).toBeCloseTo(
+      none.qu +
+        DEFAULT_PRIORS.prices['plan-reviewer']! +
+        DEFAULT_PRIORS.prices['plan-link-checker']!,
+    );
+    expect(none.agents.map((a) => a.what)).not.toContain('plan-reviewer');
+    const one = predict(u, { ...base, checkers: ['plan-reviewer', 'plan-reviewer'] });
+    expect(one.qu).toBeCloseTo(none.qu + DEFAULT_PRIORS.prices['plan-reviewer']!);
+  });
+
   it('reads a merged PR back into the inputs it would have been estimated from', () => {
     const r = prRow({
       lines: 700,
@@ -284,14 +342,27 @@ describe('predicting a task', () => {
         { agentType: 'general-purpose', model: 'claude-opus-5-5', qu: 1 },
         { agentType: 'general-purpose', model: 'claude-opus-5-5', qu: 1 },
         { agentType: 'Explore', model: 'claude-haiku-5-5', qu: 1 },
+        { agentType: 'plan-reviewer', model: 'claude-opus-5-5', qu: 1 },
+        { agentType: 'plan-reviewer', model: 'claude-opus-5-5', qu: 1 },
       ],
     });
     expect(inputsOf(r)).toEqual({
       lines: 700,
       ui: true,
       lenses: ['code-reviewer', 'review-shell'],
+      checkers: ['plan-reviewer'],
       fanout: 2,
     });
+    expect(inputsOf(prRow({ runs: [] })).checkers).toEqual([]);
+  });
+
+  it('the checkers are never review lenses', () => {
+    for (const c of CHECKERS) {
+      expect(isReviewLens(c)).toBe(false);
+      expect(Object.values(LENSES)).not.toContain(c);
+    }
+    const r = prRow({ runs: CHECKERS.map((c) => ({ agentType: c, model: 'm', qu: 1 })) });
+    expect(inputsOf(r).lenses).toEqual([]);
   });
 });
 
@@ -320,6 +391,21 @@ describe('the backtest', () => {
     expect(b.type.rmsX).toBeGreaterThan(b.model.rmsX); // one median can't follow lines
     expect(b.errors).toHaveLength(20);
     expect(b.dropped).toBe(0);
+  });
+
+  it('charges a merged PR only for the plan checkers it ran', () => {
+    // the first 7 planted rows ran plan-reviewer at an invented 5: every fold still sees 6 or more, so it's fitted at 5
+    const rows = planted(16).map((r, i) =>
+      i < 7 ? { ...r, runs: [...r.runs, { agentType: 'plan-reviewer', model: 'm', qu: 5 }] } : r,
+    );
+    const b = backtest(rows);
+    for (const [i, r] of rows.entries()) {
+      const u = fitUnits(rows.filter((x) => x !== r));
+      expect(u.prices.get('plan-reviewer')).toMatchObject({ v: 5, basis: 'fitted' });
+      const bare = predict(u, { ...inputsOf(r), checkers: [] }).qu;
+      const pred = b.rows.find((x) => x.number === r.number)!.pred;
+      expect(pred - bare, `PR ${r.number}`).toBeCloseTo(i < 7 ? 5 : 0);
+    }
   });
 
   it('counts a PR it could not score instead of hiding it', () => {

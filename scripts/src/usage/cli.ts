@@ -9,7 +9,7 @@ import { doctor, formatDoctor } from './doctor.ts';
 import { parseMeter, type Manual, type MeterRow } from './meter.ts';
 import { cachedPRs, ghText, mergedPRs, type GhText, type PR, type Stale } from './gh.ts';
 import { estimateBasis, fitModel, reportModel } from './model.ts';
-import { DEFAULT_PRIORS, LENSES, mergePriors, predict, type Priors } from './estimate.ts';
+import { CHECKERS, DEFAULT_PRIORS, LENSES, mergePriors, predict, type Priors } from './estimate.ts';
 import { parsePhaseLog } from './phaselog.ts';
 import { attribute, overhead, prTable } from './prs.ts';
 import type { JobEvent } from './questions.ts';
@@ -55,8 +55,9 @@ export const USAGE = `pnpm usage <command>   (-h / --help on any command: its us
                                 usage now and where it lands at the reset (and at HH:MM), low–high (the hub's /burn)
   estimate --lines <n> [--ui] [--lenses <a,b,…>] [--fanout <n>] [--lane <branch>] [--scan]
                                 a task's QU and meter %, low–high, from its diff lines, whether it touches app/ or extension/ (--ui),
-                                its review lenses (rules correctness tests shell infra ui extension; Plan and rules always;
-                                default correctness,tests, plus ui with --ui) and fan-out agents; offline from the cache;
+                                its review lenses (rules correctness tests shell infra ui extension; Plan, the two plan
+                                checkers and rules always; default correctness,tests, plus ui with --ui) and fan-out
+                                agents; offline from the cache;
                                 --lane records it in <usage dir>/estimates.jsonl (the lane's fixed step after Plan)
   score [--lane <branch>] [--refresh] [--no-scan]
                                 the recorded estimates against their PRs' actual QU: the live score
@@ -617,7 +618,7 @@ export async function main(
         now,
       });
       const { units, band, k } = estimateBasis(rows, fit, pr.priors);
-      const inp = { lines, ui, lenses, fanout };
+      const inp = { lines, ui, lenses, checkers: [...CHECKERS], fanout }; // both checkers run after every Plan
       const est = predict(units, inp, band, k);
       out(
         estimateLines({

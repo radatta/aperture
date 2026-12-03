@@ -303,7 +303,7 @@ export function workLines(w: WorkModel): string[] {
     '',
     '## Backtest',
     '',
-    'Leave-one-out over the lens-regime PRs: each predicted from a refit on the others, from its merged lines, paths (ui), the lenses it ran and its general-purpose runs. The constants refit as PRs merge; read this before trusting an estimate.',
+    'Leave-one-out over the lens-regime PRs: each predicted from a refit on the others, from its merged lines, paths (ui), the lenses and plan checkers it ran and its general-purpose runs. The constants refit as PRs merge; read this before trusting an estimate.',
     '',
     `- This model: ${err(b.model)}.`,
     `- PR-type median (the old forecast): ${err(b.type)}.`,

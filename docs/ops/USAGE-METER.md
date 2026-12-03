@@ -239,14 +239,15 @@ measures the units from the cache:
 ```
 T      = exp(a + b·ln lines + c·ui) · smear                     turns, smear = mean exp(residual)
 main   = a + b·T + c·ctxSumM,   ctxSumM = T·(g0 + g1·T) / 1e6   the average context grows with the turns
-agents = Plan + rules + the other lenses + rechecks(lines, ui) · recheck price + fan-out · general-purpose price
+agents = Plan + the plan checkers + rules + the other lenses + rechecks(lines, ui) · recheck price
+         + fan-out · general-purpose price
 QU     = main + agents;  meter % = k · QU
 ```
 
 - **The fit set** is the merged PRs in the **lens regime** (a `review-*` lens ran) with calls, turns and lines: it
   defines itself from the data and grows as PRs merge. Every constant is refit on each run.
 - **Priors:** a constant falls back to its prior, tagged `[prior]` in the output: every regression under 12 fit-set
-  PRs; the ui coefficient alone (the rest fitted) under 3 PRs in either ui class; a recheck's or fan-out agent's price under 5 runs, Plan's or a lens's under 5 PRs.
+  PRs; the ui coefficient alone (the rest fitted) under 3 PRs in either ui class; a recheck's or fan-out agent's price under 5 runs, Plan's, a plan checker's or a lens's under 5 PRs.
   The priors are `<usage dir>/priors.json`, gitignored like the rest of the usage dir, because a real fit's values are
   usage numbers and costs. Its shape is `estimate.ts` → `Priors` (`turns`, `main`, `ctx`, `rechecks`, `prices`,
   `band`, `k`); any subset overlays the tracked defaults, keys starting `_` are comments, and a key or value that
@@ -255,8 +256,10 @@ QU     = main + agents;  meter % = k · QU
   a fresh checkout and CI run end to end; without the file, the estimate and the report say so. The numbers don't
   transfer between repos (the analysis's sister-project addendum); the structure does, so another repo's cache
   refits them.
-- **Prices:** Plan and each lens per PR (the median, over PRs that ran it, of what one PR spent on it); a recheck and
-  a fan-out agent per run, times its count. Plan and the rules lens always run; `--lenses` names the rest
+- **Prices:** Plan, each plan checker (`plan-reviewer`, `plan-link-checker`: `CHECKERS` in `estimate.ts`) and each
+  lens per PR (the median, over PRs that ran it, of what one PR spent on it, every run in the PR summed); a recheck
+  and a fan-out agent per run, times its count. Plan, both plan checkers and the rules lens always run (the checkers
+  while the F419 trial keeps them: `CHECKERS` empties if it ends); `--lenses` names the rest
   (`rules correctness tests shell infra ui extension`; default `correctness,tests`, plus `ui` with `--ui`).
 - **The range** is the backtest's 10th–90th percentile errors on the point, once it has more than 12 PRs (at 12,
   each fold refits on 11: all priors); before that ÷/× the
@@ -264,7 +267,7 @@ QU     = main + agents;  meter % = k · QU
   can't fit one.
 - **The hub** is not in the estimate: the output adds its measured QU per merged PR as a separate line.
 - **Backtest**, in every report: leave-one-out over the fit set, each PR predicted from a refit on the others
-  (regressions and prices), from its merged lines, paths, the lenses it ran and its general-purpose runs, beside the
+  (regressions and prices), from its merged lines, paths, the lenses and plan checkers it ran and its general-purpose runs, beside the
   PR-type median of the others (the forecast this replaces): rms and median error, PRs within ×1.5, totals, and the
   newest 30 PRs. The merged diff and the lens set as run are known only afterwards, so a live estimate carries more
   error than the backtest shows.
@@ -275,10 +278,12 @@ The fixed step (FEATURE-WORKFLOW.md → phase 2): right after Plan, the lane run
 …` on its plan's numbers, and the estimate is appended to `<usage dir>/estimates.jsonl`, gitignored with the rest:
 
 ```
-{"v":1,"lane":"<branch>","at":"<ISO>","phase":"<lane file's phase>","inp":{"lines":n,"ui":b,"lenses":[…],"fanout":n},
+{"v":1,"lane":"<branch>","at":"<ISO>","phase":"<lane file's phase>","inp":{"lines":n,"ui":b,"lenses":[…],"checkers":[…],"fanout":n},
  "qu":n,"lo":n,"hi":n,"pct":n,"pctLo":n,"pctHi":n,"basis":{"regime":n,"band":"fitted|prior","k":"fitted|prior","priors":"file|placeholders"}}
 {"v":1,"lane":"<branch>","at":"<ISO>","void":"<reason>"}
 ```
+
+A row from before the plan checkers were priced has no `checkers`, and reads as none.
 
 - `--lane` needs the lane's file (`board/lanes/<branch>.json`), so a typo records nothing (exit 2), and refuses once
   the lane's own PR has merged (exit 2, nothing written): a row then would count for the next lane on the name. A
@@ -297,7 +302,7 @@ The fixed step (FEATURE-WORKFLOW.md → phase 2): right after Plan, the lane run
   PR table then gives the old PR's post-window calls to the new one (a PR table rule, shared with the fit).
 - `pnpm usage score` (and the report's _Live estimates_): per row the estimate, its range, the merged lines and ui
   beside the estimated ones, the actual and its state, the ratio, in range or not, and **at actual**: the model now at
-  the merged PR's own lines, paths and lenses (not leave-one-out). The estimate's gap to it is input error, the rest
+  the merged PR's own lines, paths, lenses and plan checkers (not leave-one-out). The estimate's gap to it is input error, the rest
   model error. Over final rows: median and rms error, PRs in range and within ×1.5, totals; then the merged PRs since
   the first estimate that have none (a count, since nothing could clear it). `--lane` adds the row as one line
   (`usage (local only, never pasted): …`) for the lane's `decisions.md`. `score` reads PRs for the default `--since`

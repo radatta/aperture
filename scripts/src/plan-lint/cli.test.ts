@@ -84,6 +84,7 @@ describe('plan-lint cli', () => {
   it('--help prints usage, exit 0, and reads nothing', () => {
     expect(main(['--help', '/nonexistent'], log, '/nonexistent')).toBe(0);
     expect(out).toEqual([USAGE]);
+    expect(USAGE).toMatch(/light's file cap/);
   });
 
   it('a clean plan: exit 0 and only the summary', () => {

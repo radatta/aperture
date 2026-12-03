@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { CHECKERS } from '../usage/estimate.ts';
 import { isReviewLens } from '../usage/prs.ts';
 import {
   cells,
@@ -209,5 +210,11 @@ describe('agent files', () => {
   it('plan-reviewer and plan-link-checker never count as a review round', () => {
     expect(isReviewLens('plan-reviewer')).toBe(false);
     expect(isReviewLens('plan-link-checker')).toBe(false);
+  });
+
+  it("the usage estimate's CHECKERS are the two checker agents, by their files' names", () => {
+    const name = (f: string) =>
+      /^name:\s*(\S+)/m.exec(readFileSync(join(ROOT, '.claude/agents', f), 'utf8'))?.[1];
+    expect([...CHECKERS]).toEqual([name('plan-reviewer.md'), name('plan-link-checker.md')]);
   });
 });

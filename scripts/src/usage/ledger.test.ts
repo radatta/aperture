@@ -26,7 +26,7 @@ const est = (lane: string, h: number, o: Partial<EstRow> = {}): EstRow => ({
   lane,
   at: T(h),
   phase: 'plan',
-  inp: { lines: 400, ui: false, lenses: ['review-tests'], fanout: 0 },
+  inp: { lines: 400, ui: false, lenses: ['review-tests'], checkers: [], fanout: 0 },
   qu: 10,
   lo: 5,
   hi: 20,
@@ -89,7 +89,9 @@ describe('parseLedger and formatRow', () => {
       formatRow(est('Lane A', 1)),
       formatRow(est('lane-a', 1, { lo: 30 })), // lo > qu
       formatRow(
-        est('lane-a', 1, { inp: { lines: 1, ui: false, lenses: [3 as never], fanout: 0 } }),
+        est('lane-a', 1, {
+          inp: { lines: 1, ui: false, lenses: [3 as never], checkers: [], fanout: 0 },
+        }),
       ),
       JSON.stringify({ v: 1, lane: 'lane-a', at: '2026-01-05T00:00:00Z', void: '' }),
     ];
@@ -97,6 +99,42 @@ describe('parseLedger and formatRow', () => {
       rows: [{ lane: 'lane-a' }],
       bad: [2, 3, 4, 5, 6, 7, 8], // line numbers, 1-based
     });
+  });
+});
+
+describe('the checkers in a stored row', () => {
+  it('reads a row written before the key as no checkers, and keeps v 1', () => {
+    const old = JSON.parse(formatRow(est('lane-a', 1)));
+    delete old.inp.checkers;
+    const { rows, bad } = parseLedger(JSON.stringify(old));
+    expect(bad).toEqual([]);
+    expect(rows[0]).toMatchObject({ v: 1, inp: { checkers: [], lenses: ['review-tests'] } });
+  });
+
+  it('keeps the checkers through a write and a read', () => {
+    const row = est('lane-a', 1, {
+      inp: {
+        lines: 9,
+        ui: false,
+        lenses: [],
+        checkers: ['plan-reviewer', 'plan-link-checker'],
+        fanout: 0,
+      },
+    });
+    const line = formatRow(row);
+    expect(JSON.parse(line)).toMatchObject({ v: 1 });
+    expect(parseLedger(line).rows[0]).toMatchObject({
+      inp: { checkers: ['plan-reviewer', 'plan-link-checker'] },
+    });
+  });
+
+  it('counts a checkers value that is not a list of names as a bad row', () => {
+    const rows = [{ checkers: 'plan-reviewer' }, { checkers: [1] }, { checkers: null }].map((c) => {
+      const r = JSON.parse(formatRow(est('lane-a', 1)));
+      Object.assign(r.inp, c);
+      return JSON.stringify(r);
+    });
+    expect(parseLedger(rows.join('\n'))).toEqual({ rows: [], bad: [1, 2, 3] });
   });
 });
 
@@ -230,6 +268,11 @@ describe('scoreRows', () => {
         lastCall: T(100),
       })[0]!.atActual!;
     expect(at(big)).toBeGreaterThan(at(small));
+    // a plan checker the merged PR ran is charged at its price; one it didn't run, not at all
+    const ran = [
+      { ...rows[0]!, lines: 50, runs: [{ agentType: 'plan-reviewer', model: 'm', qu: 1 }] },
+    ];
+    expect(at(ran) - at(small)).toBeCloseTo(units.prices.get('plan-reviewer')!.v, 6);
   });
 });
 
