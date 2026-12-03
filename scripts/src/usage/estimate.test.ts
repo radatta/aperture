@@ -394,7 +394,7 @@ describe('the backtest', () => {
   });
 
   it('charges a merged PR only for the plan checkers it ran', () => {
-    // the first 7 PRs ran plan-reviewer at 5 QU: every fold still sees 6 or more, so the price is fitted at 5
+    // the first 7 planted rows ran plan-reviewer at an invented 5: every fold still sees 6 or more, so it's fitted at 5
     const rows = planted(16).map((r, i) =>
       i < 7 ? { ...r, runs: [...r.runs, { agentType: 'plan-reviewer', model: 'm', qu: 5 }] } : r,
     );
