@@ -228,7 +228,9 @@ export function fuelWrites(c: Core) {
     importFuel: async (chunk: Record<string, unknown> & { dryRun?: boolean }) => {
       if (chunk.dryRun) return call<DevFuelImportResult>('importFuel', [chunk]);
       const days = new Set<string>([
-        ...((chunk.days as { day: string }[] | undefined) ?? []).map((d) => d.day),
+        ...((chunk.days as { day: string }[] | undefined) ?? [])
+          .map((d) => d.day)
+          .filter((d) => typeof d === 'string' && isCalendarDay(d)),
       ]);
       for (const d of days) writes.recordFuelDay(d);
       if (chunk.profile) writes.recordFuelProfile();

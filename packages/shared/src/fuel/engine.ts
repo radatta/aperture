@@ -957,7 +957,8 @@ export class FuelEngine {
     };
     const now = this.ctx.now();
     for (const d of chunk.days ?? []) {
-      // The file fills a day only while the user hasn't set it: a flag cleared or a note edited since stays.
+      // The file fills a day only while it holds nothing: a flag, note or hunger set stays; a cleared day reads
+      // as none and is filled (the dev check blanks its days and relies on the next import refilling them).
       const cur = (await rowsOf(d.day)).meta;
       const next: FoodDay = {
         day: d.day,

@@ -300,9 +300,13 @@ export function checkFoodInput(f: FoodInput): void {
     throw new Error('defaultAmount must be above 0');
   if (f.components && f.components.length > FUEL_LIMITS.components)
     throw new Error(`A combo has at most ${FUEL_LIMITS.components} components`);
-  for (const c of f.components ?? [])
-    if (!c.foodId || !(finite(c.amount) && c.amount > 0))
-      throw new Error('A combo component needs a foodId and an amount above 0');
+  for (const c of f.components ?? []) {
+    if (!c.foodId || !(finite(c.amount) && c.amount > 0 && c.amount <= FUEL_LIMITS.amountMax))
+      throw new Error(
+        `A combo component needs a foodId and an amount from above 0 to ${FUEL_LIMITS.amountMax}`,
+      );
+    checkEnum('unit', c.unit);
+  }
   checkTags(f.allergens);
 }
 
@@ -362,9 +366,12 @@ export function checkTargetsInput(t: TargetsInput, live: NutritionTargets | null
   return m as Macros;
 }
 
-// The Shortcut may send "8,123", "8123.0" or a fractional sum: a finite count rounds, separators drop.
+// The Shortcut may send "8,123", "8123.0" or a fractional sum: a finite count rounds, thousands separators
+// drop. Only a comma in a thousands group is a separator: "8123,0" (a comma decimal) is refused, never 81230.
 export function checkSteps(steps: unknown): number {
-  const t = typeof steps === 'string' ? steps.trim().replace(/[,\s]/g, '') : null;
+  const s = typeof steps === 'string' ? steps.trim() : null;
+  const t =
+    s !== null && /^\d{1,3}(?:[,\s]\d{3})+(?:\.\d+)?$/.test(s) ? s.replace(/[,\s]/g, '') : s;
   const raw = t !== null && /^\d+(?:\.\d+)?$/.test(t) ? Number(t) : steps;
   const n = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : raw;
   if (!(typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= FUEL_LIMITS.stepsMax))
