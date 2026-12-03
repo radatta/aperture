@@ -480,6 +480,7 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
         activityNote: fuel.activityNote,
       }),
       listWeights: unused,
+      getBodySummary: unused,
       getPushStatus: async () => ({
         configured: true,
         vapidPublicKey: 'B',

@@ -8,18 +8,22 @@
 // Days: the API and MCP rows use past days 3–33 back (no food, so a body-only day is what's read); the UI row
 // uses the app's today and empties its check-in in its own last step, so a later night scenario sees the card
 // as it was. Order 385: after fuel-core's scenario (380), which sets the profile this one's note joins.
-import type { DevBodyDay } from '../api';
+// The Body page's rows (body.md → The summary): the summary seeds a 14-day window ending 45 days back, and the
+// neck row three Flux sets 40–42 back, clear of the days above and of Flux History's own; a Flux set is
+// ledgered by its client id (api:recordFluxSet). The page's own writes land on today and are cleared in-step.
+import { fuelTargetsId, type DevBodyDay, type DevBodySummary } from '../api';
 import { TIMEZONE } from '../browser';
 import { noConsoleErrors, type Ctx, type Scenario } from '../scenario';
 
 interface Shared {
   addDays(day: string, n: number): string;
   entryDay(epochMs: number, timeZone: string, dayStartHour: number): string;
+  fmtMonthShortDay(day: string): string;
   ulid(): string;
 }
 const SHARED_SRC = new URL('../../../../packages/shared/src/', import.meta.url);
 let sharedP: Promise<Shared> | undefined;
-export const SHARED_BODY_NAMES = ['addDays', 'entryDay', 'ulid'] as const;
+export const SHARED_BODY_NAMES = ['addDays', 'entryDay', 'fmtMonthShortDay', 'ulid'] as const;
 export const shared = (): Promise<Shared> =>
   (sharedP ??= Promise.all(
     ['dates.ts', 'fuel/calc.ts', 'ulid.ts'].map(
@@ -34,6 +38,7 @@ export const BODY_TOOL_NAMES = [
   'log_activity',
   'update_activity',
   'delete_activity',
+  'body_summary',
 ] as const;
 
 const fail = (msg: string): never => {
@@ -76,6 +81,8 @@ const made = {
   checkinDay: '',
   activityDay: '',
   weights: [] as string[],
+  sumTo: '', // the summary window's last day; it runs 14 days
+  neckDays: [] as string[],
 };
 async function days(ctx: Ctx) {
   if (made.nonce === ctx.nonce) return;
@@ -86,7 +93,51 @@ async function days(ctx: Ctx) {
   made.checkinDay = S.addDays(made.today, -31);
   made.activityDay = S.addDays(made.today, -30);
   made.weights = [-12, -9, -6, -3].map((n) => S.addDays(made.today, n));
+  made.sumTo = S.addDays(made.today, -45);
+  made.neckDays = [-42, -41, -40].map((n) => S.addDays(made.today, n));
 }
+const SUM_DAYS = 14;
+const at = async (n: number) => (await shared()).addDays(made.sumTo, n); // a day in the summary window
+
+// One Neck Rotation set on a past day (an angle exercise: its day value is the mean avgPeakDeg).
+async function rotationSet(ctx: Ctx, day: string, avgPeakDeg: number): Promise<string> {
+  const id = (await shared()).ulid();
+  await ctx.api.writes.recordFluxSet({
+    id,
+    day,
+    exerciseId: 'cervical-rotation',
+    kind: 'romReps',
+    side: null,
+    condition: null,
+    count: 5,
+    avgPeakDeg,
+    avgErrorDeg: null,
+    rom: { pitch: 0, yaw: 90, roll: 0 },
+    calibrated: true,
+    delegate: null,
+    durationSec: 120,
+    completedAt: Date.parse(`${day}T20:00:00Z`), // midday in the user's zone: the app day is `day`
+    repTaskId: null,
+    stoppedEarly: false,
+    planned: 5,
+  });
+  return id;
+}
+const rotation = (s: DevBodySummary) =>
+  s.neck.find((n) => n.exerciseId === 'cervical-rotation')?.points ?? [];
+// The page's checks at one width and theme: every chart inside its card, every field at least 16 px (iOS zooms
+// a smaller one on focus), no sideways scroll, no kcal.
+async function bodyLayout(ctx: Ctx, where: string) {
+  const bad = await ctx.page.evaluate<string[]>(
+    `(() => { const out = []; if (!document.querySelector('main svg[role=img]')) out.push('no chart drawn'); for (const svg of document.querySelectorAll('main svg[role=img]')) { const card = svg.closest('.rounded-2xl'); const a = svg.getBoundingClientRect(); const b = card ? card.getBoundingClientRect() : null; if (!b || a.width <= 0 || a.left < b.left - 0.5 || a.right > b.right + 0.5) out.push('chart ' + svg.getAttribute('aria-label') + ' ' + a.width.toFixed(1) + ' in ' + (b ? b.width.toFixed(1) : 'no card')); } for (const f of document.querySelectorAll('main input, main select, main textarea')) { const px = parseFloat(getComputedStyle(f).fontSize); if (px < 16) out.push((f.getAttribute('aria-label') || f.id || f.tagName) + ' ' + px + 'px'); } const d = document.documentElement; if (d.scrollWidth > d.clientWidth) out.push('sideways scroll ' + d.scrollWidth + '/' + d.clientWidth); if (/kcal/i.test(document.querySelector('main')?.textContent ?? '')) out.push('kcal'); return out; })()`,
+  );
+  expect(!bad.length, `the Body page at ${where}`, bad);
+}
+// A Body card by its heading (Card's rounded box is the nearest such ancestor).
+const card = (ctx: Ctx, heading: string) =>
+  ctx.page
+    .getByRole('heading', { name: heading, exact: true })
+    .locator('xpath=ancestor::div[contains(@class,"rounded-2xl")][1]');
 
 // The night card's rows, by the names the form gives them (app/src/modules/fuel/CheckinForm.tsx).
 const TAPS = [
@@ -107,7 +158,7 @@ export const fuelBody: Scenario = {
       id: 'mcp-listed',
       entry: 'mcp',
       kind: 'nominal',
-      what: 'The 6 body tools are listed; the activity tool points at get_nutrition_profile; none says kcal',
+      what: 'The 7 body tools are listed; the activity tool points at get_nutrition_profile; none says kcal',
     },
     {
       id: 'api-checkin-refusals',
@@ -167,6 +218,75 @@ export const fuelBody: Scenario = {
         test: 'the ask: from 21:30 only, with the flag unset and under 1,000 cal; Yes sets false, No sets true',
         why: 'a run can’t choose its hour: the ask reads the wall clock, and a moved browser clock moves the sign-in’s too (oidc-client-ts times token expiry by Date.now; whether the session survives is unrun). The ask’s write, setFoodDay’s partial flag, is proven on dev by fuel’s ui-day row',
       },
+    },
+    {
+      id: 'api-summary',
+      entry: 'api',
+      kind: 'nominal',
+      what: 'The body summary over 14 days holds the seeded weigh-ins, check-in, activity and Flux sets, not the deleted set; its weight equals the weights read; 6 and 93 days are refused',
+    },
+    {
+      id: 'mcp-summary',
+      entry: 'mcp',
+      kind: 'nominal',
+      what: 'body_summary equals the API’s summary; set_targets takes a Flux days-a-week goal, get_targets and the summary read it, and the version is removed by id',
+    },
+    {
+      id: 'ui-body',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'The Body page untouched at 440 and 390, light and dark: every chart inside its card, every field at least 16 px, no kcal',
+    },
+    {
+      id: 'ui-body-weigh',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'A weigh-in for today survives a reload and the chart counts one more; Clear takes it out',
+    },
+    {
+      id: 'ui-body-activity',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'An activity added, edited and deleted on the Body page; after a reload the list equals the server’s day',
+    },
+    {
+      id: 'ui-body-neck',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'The neck card’s Neck Rotation chart has the seeded days with the values Flux History shows for the same sets; the Flux line reads the goal',
+    },
+    {
+      id: 'ui-body-tabs',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'The Today and Body tabs go both ways, and a reload on the Body URL lands on the page',
+    },
+    {
+      id: 'ui-morning-marker',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'The morning “weigh-in due” line shows with the last weigh-in 4 days back, not 1, and links to the Body page',
+    },
+    {
+      id: 'ui-body-failed',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'A failed summary read shows the error with Retry, never empty charts; Retry loads the page',
+    },
+    {
+      id: 'prod-neck',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'On prod, the Body page’s neck chart and Flux History agree on one past day’s angle',
+      needsYou: 'only your own Flux history on prod has real sessions to compare',
+    },
+    {
+      id: 'iphone-body',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'The Body page in the installed iPhone PWA: the kg field doesn’t zoom the page, and no chart runs off its card',
+      needsYou:
+        'the Simulator runs on slot A only and this page moves no probe point; the installed PWA on the phone is yours',
     },
   ],
   steps: [
@@ -528,6 +648,441 @@ export const fuelBody: Scenario = {
           'today emptied',
           made.today,
         );
+      },
+    },
+    {
+      id: 'api-summary',
+      title:
+        'The summary over a seeded 14-day window; a deleted Flux set left out; bad ranges refused',
+      entry: 'api',
+      proves: ['api-summary'],
+      async run(ctx) {
+        await days(ctx);
+        const S = await shared();
+        const from = S.addDays(made.sumTo, -(SUM_DAYS - 1));
+        const w = ctx.api.writes;
+        for (const [n, kg] of [
+          [-11, 72],
+          [-7, 72.5],
+          [-3, 73],
+        ] as const)
+          await w.setWeighIn(await at(n), { kg });
+        await w.setCheckin(await at(-5), { energy: 3, sleepHours: 7 });
+        await w.logActivity({ day: await at(-2), kind: 'walk', minutes: 30 });
+        await rotationSet(ctx, await at(-4), 40);
+        await rotationSet(ctx, await at(-1), 44);
+        const gone = await rotationSet(ctx, await at(-2), 20);
+        await ctx.api.writes.deleteFluxSet(gone);
+        const read = () => ctx.api.reads.getBodySummary({ days: SUM_DAYS, to: made.sumTo });
+        const s = await poll(
+          read,
+          (x) =>
+            x.weight.points.length === 3 && rotation(x).length === 2 && x.checkins.length === 1,
+        );
+        expect([s.from, s.to].join() === [from, made.sumTo].join(), 'the window', [s.from, s.to]);
+        expect(
+          JSON.stringify(s.weight) ===
+            JSON.stringify(await ctx.api.reads.listWeights(from, made.sumTo)),
+          'the weight equals the weights read',
+          s.weight,
+        );
+        expect(
+          s.weight.latest?.day === (await at(-3)) && s.weight.latest.kg === 73,
+          'the latest weigh-in',
+          s.weight.latest,
+        );
+        expect(
+          s.checkins.map((c) => c.day).join() === (await at(-5)) && s.stats.energy === 3,
+          'the check-in and its mean',
+          [s.checkins, s.stats],
+        );
+        const walk = s.weeks.reduce((n, x) => n + (x.activityMinutes.walk ?? 0), 0);
+        expect(walk === 30, 'the activity’s minutes in its week', s.weeks);
+        expect(
+          JSON.stringify(rotation(s)) ===
+            JSON.stringify([
+              { day: await at(-4), value: 40 },
+              { day: await at(-1), value: 44 },
+            ]),
+          'the neck series has the two live sets, not the deleted one',
+          rotation(s),
+        );
+        expect(
+          s.flux.lastDay === (await at(-1)) && s.flux.daysSince === 1,
+          'the last Flux day',
+          s.flux,
+        );
+        for (const n of [6, 93]) {
+          const err = await refusal(ctx.api.reads.getBodySummary({ days: n, to: made.sumTo }));
+          expect(
+            err !== null && /days must be a whole number from 7 to 92/.test(err),
+            `${n} days refused`,
+            err,
+          );
+        }
+      },
+    },
+    {
+      id: 'mcp-summary',
+      title:
+        'body_summary equals the API’s; the Flux goal through set_targets, read back, removed by id',
+      entry: 'mcp',
+      proves: ['mcp-summary'],
+      async run(ctx) {
+        await days(ctx);
+        const args = { days: SUM_DAYS, to: made.sumTo };
+        const viaMcp = await ctx.mcp.reads.bodySummary(args);
+        const viaApi = await ctx.api.reads.getBodySummary(args);
+        expect(
+          JSON.stringify(viaMcp) === JSON.stringify(viaApi),
+          'body_summary equals the API’s summary',
+          { mcp: viaMcp.weight, api: viaApi.weight },
+        );
+        const before = (await ctx.api.reads.getNutritionTargets()).live;
+        const goal = before?.fluxDaysPerWeek === 3 ? 4 : 3;
+        const t = await ctx.mcp.writes.setTargets({
+          effectiveFrom: made.today,
+          fluxDaysPerWeek: goal,
+          ...(before ? {} : { cal: 2000, proteinG: 120, fatG: 60, carbsG: 220 }),
+        });
+        expect(t.created && t.targets.fluxDaysPerWeek === goal, 'set_targets wrote the goal', t);
+        try {
+          const read = await poll(
+            () => ctx.mcp.reads.getTargets(),
+            (x) => x.live?.id === t.targets.id,
+          );
+          expect(read.live?.fluxDaysPerWeek === goal, 'get_targets reads the goal', read.live);
+          const s = await poll(
+            () => ctx.api.reads.getBodySummary({ days: 7 }),
+            (x) => x.flux.goal === goal,
+          );
+          expect(s.flux.goal === goal, 'the summary reads the goal', s.flux);
+        } finally {
+          await ctx.api.writes.deleteNutritionTargets(fuelTargetsId(t.targets.id));
+        }
+        const after = await poll(
+          () => ctx.api.reads.getNutritionTargets(),
+          (x) => !x.versions.some((v) => v.id === t.targets.id),
+        );
+        expect(
+          !after.versions.some((v) => v.id === t.targets.id) && after.live?.id === before?.id,
+          'the version is gone and the one before is live again',
+          after.live,
+        );
+      },
+    },
+    {
+      id: 'ui-body-neck',
+      title: 'Neck Rotation on the Body page equals Flux History for the same three sets',
+      entry: 'ui',
+      proves: ['ui-body-neck'],
+      async run(ctx) {
+        await days(ctx);
+        const S = await shared();
+        const degs = [41, 43, 45];
+        for (const [i, d] of made.neckDays.entries()) await rotationSet(ctx, d, degs[i]!);
+        const labels = made.neckDays.map((d, i) => `${S.fmtMonthShortDay(d)} · ${degs[i]}°`);
+        const s = await poll(
+          () => ctx.api.reads.getBodySummary(),
+          (x) => made.neckDays.every((d) => rotation(x).some((p) => p.day === d)),
+        );
+        const ours = (titles: string[]) =>
+          titles.filter((t) =>
+            made.neckDays.some((d) => t.startsWith(`${S.fmtMonthShortDay(d)} ·`)),
+          );
+        await ctx.ui.goto('/fuel/body');
+        const neck = card(ctx, 'Neck');
+        await neck.waitFor({ timeout: 15_000 });
+        await neck
+          .getByRole('group', { name: 'Exercise' })
+          .getByRole('button', { name: 'Neck Rotation' })
+          .click();
+        const chart = neck.getByRole('img', { name: /^Neck Rotation,/ });
+        await chart.waitFor({ timeout: 15_000 });
+        const onBody = ours(await chart.locator('title').allTextContents());
+        expect(
+          JSON.stringify([...new Set(onBody)].sort()) === JSON.stringify([...labels].sort()),
+          'the Body chart has the three days at their angles',
+          onBody,
+        );
+        const goal = `Flux · ${s.flux.weekDays}${s.flux.goal === null ? '' : ` of ${s.flux.goal}`}`;
+        expect(
+          ((await neck.textContent()) ?? '').includes(goal),
+          'the Flux line reads the summary’s week and goal',
+          goal,
+        );
+        await ctx.shot('body-neck');
+        await ctx.ui.goto('/flux/history');
+        const gate = ctx.page.getByRole('button', { name: /I understand/ });
+        if (await gate.isVisible().catch(() => false)) await gate.click();
+        await ctx.page.getByRole('group', { name: 'Exercise' }).waitFor({ timeout: 15_000 });
+        await ctx.page.getByRole('button', { name: 'rotation', exact: true }).click();
+        const spark = ctx.page.getByRole('img', { name: /^rotation · avg peak/ });
+        await spark.waitFor({ timeout: 15_000 });
+        const onHistory = ours(await spark.locator('title').allTextContents());
+        expect(
+          JSON.stringify([...onHistory].sort()) === JSON.stringify([...new Set(onBody)].sort()),
+          'Flux History shows the same days and angles',
+          { body: onBody, history: onHistory },
+        );
+      },
+    },
+    {
+      id: 'ui-body',
+      title: 'The Body page untouched at 440 and 390, light and dark',
+      entry: 'ui',
+      proves: ['ui-body'],
+      async run(ctx) {
+        await days(ctx);
+        await ctx.ui.goto('/fuel/body');
+        const weight = ctx.page.getByRole('img', { name: /^Weight/ });
+        await weight.waitFor({ timeout: 15_000 });
+        expect(
+          !/no weigh-ins/.test((await weight.getAttribute('aria-label')) ?? ''),
+          'the seeded weigh-ins draw',
+          await weight.getAttribute('aria-label'),
+        );
+        for (const theme of ['light', 'dark'] as const) {
+          await ctx.ui.setTheme(theme);
+          await bodyLayout(ctx, `440 ${theme}`);
+        }
+        await ctx.shot('body-440');
+        await ctx.page.setViewportSize({ width: 390, height: 844 });
+        try {
+          await sleep(300); // the charts re-measure on resize
+          for (const theme of ['light', 'dark'] as const) {
+            await ctx.ui.setTheme(theme);
+            await bodyLayout(ctx, `390 ${theme}`);
+          }
+          await ctx.shot('body-390');
+        } finally {
+          await ctx.page.setViewportSize({ width: 440, height: 956 });
+        }
+      },
+    },
+    {
+      id: 'ui-body-tabs',
+      title: 'Today ⇄ Body by the tabs; a reload on /fuel/body',
+      entry: 'ui',
+      proves: ['ui-body-tabs'],
+      async run(ctx) {
+        await ctx.ui.goto('/fuel');
+        const tabs = ctx.page.getByRole('navigation', { name: 'Fuel' });
+        await tabs.getByRole('link', { name: 'Body', exact: true }).click();
+        await ctx.page.waitForURL(/\/fuel\/body$/, { timeout: 15_000 });
+        await ctx.page.getByRole('heading', { name: 'Fuel · Body' }).waitFor({ timeout: 15_000 });
+        await tabs.getByRole('link', { name: 'Today', exact: true }).click();
+        await ctx.page.waitForURL(/\/fuel$/, { timeout: 15_000 });
+        await ctx.page.getByRole('region', { name: 'Day totals' }).waitFor({ timeout: 15_000 });
+        await tabs.getByRole('link', { name: 'Body', exact: true }).click();
+        await ctx.page.waitForURL(/\/fuel\/body$/, { timeout: 15_000 });
+        await ctx.page.reload();
+        await ctx.page.getByRole('heading', { name: 'Fuel · Body' }).waitFor({ timeout: 15_000 });
+        expect(
+          (await tabs
+            .getByRole('link', { name: 'Body', exact: true })
+            .getAttribute('aria-current')) === 'page',
+          'the Body tab is current after the reload',
+          ctx.page.url(),
+        );
+      },
+    },
+    {
+      id: 'ui-morning-marker',
+      title: 'The morning weigh-in line: quiet 1 day after, shown 4 days after, linking to Body',
+      entry: 'ui',
+      proves: ['ui-morning-marker'],
+      async run(ctx) {
+        await days(ctx);
+        const S = await shared();
+        const w = ctx.api.writes;
+        const last = async () =>
+          (await ctx.api.reads.listWeights(S.addDays(made.today, -13), made.today)).latest?.day;
+        const recent = await last();
+        expect(
+          !recent || recent < S.addDays(made.today, -4),
+          'no weigh-in in the last 4 days before the step',
+          recent,
+        );
+        const morning = async () => {
+          await ctx.ui.goto('/');
+          await ctx.page.getByRole('button', { name: 'Morning', exact: true }).click();
+          await ctx.page
+            .getByText(/^Fuel ·.*Flux/)
+            .first()
+            .waitFor({ timeout: 15_000 });
+          await sleep(1_500); // the weights read starts after the day read lands
+        };
+        const marker = ctx.page.getByRole('link', { name: /weigh-in due/ });
+        const one = w.recordFuelBody(S.addDays(made.today, -1));
+        const four = w.recordFuelBody(S.addDays(made.today, -4));
+        try {
+          await w.setWeighIn(S.addDays(made.today, -1), { kg: 74 });
+          await poll(last, (d) => d === S.addDays(made.today, -1));
+          await morning();
+          expect(
+            (await marker.count()) === 0,
+            'quiet a day after a weigh-in',
+            await marker.count(),
+          );
+          await w.clearFuelBody(one);
+          await w.setWeighIn(S.addDays(made.today, -4), { kg: 74 });
+          await poll(last, (d) => d === S.addDays(made.today, -4));
+          await morning();
+          await marker.waitFor({ timeout: 15_000 });
+          expect(
+            (await marker.getAttribute('href')) === '/fuel/body',
+            'the line links to the Body page',
+            await marker.getAttribute('href'),
+          );
+          await ctx.shot('morning-weigh-in-due');
+          await marker.click();
+          await ctx.page.waitForURL(/\/fuel\/body$/, { timeout: 15_000 });
+        } finally {
+          await w.clearFuelBody(one);
+          await w.clearFuelBody(four);
+        }
+      },
+    },
+    {
+      id: 'ui-body-weigh',
+      title: 'A weigh-in for today, a reload, one more on the chart; Clear',
+      entry: 'ui',
+      proves: ['ui-body-weigh'],
+      async run(ctx) {
+        await days(ctx);
+        expect(
+          (await bodyOf(ctx, made.today)).weighIn === null,
+          'no weigh-in today yet',
+          made.today,
+        );
+        const rec = ctx.api.writes.recordFuelBody(made.today); // before the click: cleanup empties the day
+        // The chart's own label counts the weigh-ins; with none, DayChart draws no chart at all.
+        const count = async () => {
+          const img = ctx.page.getByRole('img', { name: /^Weight/ });
+          if (!(await img.count())) return 0;
+          return Number(
+            /(\d+) weigh-ins/.exec((await img.getAttribute('aria-label')) ?? '')?.[1] ?? 0,
+          );
+        };
+        try {
+          await ctx.ui.goto('/fuel/body');
+          const weight = card(ctx, 'Weight');
+          await weight.getByLabel('kg', { exact: true }).waitFor({ timeout: 15_000 });
+          const before = await count();
+          await weight.getByLabel('kg', { exact: true }).fill('74.5');
+          await weight.getByRole('button', { name: 'Save', exact: true }).click();
+          await weight.getByText('Saved 74.5 kg for today.').waitFor({ timeout: 15_000 });
+          const saved = await settled(ctx, made.today, (b) => b.weighIn?.kg === 74.5);
+          expect(saved.weighIn?.kg === 74.5, 'the API has the weigh-in', saved.weighIn);
+          await ctx.page.reload();
+          await ctx.page.getByRole('img', { name: /^Weight/ }).waitFor({ timeout: 15_000 });
+          expect((await count()) === before + 1, 'the chart counts one more', [
+            before,
+            await count(),
+          ]);
+          await weight.getByRole('button', { name: 'Clear Today' }).click();
+          const cleared = await settled(ctx, made.today, (b) => b.weighIn === null);
+          expect(cleared.weighIn === null, 'Clear took it out', cleared.weighIn);
+        } finally {
+          await ctx.api.writes.clearFuelBody(rec);
+        }
+      },
+    },
+    {
+      id: 'ui-body-activity',
+      title:
+        'Add, edit and delete an activity on the Body page; the list equals the server after a reload',
+      entry: 'ui',
+      proves: ['ui-body-activity'],
+      async run(ctx) {
+        await days(ctx);
+        const prefix = `fuel-activity:${made.today}:`;
+        const had = new Set(ctx.createdIds());
+        // Today's rows, by their Edit buttons' names ("Edit Walk, 35 min"); the server's day, as counts.
+        const listed = async () => {
+          const edits = card(ctx, 'Movement').getByRole('button', { name: /^Edit / });
+          const out: string[] = [];
+          for (let k = 0; k < (await edits.count()); k++)
+            out.push(((await edits.nth(k).getAttribute('aria-label')) ?? '').slice('Edit '.length));
+          return out;
+        };
+        const server = async () => (await bodyOf(ctx, made.today)).activities;
+        await ctx.ui.goto('/fuel/body');
+        const move = card(ctx, 'Movement');
+        await move.waitFor({ timeout: 15_000 });
+        const add = move.getByRole('form', { name: 'Add activity' });
+        await add.getByLabel('Kind').selectOption({ label: 'Walk' });
+        await add.getByLabel('Minutes').fill('25');
+        await add.getByRole('button', { name: 'Add', exact: true }).click();
+        const mine = await poll(
+          async () => ctx.createdIds().filter((id) => id.startsWith(prefix) && !had.has(id)),
+          (ids) => ids.length === 1,
+        );
+        expect(mine.length === 1, 'the recorder has the new activity', ctx.createdIds());
+        const id = mine[0]!.slice(prefix.length);
+        const one = (b: DevBodyDay) => b.activities.find((a) => a.id === id);
+        expect(
+          (await settled(ctx, made.today, (b) => one(b)?.minutes === 25)).activities.some(
+            (a) => a.id === id && a.minutes === 25,
+          ),
+          'the server has it',
+          id,
+        );
+        await move.getByRole('button', { name: 'Edit Walk, 25 min' }).click();
+        const edit = move.getByRole('form', { name: 'Edit activity' });
+        await edit.getByLabel('Minutes').fill('35');
+        await edit.getByRole('button', { name: 'Save changes' }).click();
+        await settled(ctx, made.today, (b) => one(b)?.minutes === 35);
+        await ctx.page.reload();
+        await move.getByRole('button', { name: 'Edit Walk, 35 min' }).waitFor({ timeout: 15_000 });
+        const after = await listed();
+        const truth = await server();
+        expect(
+          after.includes('Walk, 35 min') &&
+            after.length === truth.length &&
+            truth.some((a) => a.id === id && a.minutes === 35),
+          'after a reload the list equals the server’s day',
+          { list: after, server: truth },
+        );
+        await ctx.shot('body-activity');
+        await move.getByRole('button', { name: 'Delete Walk, 35 min' }).click();
+        const gone = await settled(ctx, made.today, (b) => !one(b));
+        expect(!one(gone), 'the delete reached the server', gone.activities);
+        await ctx.page.reload();
+        await move.waitFor({ timeout: 15_000 });
+        await sleep(1_000);
+        expect(
+          !(await listed()).includes('Walk, 35 min'),
+          'the deleted activity is gone after a reload',
+          await listed(),
+        );
+      },
+    },
+    {
+      id: 'ui-body-failed',
+      title: 'A 503 on the summary shows the error with Retry, never empty charts; Retry loads it',
+      entry: 'ui',
+      proves: ['ui-body-failed'],
+      async run(ctx) {
+        const i = await ctx.intercept('getBodySummary', { status: 503 });
+        try {
+          await ctx.ui.goto('/fuel/body');
+          await ctx.page.getByText(/Couldn.t load this/).waitFor({ timeout: 20_000 });
+          expect(
+            (await ctx.page.getByRole('heading', { name: 'Weight', exact: true }).count()) === 0 &&
+              (await ctx.page.locator('main svg[role=img]').count()) === 0,
+            'no cards or charts under a failed read',
+            i.hits(),
+          );
+          await ctx.shot('body-failed');
+        } finally {
+          await i.release();
+        }
+        await ctx.page.getByRole('button', { name: 'Retry', exact: true }).click();
+        await ctx.page
+          .getByRole('heading', { name: 'Weight', exact: true })
+          .waitFor({ timeout: 15_000 });
       },
     },
     noConsoleErrors,

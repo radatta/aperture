@@ -128,6 +128,25 @@ export interface DevTargets {
   fatG: number;
   carbsG: number;
   steps: number | null;
+  fluxDaysPerWeek?: number | null; // absent from a build before the goal
+}
+// The Body page's summary (shared BodySummary), as far as the scenario reads it.
+export interface DevBodySummary {
+  from: string;
+  to: string;
+  weight: DevWeightSeries;
+  weighInDue: boolean;
+  checkins: {
+    day: string;
+    energy: number | null;
+    sleepHours: number | null;
+    neckPain: number | null;
+  }[];
+  stats: { days: number; energy: number | null; sleepHours: number | null };
+  weeks: { weekStart: string; fluxDays: number; activityMinutes: Record<string, number> }[];
+  flux: { lastDay: string | null; daysSince: number | null; weekDays: number; goal: number | null };
+  neck: { exerciseId: string; target: number | null; points: { day: string; value: number }[] }[];
+  patterns: { kind: string; ready: boolean }[];
 }
 export interface DevNutritionProfile {
   allergens: string[];
@@ -194,6 +213,8 @@ export function fuelReads(c: Core) {
       call<{ live: DevTargets | null; versions: DevTargets[] }>('getNutritionTargets', []),
     getNutritionProfile: () => call<DevNutritionProfile>('getNutritionProfile', []),
     listWeights: (from: string, to: string) => call<DevWeightSeries>('listWeights', [{ from, to }]),
+    getBodySummary: (input: { days?: number; to?: string } = {}) =>
+      call<DevBodySummary>('getBodySummary', [input]),
   };
   return reads;
 }

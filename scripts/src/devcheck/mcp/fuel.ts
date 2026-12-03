@@ -12,6 +12,7 @@ import {
   fuelRowOf,
   fuelTargetsId,
   type DevBodyDay,
+  type DevBodySummary,
   type DevFood,
   type DevFuelWarning,
   type DevWeighIn,
@@ -67,6 +68,8 @@ export function fuelReads(c: Core) {
       data<{ live: DevTargets | null; versions: DevTargets[] }>('get_targets', args),
     getNutritionProfile: () => data<DevNutritionProfile>('get_nutrition_profile', {}),
     listWeights: (from: string, to: string) => data<DevWeightSeries>('list_weights', { from, to }),
+    bodySummary: (args: { days?: number; to?: string } = {}) =>
+      data<DevBodySummary>('body_summary', args),
   };
   return reads;
 }
