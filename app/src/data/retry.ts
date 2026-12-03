@@ -32,7 +32,8 @@ export const isTransientRead = (e: unknown) =>
   e instanceof ApiError ? e.status >= 500 : e instanceof TypeError; // fetch rejects with TypeError offline
 
 // React Query's `retry`: a throttle has already been retried below, so it isn't retried again here. A
-// read that alternates 5xx and 429 can still reach 9 sends (3 query tries × 3 http tries) — bounded, rare.
+// read that alternates 5xx and 429 can still reach 9 sends (3 query tries × 3 http tries), and a try whose
+// token a renew replaced mid-call re-sends once with its own 3 (httpClient) — bounded, rare.
 // A TypeError thrown by a bug inside a query function also retries; it fails the same way after 3 tries.
 export const retryQuery = (failureCount: number, e: unknown) =>
   failureCount < MAX_RETRIES && isTransientRead(e);

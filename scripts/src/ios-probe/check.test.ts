@@ -425,20 +425,34 @@ describe('checkJob mirrors sim.sh', () => {
     const type = page.type;
     page.type = async (t) => (await type(t), page.move('Capture log', 62)); // the 62 pt the AX frame read high
     const r = await checkJob(page, job([tapBar, bar300, { op: 'keys', text: 'zz', in: 'bar' }]));
-    expect(r.ops.at(-1)).toMatchObject({ status: 'pass', note: 'bar re-found 60 pt lower, at (300,570)' });
+    expect(r.ops.at(-1)).toMatchObject({
+      status: 'pass',
+      note: 'bar re-found 60 pt lower, at (300,570)',
+    });
     expect(r.found!.bar!.frame).toEqual({ x: 25, y: 489, w: 346, h: 36 });
   });
 
   it('never walks off screen (sim_walk_field: 0 ≤ y < SIM_H)', async () => {
     const page = fakePage([
-      { role: 'AXTextArea', label: 'Capture log', value: '', frame: { x: 25, y: 900, w: 346, h: 36 } },
+      {
+        role: 'AXTextArea',
+        label: 'Capture log',
+        value: '',
+        frame: { x: 25, y: 900, w: 346, h: 36 },
+      },
     ]);
     const ys: number[] = [];
     const read = page.read;
     page.read = async (p) => (ys.push(p.y), read(p));
     const backspace = page.backspace;
     page.backspace = async (k) => (await backspace(k), page.move('Capture log', 300));
-    const find: IosOp = { op: 'find', label: 'Capture log', near: { x: 300, y: 920 }, radius: 10, as: 'bar' };
+    const find: IosOp = {
+      op: 'find',
+      label: 'Capture log',
+      near: { x: 300, y: 920 },
+      radius: 10,
+      as: 'bar',
+    };
     const r = await checkJob(page, job([find, { op: 'erase', n: 1, in: 'bar' }]));
     expect(r.ops.at(-1)!.note).toMatch(/^MISS: /);
     const walk = ys.slice(ys.lastIndexOf(918) + 1);

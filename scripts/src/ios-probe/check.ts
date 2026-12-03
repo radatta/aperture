@@ -113,8 +113,7 @@ interface Found {
 }
 
 // sim_read_view: a record as its reads see it.
-const view = (r: Found): { at: Pt; frame: Frame } =>
-  r.moved ?? { at: r.at, frame: r.el.frame };
+const view = (r: Found): { at: Pt; frame: Frame } => r.moved ?? { at: r.at, frame: r.el.frame };
 
 const describe = (o: IosOp): string => {
   const w = o as IosOp & Where & { label?: string; as?: string; tab?: string; text?: string };
@@ -463,7 +462,11 @@ export async function checkJob(
         found.set(
           op.as,
           rec.moved
-            ? { ...rec, el: { ...got, frame: rec.el.frame }, moved: { at: rec.moved.at, frame: got.frame } }
+            ? {
+                ...rec,
+                el: { ...got, frame: rec.el.frame },
+                moved: { at: rec.moved.at, frame: got.frame },
+              }
             : { el: got, at: rec.at, modelled: rec.modelled !== false && !pageKeyboard, kbUp },
         );
         break;

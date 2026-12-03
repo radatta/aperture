@@ -136,6 +136,8 @@ export interface SimRead {
   frame: { x: number; y: number; w: number; h: number };
   at: { x: number; y: number }; // the point it was read at
   typed?: string; // a field `keys` typed into: what it typed (erase reads a leftover run against it)
+  // a field sim_walk_field re-found off its find's spot: later reads use this; `at`/`frame` stay the find's
+  moved?: { at: { x: number; y: number }; frame: { x: number; y: number; w: number; h: number } };
 }
 export interface SimStep {
   i: number;

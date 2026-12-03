@@ -254,6 +254,20 @@ describe('createHttpClient (RPC transport)', () => {
       expect(h.reauths()).toBe(1);
     });
 
+    it('re-sends once when a token-less call is refused after a token arrived', async () => {
+      const h = harness(null, { status: 401, then: 't1' }, { status: 200 });
+      await expect(h.api.listTasks()).resolves.toBeNull();
+      expect(h.sentWith).toEqual([undefined, 'Bearer t1']);
+      expect(h.reauths()).toBe(0);
+    });
+
+    it('retries a throttled re-send like any send', async () => {
+      const h = harness('t1', { status: 401, then: 't2' }, { status: 429 }, { status: 200 });
+      await expect(h.api.listTasks()).resolves.toBeNull();
+      expect(h.sentWith).toEqual(['Bearer t1', 'Bearer t2', 'Bearer t2']);
+      expect(h.reauths()).toBe(0);
+    });
+
     // Regression rows, green on main too: a 401 on the token still current is the session itself.
     it('asks for re-auth on a 401 for the current token, or a token-less call with still no token', async () => {
       const current = harness('t1', { status: 401 });

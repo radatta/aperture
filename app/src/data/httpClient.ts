@@ -32,22 +32,29 @@ export function createHttpClient(
       if (sent) headers[AUTH_HEADER] = `Bearer ${sent}`; // custom header — survives CloudFront OAC signing
       return doFetch(`${base}/api/${method}`, { method: 'POST', headers, body });
     };
-    let res = await send();
-    const signedIn = sent !== null;
+    let signedIn: boolean | undefined; // whether the call began signed in
     // A 429 never ran (retry.ts → isThrottle), so every method retries it, writes included — but never
     // token-less for a call that began signed in: that session has ended, so it keeps the 429 it has.
-    for (let i = 0; res.status === 429 && i < MAX_RETRIES; i++) {
-      await sleep(retryDelayMs(i));
-      if (signedIn && !getToken()) break;
-      res = await send();
-    }
+    const sendRetrying = async () => {
+      let r = await send();
+      signedIn ??= sent !== null;
+      for (let i = 0; r.status === 429 && i < MAX_RETRIES; i++) {
+        await sleep(retryDelayMs(i));
+        if (signedIn && !getToken()) break;
+        r = await send();
+      }
+      return r;
+    };
+    let res = await sendRetrying();
     if (res.status === 401) {
       // A 401 on the token still current is the session gone server-side: re-auth, don't just fail. One for
       // a token a renew has since replaced is old news — a second renew and refetch burst would follow — so
-      // it goes once more with the new one (a 401 is refused before any handler runs, so nothing ran twice).
+      // it goes once more with the new one (throttles retried as any send). That is safe for a write because
+      // every 401 on the RPC path today is lambdas/src/auth/verify.ts refusing the token before handleRpc
+      // runs; failureStatus maps any "Unauthorized…" error to 401, so a handler must never throw one.
       // A session that ended meanwhile has nothing to renew.
       const now = getToken();
-      if (now !== sent && now) res = await send();
+      if (now !== sent && now) res = await sendRetrying();
       if (res.status === 401 && getToken() === sent) onUnauthorized();
     }
     if (!res.ok)

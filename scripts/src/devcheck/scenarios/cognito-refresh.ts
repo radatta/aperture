@@ -127,21 +127,29 @@ export const cognitoRefresh: Scenario = {
       async run(ctx) {
         // The token is fresh after `renews`, so a reload renews nothing by itself: the injected 401 on the list is
         // a refusal of the token still current, the session's own (F278 keeps that path; only a replaced token's
-        // 401 is skipped). Grants are counted from the reload to a settle after Backlog shows.
+        // 401 is skipped — renewal.test.tsx T7 proves that half, which dev can't stage). Grants are counted from
+        // the reload, through the renew and the list's 200, to a quiet window after it.
+        const TOKEN = '.amazoncognito.com/oauth2/token';
         const grants: number[] = [];
-        let counting = false;
-        ctx.page.on('response', (r) => {
-          if (counting && r.url().includes('.amazoncognito.com/oauth2/token'))
-            grants.push(r.status());
-        });
+        const onResponse = (r: { url(): string; status(): number }) => {
+          if (r.url().includes(TOKEN)) grants.push(r.status());
+        };
         const refused = await ctx.intercept('listTasks', { status: 401, times: 1 });
-        counting = true;
-        await ctx.ui.goto('/tasks');
-        await ctx.ui.expectText('Backlog');
-        await ctx.ui.settle();
-        await new Promise((r) => setTimeout(r, 3_000)); // a second renew would follow the first's refetch
-        counting = false;
-        await refused.release();
+        ctx.page.on('response', onResponse);
+        try {
+          const listed = ctx.page.waitForResponse(
+            (r) => r.url().endsWith('/api/listTasks') && r.status() === 200,
+            { timeout: 30_000 },
+          );
+          const load = ctx.ui.goto('/tasks');
+          load.catch(() => {});
+          await listed; // the list loads after the one renew
+          await load;
+          await new Promise((r) => setTimeout(r, 3_000)); // a second renew would follow the first's refetch
+        } finally {
+          ctx.page.off('response', onResponse);
+          await refused.release();
+        }
         if (refused.hits() !== 1)
           throw new Error(`the list was refused ${refused.hits()} times, want 1`);
         if (refused.passed() < 1) throw new Error('the list was never fetched again after the 401');

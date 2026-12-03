@@ -120,6 +120,20 @@ describe('mailroom runner', () => {
     expect(bad).toEqual([]);
   });
 
+  // bash 3.2 ends a $( ) at the ) after a bare case pattern (the F280 walk note came out garbled, review 2026-12-02).
+  it('no case inside a $( ) (bash 3.2 reads its pattern ) as the end)', () => {
+    const src = [
+      runnerText(),
+      readFileSync(`${TOOLS_DIR}install.sh`, 'utf8'),
+      readFileSync(`${TOOLS_DIR}run-fixtures.sh`, 'utf8'),
+    ];
+    const bad = src
+      .join('\n')
+      .split('\n')
+      .filter((l) => !/^\s*#/.test(l) && /\$\(\s*case\b/.test(l));
+    expect(bad).toEqual([]);
+  });
+
   it('reads each secret only from its Keychain item, never a file or the environment', () => {
     const src = code();
     expect(src).toContain('MR_KEYCHAIN="aperture-mailroom-gh"');
