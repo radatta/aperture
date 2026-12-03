@@ -3,7 +3,7 @@ import { USER_TIME_ZONE, addDays, createUlid } from '@aperture/shared';
 import type { ApiMethod } from '@aperture/shared';
 import { BodyEngine, MemoryBodyStore, emptyBodyTables } from '@aperture/shared';
 import type { BodyDayView, BodySummary, WeightSeries } from '@aperture/shared';
-import type { FuelDayView } from '@aperture/shared';
+import type { FluxSet, FuelDayView, FuelDaySummary } from '@aperture/shared';
 import { InMemoryDoc } from '../ddb/DocClient';
 import { Repo } from '../ddb/repo';
 import { liveWrites } from '../ddb/writes';
@@ -22,11 +22,15 @@ const now = () => clock;
 let backend: BackendClient;
 let ctx: ToolContext;
 let calls: { method: string; args: unknown[] }[];
+let extraDays: FuelDaySummary[];
+let extraSets: FluxSet[];
 let summary: (i?: { days?: unknown; to?: unknown }) => Promise<BodySummary>;
 
 beforeEach(() => {
   clock = Date.parse(`${DAY}T19:00:00Z`);
   calls = [];
+  extraDays = [];
+  extraSets = [];
   const doc = new InMemoryDoc();
   backend = new BackendClient(new Repo(doc, liveWrites(doc), U), { userId: U, now });
   const tables = emptyBodyTables();
@@ -47,8 +51,15 @@ beforeEach(() => {
     wrote: () => {},
     view,
     activityNote: async () => (await backend.getNutritionProfile()).activityNote,
-    fuelDays: (from, to) => backend.listFuelDays({ from, to }),
-    fluxSets: (from, to) => backend.listFluxSets({ from, to }),
+    // T44 adds rows the summary joins (Flux sets, food days) without going through their own tools.
+    fuelDays: async (from, to) => [
+      ...(await backend.listFuelDays({ from, to })),
+      ...extraDays.filter((d) => d.day >= from && d.day <= to),
+    ],
+    fluxSets: async (from, to) => [
+      ...(await backend.listFluxSets({ from, to })),
+      ...extraSets.filter((x) => x.day >= from && x.day <= to),
+    ],
     fluxGoal: async () => null,
   });
   const methods: Record<string, (...a: never[]) => Promise<unknown>> = {
@@ -112,6 +123,7 @@ describe('body MCP tools (T14)', () => {
       );
     }
     expect(tool('log_weight').description).toContain('convert pounds first');
+    expect(tool('body_summary').description).toContain('never a cause');
   });
 
   it('log_checkin twice merges per field and answers the fuel day with the body', async () => {
@@ -208,6 +220,31 @@ describe('body MCP tools (T14)', () => {
   });
 });
 
+const fluxSet = (day: string, exerciseId: string, deg: number): FluxSet =>
+  ({
+    id: `${exerciseId}-${day}`,
+    userId: U,
+    createdAt: 1,
+    updatedAt: 1,
+    deletedAt: null,
+    day,
+    exerciseId,
+    kind: exerciseId === 'chin-tuck' ? 'holdAtTarget' : 'romReps',
+    side: null,
+    condition: null,
+    count: 5,
+    avgPeakDeg: exerciseId === 'chin-tuck' ? null : deg,
+    avgErrorDeg: null,
+    rom: { pitch: 0, yaw: 0, roll: 0 },
+    calibrated: true,
+    delegate: null,
+    durationSec: 60,
+    completedAt: 1,
+    repTaskId: null,
+    stoppedEarly: false,
+    planned: 5,
+  }) as FluxSet;
+
 // T44: the tool is the engine's summary as it stands, no maths of its own, and stays small at 92 days.
 describe('body_summary over MCP (T44)', () => {
   it('equals the API summary, passes days and to on, and stays under 100,000 characters at 92 days', async () => {
@@ -216,9 +253,26 @@ describe('body_summary over MCP (T44)', () => {
       await call('log_weight', { day: d, kg: 70 + (i % 10) / 2 });
       await call('log_checkin', { day: d, sleepHours: 7, energy: (i % 5) + 1, neckPain: i % 4 });
       await call('log_activity', { day: d, kind: 'walk', minutes: 30 });
+      // Flux two days in four, so the neck pattern has days without it.
+      if (i % 4 < 2)
+        for (const exerciseId of ['cervical-rotation', 'cervical-lateral-flexion', 'chin-tuck'])
+          extraSets.push(fluxSet(d, exerciseId, 40 + (i % 5)));
+      extraDays.push({
+        day: d,
+        totals: { cal: 1000, proteinG: 50, fatG: 40, carbsG: 100 },
+        target: null,
+        status: i % 2 ? 'under' : 'hit',
+        partial: { flag: null, auto: false, effective: false },
+        entryCount: 2,
+        steps: 4000 + (i % 3) * 1000,
+      });
     }
-    const out = await call('body_summary');
+    const out = (await call('body_summary')) as BodySummary;
     expect(out).toEqual(await summary());
+    // The parts that grow with Flux and food data are full, so the size bound covers them.
+    expect(out.neck.length).toBeGreaterThanOrEqual(2);
+    expect(out.neck.every((n) => n.points.length === 46)).toBe(true);
+    expect(out.patterns.every((p) => p.ready)).toBe(true);
     expect(JSON.stringify(out).length).toBeLessThan(100_000);
     expect(calls.at(-1)).toEqual({ method: 'getBodySummary', args: [{}] });
     await call('body_summary', { days: 7, to: addDays(DAY, -1) });

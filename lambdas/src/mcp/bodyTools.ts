@@ -1,9 +1,14 @@
+import { FUEL_CLOSE } from '@aperture/shared';
 import type { ApiMethod, FuelDayView } from '@aperture/shared';
 import {
   ACTIVITY_INTENSITIES,
   ACTIVITY_KINDS,
   BODY_LIMITS,
   NECK_PAIN_MAX,
+  PATTERN_MIN_DAYS,
+  PATTERN_MIN_GROUP,
+  WEIGH_IN_DUE_DAYS,
+  WEIGH_IN_QUIET_DAYS,
   SUMMARY_MIN_DAYS,
   CHECKIN_FIELDS,
   STOMACH_FEELS,
@@ -192,10 +197,10 @@ export const BODY_TOOLS: Tool[] = [
     name: 'body_summary',
     description: [
       `The body over a range ending \`to\` (default today): ${SUMMARY_MIN_DAYS} to ${BODY_LIMITS.rangeDays} days (default ${BODY_LIMITS.rangeDays}).`,
-      'weight: weigh-ins with the trend, latest, trend and ratePerWeek; weighInDue: the last weigh-in is 3 to 13 days old.',
+      `weight: weigh-ins with the trend, latest, trend and ratePerWeek; weighInDue, always as of today: the last weigh-in is ${WEIGH_IN_DUE_DAYS} to ${WEIGH_IN_QUIET_DAYS - 1} days old.`,
       'checkins and stats: the night answers and their means. weeks: Monday weeks of Flux days and minutes, activity minutes by kind and average steps.',
-      "flux: the last session day, days since it, this week's days and the weekly goal. neck: per Flux angle exercise, the day's mean against its target.",
-      'patterns: two side-by-side comparisons (energy on days at 85% of the cal target or more vs under; neck pain on days with Flux that day or the day before vs without), each ready only past 14 paired days; they show what moved together, never a cause: say so.',
+      "flux: the last session day, days since it (to `to`), Flux days in `to`'s week and the weekly goal. neck: per Flux angle exercise, the day's mean against its target.",
+      `patterns: two side-by-side comparisons (energy on days at ${Math.round(FUEL_CLOSE * 100)}% of the cal target or more vs under; neck pain on days with Flux that day or the day before vs without), each ready at ${PATTERN_MIN_DAYS} paired days with ${PATTERN_MIN_GROUP} in each group; they show what moved together, never a cause: say so.`,
       'Talk about trends, not one day.',
       RULES,
     ].join(' '),
