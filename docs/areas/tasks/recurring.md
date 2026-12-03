@@ -3,8 +3,8 @@
 **Area:** tasks · **Branch:** `school-cadences` · prod tasks `01M4FJH9JZDK98QD1W607EEMRR` (cadences),
 `01M387QB2BW4TZZBGXDYM45AWC` (respawn); `series-due-time` · `01M6YNPT024NPTS0YT117JMX9W` (due time, D8).
 
-**Status: built 2026-11-04; due time (D8) built 2026-11-18.** The design of record for recurring series: the
-model, the decisions D1–D8, the respawn record. Where this doc and the code disagree, fix whichever is wrong and say so here. The one-line
+**Status: built 2026-11-04; due time (D8) built 2026-11-18; monthly on day N (D9) built 2026-12-02.** The design
+of record for recurring series: the model, the decisions D1–D9, the respawn record. Where this doc and the code disagree, fix whichever is wrong and say so here. The one-line
 summary and the storage shape live in [TECH.md](../../arch/TECH.md) → _taskSeries_; MCP's three tools in
 [mcp/index.md](../mcp/index.md).
 
@@ -39,8 +39,12 @@ the morning ping has no "planned today" reminder for that occurrence ([reminders
 The shared helpers (`packages/shared/src/recurrence.ts`) are the one rule both impls run, so the stub and the
 Lambda spawn identical occurrences: `seriesDueOn` (the rule within `[anchorDate, until]`),
 `occurrenceDueDay`, `seriesHasOccurrence` (D4), `occurrenceFields` (the spawned task's literal),
-`occurrencePlanned` (whether it gets a plan row, D8) and `seriesCadence` (the upsert's validation — a bad
-offset, `until` or time throws before any write).
+`occurrencePlanned` (whether it gets a plan row, D8), `seriesCadence` (the upsert's validation — a bad
+offset, `until`, time or monthly day throws before any write) and `nextSeriesDays` (the next due days, by a
+bounded scan over `seriesDueOn`, for the form's preview and a monthly row, D9).
+
+The rule kinds: `daily`, `weekdays` (Mon–Fri), `weekly` (`daysOfWeek`), `everyN` (every `interval` days from
+the anchor) and `monthly` (`day` 1–31, D9).
 
 ## 3. Decision log
 
@@ -105,6 +109,29 @@ until}`. The anchor is the user's today (`USER_TIME_ZONE`, the day boundary from
     an occurrence never sits timed with no event and no Retry note. The steady-state task read is
     eventual; only a spawn about to happen re-reads consistently.
   - Replace-all `upsertSeries`: an edit that omits `dueTime` clears it (like the offset, §7).
+- **D9. Monthly on day N** (2026-12-02, F391; a bill due on the 20th drifts under every 30 days). One new
+  rule kind, `{ kind: 'monthly'; day: 1–31 }`: due on that day of each month, or on the month's last day when
+  the month is shorter (the maintainer's call, 2026-11-21) — so 31 is always the last day, which is why there is
+  no separate last-day kind. The engine reads day keys only (`dayOfMonth`, `addDays`: the occurrence is on the
+  last day when tomorrow is the 1st), no `Date` math.
+  - The rule day is the day the occurrence is planned; the cadence works as for every kind (a bill on the 20th
+    is day 20 with Due "Same day"; to see it three days early, day 17 with "In 3 days"). The anchor is still
+    the creation day — the first day it may spawn — but the phase is the calendar's, not the anchor's.
+  - Validation: `seriesCadence` refuses a day outside 1–31 with one message on every impl; the RPC boundary
+    checks only the shape (an integer `day`, no other key); MCP's `create_series` gives its own param error
+    first. A stored row with a bad day or a kind the build doesn't know is never due (a `never`-typed
+    default), and its label reads "Custom".
+  - Form: "Monthly (pick a day)", a Day of month select (1–30, "31 (last day)"), defaulting to today's day
+    (the app's day), and a "Next: Dec 20, Jan 20, Feb 20" line from `nextSeriesDays`, with "Shorter months
+    use their last day." for day 29 and up. The row reads "Monthly on day 20 · next Dec 20" ("Monthly on the
+    last day" for 31); only monthly rows name a next day.
+  - No migration: stored series hold only the older kinds, whose branches are untouched (a characterization
+    test pins their days). Mixed versions: the Lambda deploys before the app, so an old bundle that meets a
+    monthly row made elsewhere shows a blank label, no crash, until its next launch; a rolled-back Lambda
+    refuses a monthly save (400) and never spawns a stored monthly row, which spawns again after the
+    roll-forward.
+  - Like every kind, an occurrence spawns only when something loads the app that day: a month whose day no
+    load reaches has no occurrence, and no catch-up (§7).
 - **D7. `deleteSeries(id)` in the contract — API only.** A tombstone of the template (occurrences stay);
   no UI or MCP surface. It exists for the dev check's cleanup by recorded id (§6): `stop_series` would
   leave one inactive row per run in the test user's partition forever.
@@ -137,9 +164,11 @@ recurrence_, the contract case).
 - **Recurring tab** (`/tasks?lens=recurring`, `RecurringSection.tsx`): the form (D6) and the rows. A
   **Due time** field (native `<input type="time">`, 16px) shows once Due isn't "No due date"; picking "No
   due date" clears it; Cancel keeps it with the offset. The row reads "Tue · due next day 2pm · until Dec 5".
+  Monthly (D9) adds the Day of month select and the Next line; its row names its next day.
 - **Today / Week / Backlog:** an occurrence is an ordinary task card — "due tomorrow" from its `dueDay`,
   "due tomorrow 2pm" with a time.
-- **Task editor:** "Recurs · <rule>" is unchanged (the cadence shows on the Recurring tab's row).
+- **Task editor:** "Recurs · <rule>" is unchanged (the cadence shows on the Recurring tab's row); a monthly
+  rule reads "Monthly on day 20" or "Monthly on the last day".
 - **MCP:** D5. `list_tasks` shows occurrences (with `seriesId`, `seriesDay`, `dueDay`); `list_series` the
   templates.
 - **Stub seed:** one "Weekly report" series (weekly on today's weekday, due next day 2pm, until +42 days),
@@ -161,6 +190,14 @@ for D8, the due day (the contract), the superseded guard (`machines.test.ts`) an
 (`dispatch.test.ts`). The Google event is _needs you_ — the test user has no Google account — and proven by
 `backend.calendar.test.ts` → _series occurrences_.
 
+`scripts/src/devcheck/scenarios/recurring-monthly.ts` (D9): an API smoke row on every full run; its other
+steps are slow-tier (`slowPaths`: the shared rule, the form, the labels, MCP's tools). The form's untouched
+default day (16px, 440 and 390), day 20's and day 31's Next lines and rows (after a reload too), Cancel,
+today's occurrence once and its editor label, `create_series` and its refusals, and on the Lambda, API
+series anchored in the past read on past days — the latest 30-day month's 30th, February's last day, a
+20th due the 21st. `bff-shapes` proves the RPC boundary's monthly shapes. Off dev: a leap February, `until`,
+an unknown kind, another user's id and a refused form save.
+
 Cleanup by recorded id, as every scenario: a series is ledgered from its create response (the browser's
 `upsertSeries`, `recorder.ts`; the API's; MCP's `create_series`) with the `series` ledger kind, and
 `deleteSeries` (`scripts/src/devcheck/api/tasks.ts`) deletes the occurrences the server spawned for it — `getDay` made them, so no create
@@ -170,6 +207,10 @@ the server refuses as a param error resolves its `intent` with a `refused` line 
 ## 7. Deferred
 
 - A deterministic occurrence id (put-if-absent) to close D8's residual double-spawn race.
+- Catch-up for a missed day (D9): a monthly occurrence whose day no app load reached never spawns, and the
+  next month's spawn cancels an older still-planned copy as superseded. User-reachable for a monthly bill;
+  needs its own plan (spawn identity and the sweep, in both impls).
+- Nth weekday of the month ("the second Tuesday"), and a full RRULE.
 - Editing a series' cadence from its row (the API takes `id` + the fields; MCP has no `update_series`).
   Note for whoever builds it: `upsertSeries` is replace-all — an edit sends every field, since an omitted
   `dueOffsetDays` or `until` resets to `null` (like `active ?? true`).

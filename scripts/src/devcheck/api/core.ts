@@ -39,7 +39,7 @@ export interface DevTask {
 export interface DevSeries {
   id: string;
   title: string;
-  rule: { kind: string; daysOfWeek?: number[]; interval?: number };
+  rule: { kind: string; daysOfWeek?: number[]; interval?: number; day?: number };
   categoryId?: string | null; // what a refused deleteCategory names (pipeline.ts referencesOf)
   active: boolean;
   anchorDate: string;
@@ -50,9 +50,10 @@ export interface DevSeries {
 export interface CreateSeriesInput {
   title: string;
   rule: {
-    kind: 'daily' | 'weekdays' | 'weekly' | 'everyN';
+    kind: 'daily' | 'weekdays' | 'weekly' | 'everyN' | 'monthly';
     daysOfWeek?: number[];
     interval?: number;
+    day?: number;
   };
   defaultEstimateMin?: number | null;
   dueOffsetDays?: number | null;

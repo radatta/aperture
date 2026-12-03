@@ -121,12 +121,12 @@ export const bffShapes: Scenario = {
     api(
       'series-rule-bad',
       'edge',
-      'A series rule as a string, an unknown kind, bad days or an extra key is a 400; the series reads back unchanged',
+      'A series rule as a string, an unknown kind, bad days, a monthly rule with no day or day 32, or an extra key is a 400; the series reads back unchanged',
     ),
     api(
       'series-rule-ok',
       'nominal',
-      'A legal weekly series saves and listSeries reads its rule back',
+      'A legal weekly series saves and listSeries reads its rule back; so does a monthly day-31 edit',
     ),
     api(
       'settings-nested-bad',
@@ -350,9 +350,18 @@ export const bffShapes: Scenario = {
           await expectRpc(
             ctx,
             'upsertSeries',
-            edit({ kind: 'monthly' }),
+            edit({ kind: 'yearly' }),
             400,
             /^rule\.kind must be one of/,
+          );
+          await expectRpc(ctx, 'upsertSeries', edit({ kind: 'monthly' }), 400, /^rule\.day /);
+          // shape-legal, range-illegal: the shared check's message, the same one the stub gives
+          await expectRpc(
+            ctx,
+            'upsertSeries',
+            edit({ kind: 'monthly', day: 32 }),
+            400,
+            /^Day of month must be a whole number from 1 to 31$/,
           );
           await expectRpc(
             ctx,
@@ -377,6 +386,11 @@ export const bffShapes: Scenario = {
           );
           if (!same((await read())?.rule, saved?.rule))
             throw new Error('a refused upsertSeries changed the series rule');
+          // the legal monthly shape lands and reads back (recurring.md D9)
+          // an edit of the ledgered series (same id), so no new row to record
+          await expectRpc(ctx, 'upsertSeries', edit({ kind: 'monthly', day: 31 }), 200);
+          if (!same((await read())?.rule, { kind: 'monthly', day: 31 }))
+            throw new Error(`a monthly edit read back as ${JSON.stringify((await read())?.rule)}`);
         } finally {
           await ctx.api.writes.deleteSeries(series.id);
         }
