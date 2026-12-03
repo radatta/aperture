@@ -23,6 +23,11 @@ import type { RouteHandle } from './lib/routeHandle';
 type FluxPages = typeof import('./pages/Flux/flux-pages');
 const fluxPage = (pick: (m: FluxPages) => FluxPages[keyof FluxPages]) =>
   lazyPage(() => import('./pages/Flux/flux-pages'), pick);
+// Fuel loads as its own chunk on the first visit too; Home's card reads the same hook without it.
+const fuelPage = lazyPage(
+  () => import('./pages/Fuel'),
+  (m) => m.FuelPage,
+);
 
 // Route table, shared by the browser router (App) and the memory router used in tests. AppShell is
 // the layout; `/` is the glanceable home, the rest are deep views. Pomodoro + capture are not routes.
@@ -71,6 +76,8 @@ export const routes: RouteObject[] = [
           { path: 'rules', element: <FinancesRulesTab /> },
         ],
       },
+      // Reached from Home's Fuel card; no dock tab (the Simulator's tab points stay put).
+      { path: 'fuel', element: fuelPage },
       { path: 'inbox', element: <InboxPage /> },
       { path: 'settings', element: <SettingsPage /> },
     ],
