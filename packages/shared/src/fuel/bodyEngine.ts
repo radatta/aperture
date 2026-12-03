@@ -20,7 +20,10 @@ import {
   weightSeries,
   ACTIVITY_PATCH_KEYS,
 } from './body';
-import { BODY_LIMITS } from './bodyTypes';
+import { bodySummary } from './bodySummary';
+import { BODY_LIMITS, SUMMARY_MIN_DAYS, WEIGH_IN_QUIET_DAYS } from './bodyTypes';
+import type { FluxSet } from '../types';
+import type { FuelDaySummary } from './types';
 import type {
   Activity,
   ActivityInput,
@@ -28,6 +31,7 @@ import type {
   BodyCheckin,
   BodyDayView,
   BodyExport,
+  BodySummary,
   BodyWarning,
   BodyWriteResult,
   CheckinPatch,
@@ -44,10 +48,17 @@ export interface BodyRows {
   activities: Activity[]; // tombstones included
 }
 
+export interface BodyRange {
+  checkins: BodyCheckin[];
+  activities: Activity[];
+}
+
 // Storage for the body rows. `consistent`: a strongly consistent read (every read in a write request).
 export interface BodyStore {
   bodyRows(day: string, consistent?: boolean): Promise<BodyRows>;
   weighIns(from: string, to: string, consistent?: boolean): Promise<WeighIn[]>;
+  // The check-ins and activities in the days, tombstones included (the summary's read).
+  bodyRange(from: string, to: string, consistent?: boolean): Promise<BodyRange>;
   // Rows are never deleted (docs/arch/TECH.md §2): an emptied check-in is written all null and a cleared
   // weigh-in gets deletedAt. Null `expectedUpdatedAt` = the row must not exist. Answers whether it won.
   replaceCheckin(
@@ -71,6 +82,11 @@ export interface BodyDeps<V> {
   wrote(): void;
   view(day: string): Promise<V>; // the Fuel day after a write
   activityNote(): Promise<string>; // the profile's note: what movement the user is cleared for
+  // The summary's joins, read-only: the food days (FuelEngine.listFuelDays), the Flux sets in a bounded day
+  // range (tombstones included), and the Flux days-a-week goal from the targets.
+  fuelDays(from: string, to: string): Promise<FuelDaySummary[]>;
+  fluxSets(from: string, to: string): Promise<FluxSet[]>;
+  fluxGoal(): Promise<number | null>;
 }
 
 // The export's body rows (FuelStore.all reads them with the food rows): no weigh-in tombstone, deleted
@@ -130,6 +146,45 @@ export class BodyEngine<V> {
       from,
       to,
     );
+  }
+
+  // The Body page and body_summary: `days` (7–92) ending `to` (default today). Flux is read for the range
+  // and the day before it, never copied. The three reads are not one snapshot (accepted: nothing is stored
+  // from the join, and the next read is whole).
+  async getBodySummary(input: { days?: unknown; to?: unknown } = {}): Promise<BodySummary> {
+    const days = input.days ?? BODY_LIMITS.rangeDays;
+    if (
+      typeof days !== 'number' ||
+      !Number.isInteger(days) ||
+      days < SUMMARY_MIN_DAYS ||
+      days > BODY_LIMITS.rangeDays
+    )
+      throw new Error(
+        `days must be a whole number from ${SUMMARY_MIN_DAYS} to ${BODY_LIMITS.rangeDays}`,
+      );
+    const today = await this.today();
+    const to = input.to == null ? today : await this.writeDay(input.to);
+    const from = addDays(to, -(days - 1));
+    const weighFrom = addDays(today, -(WEIGH_IN_QUIET_DAYS - 1));
+    const strong = this.d.strong();
+    const [range, prompt, sets, fuelDays, goal] = await Promise.all([
+      this.d.store.bodyRange(from, to, strong),
+      this.d.store.weighIns(weighFrom < from ? weighFrom : from, today > to ? today : to, strong),
+      this.d.fluxSets(addDays(from, -1), to),
+      this.d.fuelDays(from, to),
+      this.d.fluxGoal(),
+    ]);
+    return bodySummary({
+      from,
+      to,
+      today,
+      weighIns: liveWeighIns(prompt),
+      checkins: range.checkins,
+      activities: range.activities,
+      sets,
+      days: fuelDays,
+      goal,
+    });
   }
 
   // --- check-in --------------------------------------------------------------

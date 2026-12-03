@@ -46,6 +46,9 @@ beforeEach(() => {
     wrote: () => {},
     view,
     activityNote: async () => (await backend.getNutritionProfile()).activityNote,
+    fuelDays: (from, to) => backend.listFuelDays({ from, to }),
+    fluxSets: (from, to) => backend.listFluxSets({ from, to }),
+    fluxGoal: async () => null,
   });
   const methods: Record<string, (...a: never[]) => Promise<unknown>> = {
     getFuelDay: (input: { day?: string }) => view(input.day ?? DAY),

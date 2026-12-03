@@ -42,6 +42,14 @@ export class MemoryBodyStore implements BodyStore {
         .sort((a, b) => a.day.localeCompare(b.day)),
     );
   }
+  async bodyRange(from: string, to: string) {
+    const t = this.t();
+    const on = (r: { day: string }) => r.day >= from && r.day <= to;
+    return copy({
+      checkins: t.bodyCheckins.filter(on),
+      activities: t.bodyActivities.filter(on),
+    });
+  }
   async replaceCheckin(day: string, next: BodyCheckin, expectedUpdatedAt: number | null) {
     const t = this.t();
     const i = t.bodyCheckins.findIndex((c) => c.day === day);
