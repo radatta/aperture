@@ -173,6 +173,11 @@ export const INPUT_RULES: InputRule[] = [
     why: 'the stacks name these Lambda entry files by path, and NodejsFunction checks they exist even with bundling skipped; naming the stack modules runs their importers',
   },
   {
+    inputs: ['app/src/pages/Settings/SettingsSection.tsx'],
+    tests: ['scripts/src/devcheck/scenario.test.ts'],
+    why: 'pins the devcheck’s SETTINGS_SECTION_IDS to the app’s SETTINGS_SECTIONS, read as text',
+  },
+  {
     inputs: ['lambdas/src/', 'packages/shared/src/'],
     tests: ['scripts/src/smoke.test.ts'],
     why: 'imports lambdas/src/rpc/argSpecs.ts by path at runtime (and so everything it imports)',
