@@ -144,3 +144,33 @@ describe('the LeetCode morning line', () => {
     expect(line.closest('a')?.getAttribute('href')).toBe('/recruiting');
   });
 });
+
+describe('the Fuel card (T35)', () => {
+  it('day and night: a card with cal and protein against target, linking to /fuel', async () => {
+    const user = userEvent.setup();
+    const api = createStubClient({ seed: true, storageKey: `fuel-home-${Math.random()}` });
+    await api.logFood({
+      items: [{ name: 'Fixture lunch', cal: 600, proteinG: 40, fatG: 20, carbsG: 60 }],
+    });
+    const { router } = renderApp({ api });
+    await timersAdopted();
+    for (const mode of ['Daytime', 'Night']) {
+      await user.click(screen.getByRole('button', { name: mode }));
+      await screen.findByText('600 / 2,000 cal');
+      expect(screen.getByText(/40 \/ 120 g protein/)).toBeTruthy();
+      expect(screen.getByText('1,400 cal to go')).toBeTruthy();
+    }
+    await user.click(screen.getByRole('link', { name: 'Log food' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/fuel'));
+  });
+
+  it('morning: one line, not a card — the day’s targets and the days since Flux', async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await timersAdopted();
+    await user.click(screen.getByRole('button', { name: 'Morning' }));
+    const line = await screen.findByText(/^Fuel · 2,000 cal, 120 g protein today/);
+    expect(line.textContent).toMatch(/no Flux in 60 days|since Flux|Flux today/);
+    expect(screen.queryByText('Fuel', { selector: 'span.uppercase' })).toBeNull();
+  });
+});

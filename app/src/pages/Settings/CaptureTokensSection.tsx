@@ -5,7 +5,7 @@ import {
   SCOPED_TOKENS_MAX,
   scopedTokenNameError,
 } from '@aperture/shared';
-import type { ScopedTokenInfo } from '@aperture/shared';
+import type { ScopedTokenInfo, TokenScope } from '@aperture/shared';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Field } from '../../components/Field';
@@ -62,25 +62,38 @@ export function CaptureTokensSection() {
       )}
       <div className="flex flex-col gap-2">
         {tokens.map((t) => (
-          <TokenRow key={t.id} token={t} />
+          <TokenRow key={t.id} scope="capture" token={t} />
         ))}
       </div>
-      <MintToken tokens={tokens} loaded={listQ.data !== undefined} onMinted={setRevealed} />
+      <MintToken
+        scope="capture"
+        tokens={tokens}
+        loaded={listQ.data !== undefined}
+        onMinted={setRevealed}
+      />
       <CaptureRecipe />
     </section>
   );
 }
 
-function MintToken({
+// What a scope's token does, for its row's revoke line and its button's name. Shared with Settings › Fuel.
+const SCOPE_COPY: Record<TokenScope, { noun: string; stops: string }> = {
+  capture: { noun: 'capture', stops: 'stops adding tasks' },
+  health: { noun: 'health', stops: 'stops sending steps' },
+};
+
+export function MintToken({
+  scope,
   tokens,
   loaded,
   onMinted,
 }: {
+  scope: TokenScope;
   tokens: ScopedTokenInfo[];
   loaded: boolean;
   onMinted: (token: string) => void;
 }) {
-  const mint = useMintScopedToken('capture');
+  const mint = useMintScopedToken(scope);
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const trimmed = name.trim();
@@ -133,7 +146,7 @@ function MintToken({
         />
         <Button
           size="sm"
-          aria-label="Make capture token"
+          aria-label={`Make ${SCOPE_COPY[scope].noun} token`}
           disabled={!trimmed || !!problem || !loaded || mint.isPending}
           onClick={() => void make()}
         >
@@ -164,8 +177,8 @@ function tokenLine(t: ScopedTokenInfo): string {
     .join('\u00a0· ');
 }
 
-function TokenRow({ token }: { token: ScopedTokenInfo }) {
-  const revoke = useRevokeScopedToken('capture');
+export function TokenRow({ scope, token }: { scope: TokenScope; token: ScopedTokenInfo }) {
+  const revoke = useRevokeScopedToken(scope);
   const [confirm, setConfirm] = useState(false);
   return (
     <Card className="flex flex-col gap-2 px-3.5 py-2.5">
@@ -194,7 +207,7 @@ function TokenRow({ token }: { token: ScopedTokenInfo }) {
       {confirm && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface p-3">
           <Text size="sm" tone="muted" className="basis-full">
-            {token.name} stops adding tasks at once.
+            {token.name} {SCOPE_COPY[scope].stops} at once.
           </Text>
           <Button
             variant="gold"

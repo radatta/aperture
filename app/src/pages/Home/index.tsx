@@ -35,6 +35,7 @@ import { StillOpenSection } from './StillOpenSection';
 import { FinanceGlance } from './FinanceGlance';
 import { FluxGlance } from './FluxGlance';
 import { LeetcodeGlance } from './LeetcodeGlance';
+import { FuelCard } from './FuelCard';
 import { PushSyncNotice } from '../../modules/push/PushSyncNotice';
 import { API_MODE } from '../../shared/env';
 import { LockIcon } from '../../components/icons';
@@ -52,9 +53,9 @@ export function HomePage() {
       {/* Every mode: a device whose reminders couldn't refresh on launch says so (reminders D7). */}
       <PushSyncNotice enabled={API_MODE === 'http'} />
       {mode === 'morning' ? (
-        <MorningHome />
+        <MorningHome today={today} />
       ) : mode === 'day' ? (
-        <DaytimeHome />
+        <DaytimeHome today={today} />
       ) : (
         <NightHome today={today} />
       )}
@@ -63,11 +64,12 @@ export function HomePage() {
 }
 
 // ☀️ Plan the day — catch under-scoping before it becomes stress.
-function MorningHome() {
+function MorningHome({ today }: { today: string }) {
   return (
     <div className="flex flex-col gap-4">
       <DayShapeCard mode="morning" />
       <FinanceGlance mode="morning" />
+      <FuelCard today={today} mode="morning" />
       <LeetcodeGlance />
       <PlanTodayCard />
       <HabitsCard title="Habits due today" />
@@ -77,13 +79,14 @@ function MorningHome() {
 }
 
 // ⚙️ Do — what's happening now (Big 3 + hero) over the deadline radar. Both always shown, fixed order.
-function DaytimeHome() {
+function DaytimeHome({ today }: { today: string }) {
   return (
     <div className="flex flex-col gap-4">
       <DayShapeCard mode="day" />
       <RightNowCard />
       <ComingUpCard />
       <TimeBudgetCard />
+      <FuelCard today={today} mode="day" />
     </div>
   );
 }
@@ -95,6 +98,7 @@ function NightHome({ today }: { today: string }) {
       <ReviewCard today={today} />
       <FinanceGlance mode="night" />
       <FluxGlance today={today} />
+      <FuelCard today={today} mode="night" />
       <HomeCard title="Habits check">
         <HabitCheckList />
       </HomeCard>

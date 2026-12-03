@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 import {
   DAY_REMINDER_TIME,
+  FUEL_NUDGE_TIMES,
   RITUAL_TIMES,
   fmtClock12,
   PUSH_NO_DEVICE_ERROR,
@@ -68,6 +69,16 @@ const KINDS: { key: ReminderSettingKey; label: string; hint: string }[] = [
     key: 'nudgeNight',
     label: `Close the day at ${fmtClock12(RITUAL_TIMES.ritualNight)}`,
     hint: 'How many of today’s planned tasks are done and still open.',
+  },
+  {
+    key: 'nudgeFuelLog',
+    label: `Log food at ${fmtClock12(FUEL_NUDGE_TIMES.fuelLog)}`,
+    hint: 'When nothing is logged since 2 PM.',
+  },
+  {
+    key: 'nudgeFuelProtein',
+    label: `Protein at ${fmtClock12(FUEL_NUDGE_TIMES.fuelProtein)}`,
+    hint: 'When protein is 30 g or more short of target.',
   },
 ];
 
