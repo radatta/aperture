@@ -1,5 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -69,6 +77,26 @@ describe('T12 the files', () => {
       else process.env.TZ = old;
     }
   });
+  it('a live lane is read from its worktree only, never an archive of the same name', () => {
+    // lane-c is live with an empty review/ dir; give it an older archive that must not be read
+    const arch = join(fx.notes, 'archive', 'lane-c');
+    mkdirSync(join(arch, 'review'), { recursive: true });
+    writeFileSync(join(arch, 'review', 'round-1.md'), 'old');
+    writeFileSync(join(arch, 'report-lane-c.md'), 'old');
+    const i = collect(dirsFrom(fx.board), { since: S, until: U }, okGh);
+    expect(i.reviews.find((r) => r.lane === 'lane-c')).toEqual({
+      lane: 'lane-c',
+      files: [],
+      from: 'live',
+    });
+    expect(i.reports.find((r) => r.lane === 'lane-c')!.text).not.toBe('old');
+  });
+  it('no queue.json → asks unknown', () => {
+    rmSync(join(fx.board, 'queue.json'));
+    const i = collect(dirsFrom(fx.board), { since: S, until: U }, okGh);
+    expect(i.asks).toBeNull();
+    expect(retro(i, '/x').report).toContain('unknown (queue.json missing or unreadable)');
+  });
   it('a missing series is unknown, not a failure', () => {
     rmSync(join(fx.board, 'history'), { recursive: true });
     rmSync(fx.usage, { recursive: true });
@@ -90,6 +118,13 @@ describe('T13 read-only', () => {
     runRetro(flags, new Date(U), fx.board, okGh);
     expect(readdirSync(join(fx.notes, 'retro'))).toEqual(files);
   });
+  it('a failed write leaves no tmp file and throws', () => {
+    // the report path is a directory: the rename fails after the tmp file is written
+    mkdirSync(join(fx.notes, 'retro', 'retro-2026-01-10.md', 'x'), { recursive: true });
+    mkdirSync(join(fx.notes, 'retro', 'retro-2026-01-11.md', 'x'), { recursive: true });
+    expect(() => runRetro(flags, new Date(U), fx.board, okGh)).toThrow();
+    expect(readdirSync(join(fx.notes, 'retro')).filter((f) => f.includes('.tmp-'))).toEqual([]);
+  });
 });
 
 describe('T14 the gh seam', () => {
@@ -100,18 +135,33 @@ describe('T14 the gh seam', () => {
     expect(calls).toEqual([ghArgs(w)]);
     expect(calls[0]).toContain('merged:>=2026-01-09');
   });
-  it('a throw is unknown, never zero waits', () => {
+  it("a throw is unknown, never zero waits, and names gh's reason, not the command", () => {
+    // execFileSync's shape: the message is the command; the reason is in stderr
     const i = collect(dirsFrom(fx.board), w, () => {
-      throw new Error('gh: HTTP 502\nmore');
+      throw Object.assign(new Error('Command failed: gh pr list --state merged\nHTTP 502'), {
+        stderr: '\nHTTP 502: Bad Gateway\nmore',
+      });
     });
-    expect(i.prs).toEqual({ error: 'gh: HTTP 502' });
-    expect(retro(i, '/x').report).toContain('unknown (gh: gh: HTTP 502)');
+    expect(i.prs).toEqual({ error: 'HTTP 502: Bad Gateway' });
+    expect(retro(i, '/x').report).toContain('unknown (gh: HTTP 502: Bad Gateway)');
+    const bare = collect(dirsFrom(fx.board), w, () => {
+      throw new Error('spawn gh ENOENT');
+    });
+    expect(bare.prs).toEqual({ error: 'spawn gh ENOENT' });
   });
-  it('a full page is flagged as a floor', () => {
-    const many = JSON.stringify(
-      Array.from({ length: GH_LIMIT }, (_, k) => ({ ...JSON.parse(GH_JSON)[0], number: k + 1 })),
-    );
-    expect(collect(dirsFrom(fx.board), w, () => many).prs).toMatchObject({ limitHit: true });
+  it('a full page is flagged as a floor, fork rows included', () => {
+    const row = JSON.parse(GH_JSON)[0];
+    const page = (forks: number) =>
+      JSON.stringify(
+        Array.from({ length: GH_LIMIT }, (_, k) => ({
+          ...row,
+          number: k + 1,
+          isCrossRepository: k < forks,
+        })),
+      );
+    expect(collect(dirsFrom(fx.board), w, () => page(0)).prs).toMatchObject({ limitHit: true });
+    expect(collect(dirsFrom(fx.board), w, () => page(3)).prs).toMatchObject({ limitHit: true });
+    expect(collect(dirsFrom(fx.board), w, () => GH_JSON).prs).toMatchObject({ limitHit: false });
   });
   it('--no-gh never calls the seam', () => {
     const gh = vi.fn(okGh);
@@ -142,9 +192,11 @@ describe('T15 the CLI end to end', () => {
     expect(lines.slice(1, 4)).toEqual([
       '#1 waiting on the maintainer 7 lane-h (phase log pr + blocked)',
       '#2 usage at or over the hard line 3 wall-h (meter)',
-      '#3 heavy-slot waits 1.5 lane-h over 2 waits (lease events)',
+      '#3 dev-slot waits 2.5 lane-h over 3 waits (devlock events, 1 with no take)',
     ]);
-    expect(lines.at(-1)).toBe('next retro: "retroDueAt": "2026-01-13T00:00:00Z"');
+    // the run's clock is today, past the window: due 48 h after it
+    const due = Date.parse(/"retroDueAt": "([^"]+)"/.exec(lines.at(-1)!)![1]!);
+    expect(Math.abs(due - (Date.now() + 48 * 3600e3))).toBeLessThan(120e3);
   });
   it('a bad window exits 2 and writes nothing', () => {
     const r = spawnSync(process.execPath, [CLI, 'retro', '--since', 'soon'], {
@@ -219,5 +271,26 @@ describe('T19 the new job keys change no reader', () => {
     ],
   ])('%s', (_, f) => {
     expect(f(ev)).toEqual(f(bare));
+  });
+  it('staleness, with enough runs of the class to reach its job reader', () => {
+    const lim = parseLimits(JSON.parse(readFileSync(LIMITS, 'utf8')));
+    const run = (e: Record<string, unknown>) =>
+      staleness(
+        lim,
+        { pidsMax: 4096, highBytes: 18 * 2 ** 30 },
+        // a peak far over the class's cost, so the reader has a line to write
+        [0, 1, 2, 3].map(
+          (k) =>
+            ({
+              ...e,
+              pid: 42 + k,
+              t: new Date(S + k * 3600e3).toISOString(),
+              peak: { ...ev.peak, dAnonMiB: 99999, dPids: 9999 },
+            }) as never,
+        ),
+        now,
+      );
+    expect(run(ev).filter((l) => l.startsWith('class test:'))).toHaveLength(2);
+    expect(run(ev)).toEqual(run(bare));
   });
 });

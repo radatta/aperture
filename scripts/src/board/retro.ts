@@ -13,6 +13,7 @@ export const DUE_AFTER_MS = 48 * 3600e3; // the next retro: 2–3 days out (the 
 export const TICK_GAP_SEC = 300; // a sample further than this from the one before it covers nothing: unmeasured
 export const SAT_CORES_FALLBACK = 7.5; // only when the pace limits give none
 export const CTX_HIGH_PCT = 80;
+export const MIN_RANK_H = 0.05; // under this a candidate prints as 0 h, so it never ranks
 const H = 3600e3;
 const DAY = 86400e3;
 
@@ -108,7 +109,7 @@ export type Inputs = {
   pace: unknown[];
   ctx: unknown[];
   paceLimits: PaceLimits;
-  slotTtlMs: number;
+  openWaitMs: number; // bot/lock-events.ts OPEN_WAIT_MS: a wait with no row this long is abandoned
   hardPct: number;
   phases: PhaseLogRow[];
   asks: Ask[] | null; // null: queue.json missing or unreadable
@@ -240,7 +241,7 @@ export function jobs(i: Inputs): Section {
   const js: Job[] = (i.events as Record<string, unknown>[]).flatMap((e) => {
     const t = time(e?.t);
     if (e?.kind !== 'job' || !inWin(t, i.w) || e.loadTest === true || e.guard === true) return [];
-    if (typeof e.class !== 'string' || !num(e.wallSec)) return [];
+    if (typeof e.class !== 'string' || !e.class || !num(e.wallSec)) return [];
     return [
       {
         t,
@@ -271,7 +272,7 @@ export function jobs(i: Inputs): Section {
     const waits = l.flatMap((j) => (j.waitSec === null ? [] : [j.waitSec]));
     s.rows.push([
       `${c}${ENVELOPES.includes(c) ? ' (envelope: its steps are listed apart)' : ''}`,
-      `${plural(l.length, 'run')} · ${l.filter((j) => j.exit !== 0).length} failed · ${hrs(sum(l) * 1000)} wall-h · wait ${Math.round(waits.reduce((a, b) => a + b, 0))} s · median ${r1(pct(walls, 0.5))} s · p90 ${r1(pct(walls, 0.9))} s`,
+      `${plural(l.length, 'run')} · ${l.filter((j) => j.exit !== 0).length} failed · ${hrs(sum(l) * 1000)} wall-h · wait ${waits.length ? `${Math.round(waits.reduce((a, b) => a + b, 0))} s` : '?'} · median ${r1(pct(walls, 0.5))} s · p90 ${r1(pct(walls, 0.9))} s`,
       'wallSec, waitSec, exit',
     ]);
   }
@@ -296,6 +297,10 @@ const sum = (l: Job[]) => l.reduce((n, j) => n + j.wallSec, 0);
 // M3: heavy-slot barriers (rollup.ts barriers over the window's lease rows).
 export function heavySlots(i: Inputs): Section {
   const s = sec('heavy', 'Heavy slots (events, kind lease)');
+  if (!(i.events as { t?: unknown }[]).some((e) => inWin(time(e?.t), i.w))) {
+    s.unknown = 'no events in the window';
+    return s;
+  }
   const ev = (i.events as { kind?: unknown; t?: unknown }[]).filter(
     (e) => e?.kind === 'lease' && inWin(time(e.t), i.w),
   );
@@ -392,35 +397,59 @@ export function pace(i: Inputs): Section {
 export function devSlots(i: Inputs): Section {
   const s = sec('dev', 'Dev slots (events, kind devlock; phase log)');
   const ev = (i.events as Record<string, unknown>[])
-    .filter((e) => e?.kind === 'devlock' && typeof e.slot === 'string')
-    .sort((a, b) => String(a.t).localeCompare(String(b.t)));
+    .filter((e) => e?.kind === 'devlock' && Number.isFinite(time(e.t)))
+    .sort((a, b) => time(a.t) - time(b.t));
   const holds = new Map<string, Iv[]>();
   const waits: Iv[] = [];
-  let open = 0;
+  const openHolds: Iv[] = [];
+  const openWaits: Iv[] = [];
+  // a wait still open: the first wait-start of a branch with no take after it; wait-end rows keep it alive
+  const pending = new Map<string, { from: number; last: number }>();
+  const close = (b: string, end = i.w.until) => {
+    const p = pending.get(b)!;
+    openWaits.push([p.from, Math.min(p.last + i.openWaitMs, end)]);
+    pending.delete(b);
+  };
   ev.forEach((e, k) => {
-    if (e.action !== 'acquired') return;
-    const slot = e.slot as string;
-    const from = time(e.takenAt) || time(e.t);
-    if (!Number.isFinite(from)) return;
-    if (num(e.waitSec) && e.waitSec > 0) waits.push([from - e.waitSec * 1000, from]);
-    // its own release: the same branch on the same slot, before that branch takes the slot again
-    const rel = ev
-      .slice(k + 1)
-      .find(
-        (x) =>
-          x.slot === slot &&
-          x.branch === e.branch &&
-          (x.action === 'released' || x.action === 'acquired'),
-      );
-    let to: number;
-    if (rel?.action === 'released' && num(rel.heldSec)) to = from + rel.heldSec * 1000;
-    else {
-      open++; // no release row: at most one TTL (bot/lock.ts TTL_MS), never past the window
-      to = Math.min(from + i.slotTtlMs, i.w.until);
+    const t = time(e.t);
+    const br = String(e.branch);
+    if (e.action === 'wait-start' || e.action === 'wait-end') {
+      const p = pending.get(br);
+      if (p && t - p.last > i.openWaitMs) close(br); // abandoned before this row
+      const q = pending.get(br);
+      if (q) q.last = t;
+      else if (e.action === 'wait-start') pending.set(br, { from: t, last: t });
+      return;
     }
-    holds.set(slot, [...(holds.get(slot) ?? []), [from, to]]);
+    if (e.action !== 'acquired' || typeof e.slot !== 'string') return;
+    // a take's waitFrom/waitSec already spans its open wait (lock-events.ts reads the start back the same way)
+    if (pending.has(br) && !(num(e.waitSec) && e.waitSec > 0)) close(br, t);
+    pending.delete(br);
+    const slot = e.slot;
+    const from = time(e.takenAt) || t;
+    if (!Number.isFinite(from)) return;
+    const wf = time(e.waitFrom);
+    if (Number.isFinite(wf) && wf < from) waits.push([wf, from]);
+    else if (num(e.waitSec) && e.waitSec > 0) waits.push([from - e.waitSec * 1000, from]);
+    // its own release (the same branch, before it takes the slot again), else the slot's next take by anyone (renew
+    // keeps takenAt and logs nothing, so a hold can outlive one TTL; a take means it was released or lapsed by
+    // then), else the window's end
+    const later = ev.slice(k + 1).filter((x) => x.slot === slot);
+    const own = later.find(
+      (x) => x.branch === br && (x.action === 'released' || x.action === 'acquired'),
+    );
+    let to: number;
+    if (own?.action === 'released') to = num(own.heldSec) ? from + own.heldSec * 1000 : time(own.t);
+    else {
+      const next = later.find((x) => x.action === 'acquired');
+      to = next ? time(next.takenAt) || time(next.t) : i.w.until;
+      openHolds.push([from, Math.max(from, to)]);
+    }
+    holds.set(slot, [...(holds.get(slot) ?? []), [from, Math.max(from, to)]]);
   });
-  const waitU = union(clip(waits, i.w));
+  for (const b of [...pending.keys()]) close(b);
+  const all = [...waits, ...openWaits];
+  const waitU = union(clip(all, i.w));
   const active = union(
     clip(
       phaseSpans(i, ['local', 'dev']).flatMap((x) => x.ivs),
@@ -437,29 +466,36 @@ export function devSlots(i: Inputs): Section {
     s.rows.push([
       slot,
       `busy ${hrs(b)} h · idle, a lane waiting ${hrs(idleWait)} h · idle, a lane in local/dev ${hrs(idleActive)} h · idle, none ${hrs(span - b - idleWait - idleActive)} h`,
-      'holds unioned; waits from acquired.waitSec',
+      'holds unioned; waits from acquired and open wait-start rows',
     ]);
   }
-  if (open)
+  const touching = (l: Iv[]) => clip(l, i.w).length;
+  const nOpen = touching(openHolds);
+  if (nOpen)
     s.rows.push([
       'holds with no release row',
-      `${open} (each counted to the TTL at most)`,
-      'lock TTL',
+      `${nOpen} (each counted to the next take of its slot, else the window's end)`,
+      'devlock acquired',
     ]);
-  const waited = total(waits.length ? clip(waits, i.w) : []);
+  const waited = total(clip(all, i.w));
+  const n = touching(all);
+  const nOpenW = touching(openWaits);
+  const what = `${hrs(waited)} lane-h over ${plural(n, 'wait')}${nOpenW ? ` (${nOpenW} with no take)` : ''}`;
   s.rows.push([
     'lanes waiting for a slot',
-    `${hrs(waited)} lane-h over ${waits.length} takes`,
-    'acquired.waitSec',
+    what,
+    'acquired waitFrom/waitSec; wait-start, wait-end',
   ]);
   if (waited > 0)
     s.candidates.push({
       key: 'dev',
       hours: waited / H,
       unit: 'lane-h',
-      text: `dev-slot waits ${hrs(waited)} lane-h over ${waits.length} takes (devlock events)`,
+      text: `dev-slot waits ${hrs(waited)} lane-h over ${plural(n, 'wait')} (devlock events${nOpenW ? `, ${nOpenW} with no take` : ''})`,
     });
-  if (!ev.length) s.unknown = 'no devlock events';
+  const seen =
+    ev.some((e) => inWin(time(e.t), i.w)) || touching([...all, ...[...holds.values()].flat()]);
+  if (!seen) s.unknown = 'no devlock events touch the window';
   return s;
 }
 export const complement = (ivs: Iv[], w: Win): Iv[] => {
@@ -647,12 +683,16 @@ export function parseReportTable(text: string): {
     0,
     head.findIndex((x) => x === 'step'),
   );
+  const pi = head.findIndex((x) => x === 'phase' || x === 'phase key');
   const rows: StepRow[] = [];
   for (const l of lines.slice(h + 2)) {
     if (!l.trim().startsWith('|')) break;
     const c = cells(l);
     const est = /^~?(\d+(?:\.\d+)?)(?:\s*[–-]\s*(\d+(?:\.\d+)?))?\??(?:\s|$)/.exec(c[ei] ?? '');
-    const act = /^~?(\d+(?:\.\d+)?)(?:\s|$)/.exec(c[ai] ?? '');
+    // minutes: "45", "45 min", "45 (…)", "45, …", "45 incl. …"; never a count ("4 runs, 3–7 min each")
+    const act = /^~?(\d+(?:\.\d+)?)(?:\s*(?:min|m)\b)?(?=\s*(?:$|[(,;]|on\b|by\b|incl))/.exec(
+      c[ai] ?? '',
+    );
     if (!est) {
       skip('estimate not a number or range');
       continue;
@@ -664,17 +704,24 @@ export function parseReportTable(text: string): {
     const lo = Number(est[1]);
     const hi = est[2] === undefined ? lo : Number(est[2]);
     const step = c[si] ?? '';
-    rows.push({ step, phase: phaseOf(step), lo, hi, actual: Number(act[1]) });
+    const named = pi >= 0 ? phaseOf(c[pi] ?? '') : 'other';
+    rows.push({
+      step,
+      phase: named === 'other' ? phaseOf(step) : named,
+      lo,
+      hi,
+      actual: Number(act[1]),
+    });
   }
   return { rows, skipped };
 }
 const PHASE_WORDS: [string, RegExp][] = [
   ['plan', /\bplan/i],
   ['review', /\breview|\bround/i],
+  ['pr', /\bpr\b|open-pr/i], // before gate: a PR step names `gate:ci`
   ['gate', /\bgate/i],
   ['local', /\blocal/i],
   ['dev', /\bdev\b|\bdevcheck/i],
-  ['pr', /\bpr\b|open-pr/i],
   ['build', /\bbuild/i],
 ];
 export const phaseOf = (step: string) =>
@@ -734,6 +781,10 @@ export function usage(i: Inputs): Section & { line: string | null } {
     return { ...s, line: null };
   }
   const { windows } = ticks(freshReadings(i.meter));
+  if (!windows.some((pts) => pts.some((p) => inWin(p.ts, i.w)))) {
+    s.unknown = 'no fresh meter reading in the window';
+    return { ...s, line: null };
+  }
   let burn = 0;
   const hard: Iv[] = [];
   windows.forEach((pts, k) => {
@@ -815,7 +866,8 @@ export const NOT_MEASURED = [
 
 export type Retro = { report: string; summary: string[]; top: Candidate[] };
 
-export function retro(i: Inputs, reportPath: string): Retro {
+// `now` only dates the next retro (the run's clock, or the window's end if later); the report holds no clock
+export function retro(i: Inputs, reportPath: string, now = i.w.until): Retro {
   const c = cpu(i);
   const u = usage(i);
   const sections: Section[] = [
@@ -832,10 +884,11 @@ export function retro(i: Inputs, reportPath: string): Retro {
   ];
   const top = sections
     .flatMap((s) => s.candidates)
+    .filter((c) => c.hours >= MIN_RANK_H)
     .sort((a, b) => b.hours - a.hours || ORDER.indexOf(a.key) - ORDER.indexOf(b.key))
     .slice(0, 3);
   const unknown = sections.filter((s) => s.unknown).map((s) => `${s.id} (${s.unknown})`);
-  const due = `"retroDueAt": "${isoSec(i.w.until + DUE_AFTER_MS)}"`;
+  const due = `"retroDueAt": "${isoSec(Math.max(i.w.until, now) + DUE_AFTER_MS)}"`;
   const head = `retro ${localStamp(i.w.since)} → ${localStamp(i.w.until)} local (${isoSec(i.w.since)} → ${isoSec(i.w.until)})`;
   const summary = [
     `${head} · samples ${Math.round(c.coverage * 100)}% covered · ${reportPath}`,
@@ -872,7 +925,7 @@ export function retro(i: Inputs, reportPath: string): Retro {
     sk.length ? sk.map(([k, n]) => `- ${k}: ${n}`).join('\n') : 'none',
   );
   md.push('', '## Not measured', '', ...NOT_MEASURED.map((x) => `- ${x}`));
-  md.push('', '## Next', '', `Paste into queue.json: \`${due}\``, '');
+  md.push('', '## Next', '', 'Paste the run\'s last line, `"retroDueAt": …`, into queue.json.', '');
   return { report: md.join('\n'), summary, top };
 }
 const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ');

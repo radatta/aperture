@@ -93,7 +93,9 @@ export const EVENTS = [
   },
   { v: 1, t: iso(h(8)), kind: 'budget', scope: 'job', actual: { pace: 'ok' } }, // a job's: not a lane start
   // dev: lane-a holds [2, 3] after waiting [1.5, 2]; lane-b holds [2.5, 3.5] (overlap: busy is their union, 1.5 h).
-  // devb: lane-c holds from 10 with no release row → one TTL, [10, 10.75], after waiting [9, 10].
+  // devb: lane-c holds from 10 with no release row and no later take → to the window's end, [10, 24], after waiting
+  // [9, 10]. lane-b starts a wait at 20 and never takes a slot: open for one OPEN_WAIT_MS past its last row, [20, 21].
+  // Waits [1.5, 2] + [9, 10] + [20, 21] = 2.5 lane-h over 3. Active (local/dev phases) [1, 3] + [9, 24].
   lock(h(2), {
     action: 'acquired',
     branch: 'lane-a',
@@ -130,6 +132,14 @@ export const EVENTS = [
     slot: 'devb',
     takenAt: iso(h(10)),
     waitSec: 3600,
+  }),
+  lock(h(20), {
+    action: 'wait-start',
+    branch: 'lane-b',
+    slots: ['dev', 'devb'],
+    behind: [{ slot: 'devb', branch: 'lane-c' }],
+    main: [],
+    via: 'refused',
   }),
 ];
 
@@ -331,7 +341,7 @@ export function fixtureInputs(): Inputs {
     pace: PACE,
     ctx: CTX,
     paceLimits: PACE_LIMITS,
-    slotTtlMs: 45 * 60e3,
+    openWaitMs: 3600e3,
     hardPct: 60,
     phases: parsePhaseLog(jsonl(PHASES)),
     asks: ASKS.map((a) => ({
@@ -354,18 +364,18 @@ export const EXPECT = {
   cpu: ['1.4 core-h', '5.44', '0.3 h / 23.8 h', '0.1 h', '0.8 core-h · 55%', '0.6 core-h · 45%'],
   jobs: [
     '2 runs · 1 failed · 0.1 wall-h · wait 5 s · median 60 s · p90 120 s',
-    '1 run · 0 failed · 0 wall-h · wait 0 s · median 30 s · p90 30 s',
-    '1 run · 0 failed · 0.2 wall-h · wait 0 s · median 600 s · p90 600 s',
+    '1 run · 0 failed · 0 wall-h · wait ? · median 30 s · p90 30 s',
+    '1 run · 0 failed · 0.2 wall-h · wait ? · median 600 s · p90 600 s',
     '1 run · median 120 s', // test · app · ? · workers ?: the older event's missing keys read ?, never 0
     '1 run · median 60 s', // test · scripts · scripts · workers 4
   ],
   heavy: ['3', '1 / 1 / 1', '1.5 lane-h (p90 3600 s)'],
   pace: ['2 h of 4 h read', '1 h', '1 h', '1 h', '20 h', 'ok 1 · over-pace 1', 'ok 1 · over-cap 1'],
   dev: [
-    'busy 1.5 h · idle, a lane waiting 1.5 h · idle, a lane in local/dev 14.5 h · idle, none 6.5 h',
-    'busy 0.8 h · idle, a lane waiting 1.5 h · idle, a lane in local/dev 14.8 h · idle, none 7 h',
-    '1 (each counted to the TTL at most)',
-    '1.5 lane-h over 2 takes',
+    'busy 1.5 h · idle, a lane waiting 2.5 h · idle, a lane in local/dev 13.5 h · idle, none 6.5 h',
+    'busy 14 h · idle, a lane waiting 1.5 h · idle, a lane in local/dev 1.5 h · idle, none 7 h',
+    "1 (each counted to the next take of its slot, else the window's end)",
+    '2.5 lane-h over 3 waits (1 with no take)',
   ],
   you: [
     '3 lane-h over 2 PRs · median 60 min · max 240 min',
@@ -383,8 +393,8 @@ export const EXPECT = {
   ],
   usage: ['10% of a week', '10%/day against an even 14.3%/day', '3 h', '2.5% over 2 lanes'],
   ctx: ['2'],
-  // you 3.0 and usage 3.0 tie: fixed order puts you first; heavy 1.5 and dev 1.5 tie: heavy first
-  top: ['you', 'usage', 'heavy'],
+  // you 3.0 and usage 3.0 tie: fixed order puts you first; then dev 2.5 over heavy 1.5
+  top: ['you', 'usage', 'dev'],
 };
 
 // The same rows as files, in the board's own layout (retro-read.ts → dirsFrom): events and samples in UTC-day files,

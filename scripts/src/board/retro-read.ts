@@ -8,11 +8,12 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { boardDir } from '../bot/lock-cache.ts';
-import { TTL_MS } from '../bot/lock.ts';
+import { OPEN_WAIT_MS } from '../bot/lock-events.ts';
 import { paceLimitsOf } from '../lane/pace.ts';
 import { isVoid, parseLedger, type EstRow } from '../usage/ledger.ts';
 import { parseMeter, type MeterRow } from '../usage/meter.ts';
@@ -128,10 +129,20 @@ export function collect(dirs: Dirs, w: Win, gh: Gh | null): Inputs {
   let prs: Inputs['prs'] = null;
   if (gh) {
     try {
-      const l = readPrs(gh(ghArgs(w))).list;
-      prs = { list: l, limitHit: l.length >= GH_LIMIT };
+      const { list, forks } = readPrs(gh(ghArgs(w)));
+      prs = { list, limitHit: list.length + forks >= GH_LIMIT }; // gh's page counts the fork rows readPrs drops
     } catch (e) {
-      prs = { error: ((e as Error).message ?? 'failed').split('\n')[0]!.slice(0, 120) };
+      // execFileSync's message is "Command failed: gh …"; the reason is gh's own stderr
+      const x = e as { stderr?: unknown; message?: unknown };
+      const why = [x.stderr, x.message].map((m) => (typeof m === 'string' ? m : '')).join('\n');
+      prs = {
+        error:
+          why
+            .split('\n')
+            .find((l) => l.trim())
+            ?.trim()
+            .slice(0, 120) ?? 'failed',
+      };
     }
   }
 
@@ -142,7 +153,7 @@ export function collect(dirs: Dirs, w: Win, gh: Gh | null): Inputs {
     pace: series(hist, 'vm-pace', w, skipped),
     ctx: series(hist, 'ctx', w, skipped),
     paceLimits: paceLimitsOf(limits),
-    slotTtlMs: TTL_MS,
+    openWaitMs: OPEN_WAIT_MS,
     hardPct: typeof hard === 'number' && hard > 0 ? hard : 60,
     phases: parsePhaseLog(read(join(dirs.usage, 'phase-log.jsonl')) ?? ''),
     asks: q.data ? (q.data.asks ?? []) : null,
@@ -155,15 +166,12 @@ export function collect(dirs: Dirs, w: Win, gh: Gh | null): Inputs {
   };
   // the lanes the window saw: a live worktree's notes first, else the lane's archive
   for (const lane of lanesIn(i)) {
+    // a live lane is read only from its worktree: an archive of the same name is an older lane's
     const live = join(dirs.repo, '.claude', 'worktrees', lane, 'localNotes');
-    const arch = join(dirs.notes, 'archive', lane);
-    const lr = list(join(live, 'review'));
-    const ar = lr === null ? list(join(arch, 'review')) : null;
-    i.reviews.push({ lane, files: lr ?? ar, from: lr ? 'live' : ar ? 'archive' : null });
-    i.reports.push({
-      lane,
-      text: read(join(live, `report-${lane}.md`)) ?? read(join(arch, `report-${lane}.md`)),
-    });
+    const src = existsSync(live) ? live : join(dirs.notes, 'archive', lane);
+    const files = list(join(src, 'review'));
+    i.reviews.push({ lane, files, from: files ? (src === live ? 'live' : 'archive') : null });
+    i.reports.push({ lane, text: read(join(src, `report-${lane}.md`)) });
   }
   return i;
 }
@@ -175,11 +183,16 @@ export function runRetro(flags: Record<string, string>, now: Date, board: string
   const dirs = dirsFrom(board);
   const out = join(dirs.notes, 'retro');
   const path = join(out, reportName(w));
-  const r = retro(collect(dirs, w, 'no-gh' in flags ? null : gh), path);
+  const r = retro(collect(dirs, w, 'no-gh' in flags ? null : gh), path, now.getTime());
   mkdirSync(out, { recursive: true });
   const tmp = `${path}.tmp-${process.pid}`;
-  writeFileSync(tmp, r.report);
-  renameSync(tmp, path);
+  try {
+    writeFileSync(tmp, r.report);
+    renameSync(tmp, path);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
   return r.summary.join('\n');
 }
 
