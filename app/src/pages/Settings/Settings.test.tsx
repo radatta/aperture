@@ -324,7 +324,9 @@ describe('flux section', () => {
     renderApp({ api, path: '/settings#flux' });
     await screen.findByLabelText('Count sessions as reps of');
     await waitFor(() => expect(scrolled.map((el) => el.id)).toContain('flux'));
-    expect(screen.getByRole('button', { name: /^Flux/ }).getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('button', { name: /^Flux/ }).getAttribute('aria-expanded')).toBe(
+      'true',
+    );
     expect(localStorage.getItem('aperture.settings.open.flux')).toBeNull();
   });
 });
