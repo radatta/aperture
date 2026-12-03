@@ -311,6 +311,9 @@ export const INPUT_RULES: InputRule[] = [
       'scripts/src/board/board-cli.test.ts',
       'scripts/src/board/budget-read.test.ts',
       'scripts/src/board/budget.test.ts',
+      'scripts/src/board/eta-fit.test.ts', // the eta tests read eta-model.json
+      'scripts/src/board/eta-read.test.ts',
+      'scripts/src/board/eta.test.ts',
       'scripts/src/board/lease.test.ts',
       'scripts/src/board/perf-fields.test.ts',
       'scripts/src/board/phase-log.test.ts',
@@ -408,6 +411,8 @@ export const SELF_CONTAINED: Record<string, string> = {
   'scripts/src/bot/lock-events.test.ts': 'temp dir',
   'scripts/src/bot/deploy-dev.test.ts': 'temp dir',
   'scripts/src/board/cli-help.test.ts': 'temp dir',
+  'scripts/src/board/eta-cli.test.ts':
+    'temp board, model and repo; spawns board/cli.ts (same area)',
   'scripts/src/board/conflicts.test.ts': 'temp repo',
   'scripts/src/board/main-lock.test.ts': 'temp lock files',
   'scripts/src/board/merge-record.test.ts': 'temp dir',
@@ -474,6 +479,9 @@ export const MODULE_READERS: Record<string, string> = {
   'scripts/aws/publish-frontend.mjs': 'cdk outputs and app/dist at deploy time; no test imports it',
   'scripts/src/board/budget-read.ts': `${RUNTIME}: the board dir, /proc`,
   'scripts/src/board/cli.ts': `${RUNTIME}: board dir, cgroup, git; limits.json (the scripts/board/ rule)`,
+  'scripts/src/board/eta-cli.ts': `${RUNTIME}: board dir, git; eta-model.json (the scripts/board/ rule)`,
+  'scripts/src/board/eta-fit.ts': `${RUNTIME}: board history; writes eta-model.json (the scripts/board/ rule)`,
+  'scripts/src/board/eta-read.ts': `${RUNTIME}: board dir, /proc, git; eta-model.json (the scripts/board/ rule)`,
   'scripts/src/claude-edit/git.ts': `${RUNTIME}: git`,
   'scripts/src/board/main-lock.ts': `${RUNTIME}: a flock file`,
   'scripts/src/board/merge-record.ts': `${RUNTIME}: the board dir`,

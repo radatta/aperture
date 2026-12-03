@@ -1,0 +1,409 @@
+{
+  "v": 1,
+  "refit": "pnpm board eta-refit <from> [<to>] --write",
+  "classes": {
+    "TC": {
+      "fit": {
+        "date": "2026-11-27",
+        "from": "2026-11-19T00:00:00Z",
+        "to": "2026-11-28T03:26:51Z",
+        "n": 157,
+        "source": "pnpm board eta-refit"
+      },
+      "baselineSec": 3.83,
+      "band": {
+        "lo": 0.226,
+        "hi": 5.16
+      },
+      "r2Heldout": -0.01,
+      "mult": {
+        "first": {
+          "x": 3.9,
+          "lo": 0.858,
+          "hi": 16.4
+        },
+        "stale": {
+          "x": 1.7,
+          "lo": 1.12,
+          "hi": 2.56
+        },
+        "otherSuite": {
+          "x": 1.15,
+          "lo": 0.815,
+          "hi": 1.58
+        },
+        "otherUi": {
+          "x": 0.897,
+          "lo": 0.612,
+          "hi": 1.37
+        },
+        "otherLight": {
+          "x": 1.8,
+          "lo": 1.16,
+          "hi": 2.88
+        },
+        "daytime": {
+          "x": 1.43,
+          "lo": 0.946,
+          "hi": 2.08
+        },
+        "lpm": {
+          "x": 1.11,
+          "lo": 0.654,
+          "hi": 1.65
+        },
+        "inGate": {
+          "x": 0.814,
+          "lo": 0.576,
+          "hi": 1.15
+        }
+      },
+      "mixture": {
+        "firstSec": 32.5,
+        "mainMovedSec": 7.7,
+        "warmSec": 4,
+        "noopShare": 0.15,
+        "noopUnderSec": 2,
+        "tailLoSec": 21,
+        "tailHiSec": 39.9
+      }
+    },
+    "LINT": {
+      "fit": {
+        "date": "2026-11-27",
+        "from": "2026-11-19T00:00:00Z",
+        "to": "2026-11-28T03:26:51Z",
+        "n": 150,
+        "source": "pnpm board eta-refit"
+      },
+      "baselineSec": 2.75,
+      "band": {
+        "lo": 0.513,
+        "hi": 1.99
+      },
+      "r2Heldout": 0.27,
+      "mult": {
+        "first": {
+          "x": 1.89,
+          "lo": 1.18,
+          "hi": 3.66
+        },
+        "stale": {
+          "x": 1.17,
+          "lo": 0.94,
+          "hi": 1.46
+        },
+        "otherSuite": {
+          "x": 1.56,
+          "lo": 1.33,
+          "hi": 1.73
+        },
+        "otherUi": {
+          "x": 0.931,
+          "lo": 0.724,
+          "hi": 1.11
+        },
+        "daytime": {
+          "x": 1.39,
+          "lo": 1.12,
+          "hi": 1.74
+        },
+        "lpm": {
+          "x": 1.13,
+          "lo": 0.936,
+          "hi": 1.36
+        },
+        "inGate": {
+          "x": 1.66,
+          "lo": 1.29,
+          "hi": 2.02
+        }
+      }
+    },
+    "SUITE": {
+      "fit": {
+        "date": "2026-11-18",
+        "from": "2026-11-17T08:00:00Z",
+        "to": "2026-11-18T21:00:00Z",
+        "n": 123,
+        "source": "perf-factors-2026-11-18 predictor.py (spec B, exit 0, current era)"
+      },
+      "baselineSec": 223.7,
+      "band": {
+        "lo": 0.73,
+        "hi": 1.44
+      },
+      "r2Heldout": 0.21,
+      "mult": {
+        "first": {
+          "x": 0.93,
+          "lo": 0.8,
+          "hi": 1.07
+        },
+        "stale": {
+          "x": 1.04,
+          "lo": 0.91,
+          "hi": 1.19
+        },
+        "otherSuite": {
+          "x": 1.11,
+          "lo": 1.03,
+          "hi": 1.2
+        },
+        "otherUi": {
+          "x": 1.2,
+          "lo": 1.12,
+          "hi": 1.3
+        },
+        "otherLight": {
+          "x": 1.19,
+          "lo": 1.09,
+          "hi": 1.3
+        },
+        "daytime": {
+          "x": 1.46,
+          "lo": 1.27,
+          "hi": 1.66
+        },
+        "lpm": {
+          "x": 1.13,
+          "lo": 0.78,
+          "hi": 1.64
+        }
+      }
+    },
+    "FAST": {
+      "fit": {
+        "date": "2026-11-27",
+        "from": "2026-11-19T00:00:00Z",
+        "to": "2026-11-28T03:26:51Z",
+        "n": 298,
+        "source": "pnpm board eta-refit"
+      },
+      "baselineSec": 27.9,
+      "band": {
+        "lo": 0.594,
+        "hi": 1.56
+      },
+      "r2Heldout": 0.82,
+      "mult": {
+        "first": {
+          "x": 1.08,
+          "lo": 0.909,
+          "hi": 1.34
+        },
+        "stale": {
+          "x": 1.13,
+          "lo": 0.867,
+          "hi": 1.43
+        },
+        "otherSuite": {
+          "x": 1.51,
+          "lo": 1.28,
+          "hi": 1.77
+        },
+        "otherUi": {
+          "x": 0.618,
+          "lo": 0.418,
+          "hi": 0.934
+        },
+        "otherLight": {
+          "x": 1.35,
+          "lo": 1.04,
+          "hi": 1.8
+        },
+        "daytime": {
+          "x": 0.906,
+          "lo": 0.807,
+          "hi": 1.02
+        },
+        "lpm": {
+          "x": 0.666,
+          "lo": 0.532,
+          "hi": 0.857
+        },
+        "pkgApp": {
+          "x": 2.21,
+          "lo": 1.78,
+          "hi": 2.7
+        },
+        "pkgExtension": {
+          "x": 2.87,
+          "lo": 2.36,
+          "hi": 3.52
+        },
+        "pkgLambdas": {
+          "x": 0.873,
+          "lo": 0.734,
+          "hi": 1.05
+        },
+        "pkgCdk": {
+          "x": 0.381,
+          "lo": 0.313,
+          "hi": 0.461
+        },
+        "pkgShared": {
+          "x": 0.127,
+          "lo": 0.102,
+          "hi": 0.156
+        }
+      }
+    },
+    "GATE": {
+      "fit": {
+        "date": "2026-11-27",
+        "from": "2026-11-19T00:00:00Z",
+        "to": "2026-11-28T03:26:51Z",
+        "n": 97,
+        "source": "pnpm board eta-refit"
+      },
+      "baselineSec": 61.8,
+      "band": {
+        "lo": 0.402,
+        "hi": 2.72
+      },
+      "r2Heldout": 0.38,
+      "mult": {
+        "first": {
+          "x": 1.29,
+          "lo": 0.918,
+          "hi": 1.96
+        },
+        "stale": {
+          "x": 1.48,
+          "lo": 0.955,
+          "hi": 2.05
+        },
+        "otherSuite": {
+          "x": 1.78,
+          "lo": 1.39,
+          "hi": 2.13
+        },
+        "otherUi": {
+          "x": 0.796,
+          "lo": 0.433,
+          "hi": 1.21
+        },
+        "daytime": {
+          "x": 0.716,
+          "lo": 0.556,
+          "hi": 0.863
+        },
+        "lpm": {
+          "x": 0.656,
+          "lo": 0.314,
+          "hi": 1.38
+        },
+        "wide": {
+          "x": 2.33,
+          "lo": 1.53,
+          "hi": 3.31
+        }
+      }
+    },
+    "UI": {
+      "fit": {
+        "date": "2026-11-18",
+        "from": "2026-11-17T08:00:00Z",
+        "to": "2026-11-18T21:00:00Z",
+        "n": 54,
+        "source": "perf-factors-2026-11-18 predictor.py (spec B, exit 0, current era)"
+      },
+      "baselineSec": 622.7,
+      "band": {
+        "lo": 0.3,
+        "hi": 4.11
+      },
+      "r2Heldout": 0.27,
+      "mult": {
+        "first": {
+          "x": 0.91,
+          "lo": 0.54,
+          "hi": 1.55
+        },
+        "stale": {
+          "x": 1.4,
+          "lo": 0.59,
+          "hi": 3.35
+        },
+        "otherSuite": {
+          "x": 1.28,
+          "lo": 0.8,
+          "hi": 2.03
+        },
+        "otherUi": {
+          "x": 1.21,
+          "lo": 0.86,
+          "hi": 1.7
+        },
+        "otherLight": {
+          "x": 1,
+          "lo": 0.47,
+          "hi": 2.14
+        },
+        "daytime": {
+          "x": 1.17,
+          "lo": 0.57,
+          "hi": 2.41
+        },
+        "lpm": {
+          "x": 0.8,
+          "lo": 0.34,
+          "hi": 1.91
+        },
+        "deployed": {
+          "x": 1.21,
+          "lo": 0.59,
+          "hi": 2.49
+        },
+        "delta": {
+          "x": 0.14,
+          "lo": 0.08,
+          "hi": 0.26
+        }
+      }
+    },
+    "FILE": {
+      "fit": {
+        "date": "2026-11-27",
+        "from": "2026-11-19T00:00:00Z",
+        "to": "2026-11-28T03:26:51Z",
+        "n": 221,
+        "source": "pnpm board eta-refit"
+      },
+      "baselineSec": 1.01,
+      "band": {
+        "lo": 0.338,
+        "hi": 5.37
+      },
+      "r2Heldout": 0.02,
+      "mult": {
+        "otherSuite": {
+          "x": 1.34,
+          "lo": 1.14,
+          "hi": 1.56
+        },
+        "otherUi": {
+          "x": 1.05,
+          "lo": 0.761,
+          "hi": 1.57
+        },
+        "otherLight": {
+          "x": 1.12,
+          "lo": 0.613,
+          "hi": 1.47
+        },
+        "lpm": {
+          "x": 0.892,
+          "lo": 0.745,
+          "hi": 1.01
+        }
+      },
+      "medianSec": 4.2,
+      "bandNoPrev": {
+        "lo": 0.286,
+        "hi": 9.95
+      }
+    }
+  }
+}

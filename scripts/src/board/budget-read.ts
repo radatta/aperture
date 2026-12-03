@@ -151,7 +151,15 @@ export function liveSlots(boardDir: string, procDir: string): BudgetSlot[] {
   return list(dir).flatMap((f) => {
     const s = json(join(dir, f));
     if (!s || !alive(procDir, s.wrapperPid, s.wrapperStart)) return [];
-    return [{ pid: s.pid, class: String(s.class), cmd: typeof s.cmd === 'string' ? s.cmd : null }];
+    return [
+      {
+        pid: s.pid,
+        class: String(s.class),
+        cmd: typeof s.cmd === 'string' ? s.cmd : null,
+        label: typeof s.label === 'string' ? s.label : null,
+        wrapperPid: s.wrapperPid,
+      },
+    ];
   });
 }
 

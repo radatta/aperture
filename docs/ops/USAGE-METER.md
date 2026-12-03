@@ -29,6 +29,8 @@ estimate --lane ─► estimates.jsonl ─► score (vs the PR table's actual) �
 | `pnpm usage scan [--rate <MB/s>]`                                                                     | Only the transcript scan (default 40, at most 60).                                                                                                                                                                            |
 | `pnpm usage doctor`                                                                                   | Is the logger installed and writing? Exit 1 with the fix otherwise.                                                                                                                                                           |
 
+`pnpm board eta` shows the `burn` header beside each lane's PR ETA (docs/ops/BOARD-ETA.md).
+
 `--no-scan` on report, fit, line and score skips the scan. `-h` on any command prints its usage and runs nothing. `--since`
 is midnight Pacific on that day, in its own offset.
 

@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { writeInvented } from './eta-fixture.ts';
 
 const BOARD = fileURLToPath(new URL('../../board/', import.meta.url));
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -335,11 +336,13 @@ function gitRepo() {
   return { dir, git, sha: () => git('rev-parse', 'HEAD').stdout.trim() };
 }
 
-function heavy(cmd: string, extra: NodeJS.ProcessEnv = {}, cwd = tmp) {
+// timeoutMs: a run that hangs fails the test (spawnSync blocks vitest's own timeout)
+function heavy(cmd: string, extra: NodeJS.ProcessEnv = {}, cwd = tmp, timeoutMs?: number) {
   const r = spawnSync('bash', [join(BOARD, 'heavy.sh'), '--', 'bash', '-c', cmd], {
     env: { ...env, ...extra },
     cwd,
     encoding: 'utf8',
+    timeout: timeoutMs,
   });
   const d = join(tmp, 'board/history');
   const f = readdirSync(d).find((n) => n.startsWith('events-'))!;
@@ -618,6 +621,94 @@ describe('heavy.sh perf fields', () => {
       expect(r.ev).not.toHaveProperty(k);
     expect(readFileSync(join(tmp, 'd.txt'), 'utf8').trim()).toBe('none');
     expect(existsSync(join(dir, 'node_modules/.cache/aperture-heavy'))).toBe(false);
+  });
+});
+
+describe('heavy.sh eta lookup (docs/ops/BOARD-ETA.md)', () => {
+  // an invented model, and a cap wide enough for a loaded runner (the 2 s default is the container's)
+  const eta = () => {
+    const p = join(tmp, 'eta-model.json');
+    writeInvented(p);
+    return { APERTURE_ETA_MODEL: p, HEAVY_ETA_TIMEOUT: '30' };
+  };
+
+  it('logs the estimate for a modelled job; null when the class is modelled but the job is not', () => {
+    const f = heavy('true', { HEAVY_CLASS: 'test-file', ...eta() });
+    expect(f.code).toBe(0);
+    // invented test-file, no earlier run: the class median 5 s and its no-earlier band
+    expect(f.ev.eta).toEqual({
+      v: 1,
+      group: 'FILE',
+      sec: 5,
+      lo: 1,
+      hi: 40,
+      applied: {},
+      model: '2026-01-02',
+    });
+    const t = heavy('true', { HEAVY_CLASS: 'typecheck', ...eta() }); // not `pnpm typecheck`: no group
+    expect(t.ev).toHaveProperty('eta', null);
+  });
+
+  it('never tried for an unmodelled class, a load test, a guard run, HEAVY_ETA=0 or HEAVY_DETAIL=0', () => {
+    expect(heavy('true', { HEAVY_CLASS: 'build', ...eta() }).ev).not.toHaveProperty('eta');
+    for (const extra of [
+      { HEAVY_LOADTEST: '1' },
+      { HEAVY_GUARD: '1' },
+      { HEAVY_ETA: '0' },
+      { HEAVY_DETAIL: '0' },
+    ])
+      expect(heavy('true', { HEAVY_CLASS: 'test-file', ...eta(), ...extra }).ev).not.toHaveProperty(
+        'eta',
+      );
+  });
+
+  it('a lookup past its cap is null, and the job keeps its own exit and time', () => {
+    // a 1 ms cap: node can't even start in it, whatever the box's load
+    const r = heavy('exit 4', { HEAVY_CLASS: 'test-file', ...eta(), HEAVY_ETA_TIMEOUT: '0.001' });
+    expect(r.code).toBe(4);
+    expect(r.ev).toMatchObject({ exit: 4, eta: null });
+  });
+
+  it('a 0 or junk cap falls back to 2 s, never to `timeout 0` (no cap)', () => {
+    // a model path that is a FIFO with no writer: the lookup blocks on open until its cap ends it
+    const fifo = join(tmp, 'eta-fifo');
+    expect(spawnSync('mkfifo', [fifo]).status).toBe(0);
+    for (const cap of ['0', 'soon']) {
+      const t0 = Date.now();
+      const r = heavy(
+        'true',
+        {
+          HEAVY_CLASS: 'test-file',
+          APERTURE_ETA_MODEL: fifo,
+          HEAVY_ETA_TIMEOUT: cap,
+        },
+        tmp,
+        20_000,
+      );
+      expect(r.ev).toMatchObject({ exit: 0, eta: null });
+      expect(Date.now() - t0).toBeLessThan(8_000); // the 2 s cap and the wrapper, with room for a loaded runner
+    }
+  }, 40_000);
+
+  it('an unusable model file costs the estimate, never the job: its exit and fields as before', () => {
+    writeFileSync(join(tmp, 'bad-model.json'), '{"v":1');
+    const own = join(tmp, 'tmpdir'); // heavy.sh's own temp files, apart from other runs' in /tmp
+    mkdirSync(own);
+    const r = heavy('exit 3', {
+      HEAVY_CLASS: 'test-file',
+      APERTURE_ETA_MODEL: join(tmp, 'bad-model.json'),
+      TMPDIR: own,
+    });
+    expect(r.code).toBe(3);
+    expect(r.ev).toMatchObject({ exit: 3, eta: null, class: 'test-file' });
+    expect(readdirSync(own)).toEqual([]); // the .eta file swept with the rest
+  });
+
+  it("heavy.sh's lookup classes are eta.ts LOOKUP_CLASSES", async () => {
+    const { LOOKUP_CLASSES } = await import('./eta.ts');
+    const sh = readFileSync(join(BOARD, 'heavy.sh'), 'utf8');
+    const line = /\n\s+(typecheck \| [^)]+)\)\n\s+\(\n\s+jq -nc --arg board/.exec(sh)?.[1];
+    expect(line?.split(' | ')).toEqual(LOOKUP_CLASSES);
   });
 });
 
