@@ -31,9 +31,6 @@ export function ScaleRow<T extends string | number>({
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const labelId = useId();
-  // Space and Enter are handled on keydown (check, never clear); the click they then fire is skipped. Any
-  // other click toggles, including the detail-0 clicks VoiceOver, Voice Control and Switch Control send.
-  const keyed = useRef(false);
   const checked = options.findIndex((o) => o.value === value);
   const stop = checked === -1 ? 0 : checked;
   const check = (i: number) => {
@@ -43,8 +40,10 @@ export function ScaleRow<T extends string | number>({
   };
   const onKeyDown = (e: KeyboardEvent, i: number) => {
     if (e.key === ' ' || e.key === 'Enter') {
-      e.preventDefault(); // checks, never clears: only a tap toggles off
-      keyed.current = true;
+      // Checks, never clears. Preventing Enter's keydown and Space's keyup (below) stops the click either
+      // key would fire, so every click that does arrive is a tap — the pointer's, or the detail-0 click
+      // VoiceOver, Voice Control and Switch Control send — and toggles.
+      e.preventDefault();
       check(i);
       return;
     }
@@ -91,17 +90,8 @@ export function ScaleRow<T extends string | number>({
               onKeyDown={(e) => onKeyDown(e, i)}
               onKeyUp={(e) => {
                 if (e.key === ' ') e.preventDefault();
-                // Any click the key fires has run by now (Enter's on keydown, Space's on keyup).
-                setTimeout(() => (keyed.current = false));
               }}
-              onPointerDown={() => (keyed.current = false)}
-              onClick={() => {
-                if (keyed.current) {
-                  keyed.current = false;
-                  return;
-                }
-                onChange(on ? null : o.value);
-              }}
+              onClick={() => onChange(on ? null : o.value)}
               className={cx(
                 'min-h-11 min-w-6 rounded-lg border text-sm tabular-nums transition disabled:opacity-50',
                 fill ? 'flex-1 px-0' : 'px-3',

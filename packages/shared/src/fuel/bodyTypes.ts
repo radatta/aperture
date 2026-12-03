@@ -7,6 +7,7 @@ import type { FuelDayView, FuelLoggedBy, FuelWarning } from './types';
 export type ActivityKind = 'walk' | 'light_gym' | 'sport' | 'other';
 export type ActivityIntensity = 'easy' | 'moderate';
 export type StomachFeel = 'ok' | 'off';
+export const STOMACH_FEELS: readonly StomachFeel[] = ['ok', 'off'];
 
 export const ACTIVITY_KINDS: readonly ActivityKind[] = ['walk', 'light_gym', 'sport', 'other'];
 export const ACTIVITY_INTENSITIES: readonly ActivityIntensity[] = ['easy', 'moderate'];
