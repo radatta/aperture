@@ -10,6 +10,7 @@ import {
   planAt,
   refFiredAt,
   queueAgeTone,
+  RETRO_BAD,
   sinceTime,
   staleFollowups,
 } from './queue.ts';
@@ -154,6 +155,34 @@ describe('parseQueue', () => {
       done: false,
       doneAt: null,
     });
+  });
+
+  it('retroDueAt: an ISO time to the second, absent or null reads null, anything else one problem and null', () => {
+    const read = (retroDueAt: unknown) =>
+      parseQueue(JSON.stringify({ v: 1, updatedAt: '2026-11-08T06:00:00Z', retroDueAt, plan: [] }));
+    expect(read('2026-11-10T06:00:00Z').data!.retroDueAt).toBe(Date.parse('2026-11-10T06:00:00Z'));
+    expect(read('2026-11-10T06:00:00Z').status).toBe('ok');
+    for (const v of [undefined, null]) {
+      expect(read(v).data!.retroDueAt).toBeNull();
+      expect(read(v).problems).toEqual([]);
+    }
+    for (const v of ['soon', 7, '2026-11-10T06:00:00.123Z', '2026-11-10']) {
+      const q = read(v);
+      expect(q.status).toBe('bad');
+      expect(q.problems).toEqual([RETRO_BAD]);
+      expect(q.data!.retroDueAt).toBeNull();
+      expect(q.data!.plan).toEqual([]); // the rest of the file still reads
+    }
+  });
+  it('the example and the fixture queue carry a retroDueAt that parses', () => {
+    for (const f of [
+      join(import.meta.dirname, '../../../board/queue.example.json'),
+      join(import.meta.dirname, 'fixtures/board/queue.json'),
+    ]) {
+      const q = parseQueue(readFileSync(f, 'utf8'));
+      expect(q.problems).not.toContain(RETRO_BAD);
+      expect(q.data!.retroDueAt).toEqual(expect.any(Number));
+    }
   });
 
   it('names a bad plan-table field and drops it, keeping the row', () => {

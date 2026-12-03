@@ -14,7 +14,7 @@ import type { MacRead, MacStats, Costs } from './health.ts';
 import type { LaneFile } from './lanes.ts';
 import { conflictsOf, type Lock, type TowerState } from './model.ts';
 import type { Pr } from './prs.ts';
-import type { Lane, PlanItem } from './queue.ts';
+import { RETRO_BAD, type Lane, type PlanItem } from './queue.ts';
 
 const NOW = Date.parse('2026-11-13T20:00:00Z');
 const MIN = 60000;
@@ -1619,6 +1619,28 @@ describe('conflict-tools: merge-tree conflicts on a lane (TOWER.md → Conflicts
     expect(o.map((x) => [x.row.branch, x.row.label, x.row.conflicts?.main])).toEqual([
       ['kilo', 'NOT STARTED', ['k.ts']],
     ]);
+  });
+});
+
+describe('View.retro (queue.json retroDueAt)', () => {
+  const withQueue = (f: (q: TowerState['queue']) => TowerState['queue']) => {
+    const i = inputs();
+    return derive({ ...i, tower: { ...i.tower, queue: f(i.tower.queue) } });
+  };
+  it('no queue.json is null, never "not set"', () => {
+    expect(withQueue(() => ({ status: 'missing', data: null, problems: [] })).retro).toBeNull();
+  });
+  it('absent, set and bad each map through', () => {
+    expect(withQueue((q) => q).retro).toEqual({ dueAt: null, bad: false });
+    const at = NOW + 3600e3;
+    expect(withQueue((q) => ({ ...q, data: { ...q.data!, retroDueAt: at } })).retro).toEqual({
+      dueAt: at,
+      bad: false,
+    });
+    expect(
+      withQueue((q) => ({ ...q, status: 'bad', problems: [RETRO_BAD], data: { ...q.data!, retroDueAt: null } }))
+        .retro,
+    ).toEqual({ dueAt: null, bad: true });
   });
 });
 

@@ -417,6 +417,8 @@ event=$(jq -nc --arg t "$(sb_now)" --argjson pid "$owner" --arg name "$name" --a
   --arg eta "$eta" --arg etaTried "${ej:+1}" '
   {v: 1, t: $t, kind: "job", pid: $pid, name: $name, branch: $branch, label: $label, class: $class, cmd: $cmd,
    exit: $exit, signal: $signal, wallSec: ($wall / 10),
+   cwd: (($ENV.PWD // "") | if . == "" then null else .[0:200] end),
+   workers: (($ENV.VITEST_MAX_WORKERS // "") | if test("^[0-9]{1,4}$") then tonumber else null end),
    peak: {dPids: $dPids, dAnonMiB: $dAnon, pids: $pkPids, anonMiB: $pkAnon, currentMiB: $pkCur,
           subtreeThr: $thr, subtreeRssMiB: $rss, cores: $cores},
    before: {pids: $pids0, anonMiB: $anon0}, limits: {pidsMax: $pidsMax, highMiB: $highMiB},
