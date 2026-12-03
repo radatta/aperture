@@ -1,4 +1,4 @@
-import type { Pattern, PatternKind } from '@aperture/shared/fuel-body';
+import type { Pattern, PatternKind } from '@aperture/shared';
 import { Card } from '../../components/Card';
 import { Text } from '../../components/Text';
 

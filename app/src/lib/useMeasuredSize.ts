@@ -1,6 +1,6 @@
 // An element's own box, kept current while `active` (ResizeObserver, AppShell's precedent), so a chart draws
 // at the width it is given. Null before the first measurement and where there's no layout (jsdom).
-// Moved out of Flux's Sparkline; Sparkline imports it from here once the Fuel wiring lands.
+// Flux's Sparkline and Fuel's DayChart share it.
 import { useLayoutEffect, useRef, useState } from 'react';
 
 export type Size = { readonly w: number; readonly h: number };

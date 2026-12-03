@@ -1,6 +1,14 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
 import { bodyOf } from '@aperture/shared';
-import type { BodyWriteResult, CheckinPatch, FuelDayView } from '@aperture/shared';
+import type {
+  ActivityInput,
+  ActivityPatch,
+  BodyWriteResult,
+  CheckinPatch,
+  FuelDayView,
+  WeighInInput,
+} from '@aperture/shared';
 import { useApi } from '../api-context';
 import { qk } from '../queryKeys';
 
@@ -20,5 +28,65 @@ export function useSetCheckin(day: string) {
       );
       void qc.invalidateQueries({ queryKey: qk.fuel(), refetchType: 'none' });
     },
+  });
+}
+
+// The Body page's one summary read: 92 days ending `to`. A body write marks it stale with the other Fuel keys.
+export function useBodySummary(to: string) {
+  const api = useApi();
+  return useQuery({ queryKey: qk.fuelBodySummary(to), queryFn: () => api.getBodySummary({ to }) });
+}
+
+export function useWeights(from: string, to: string, enabled = true) {
+  const api = useApi();
+  return useQuery({
+    queryKey: qk.fuelWeights(from, to),
+    queryFn: () => api.listWeights({ from, to }),
+    enabled,
+  });
+}
+
+// The other body writes answer the day after them, as the food writes do: in the no-stats cache at once,
+// then every Fuel key (the summary, the weights) refreshes.
+function landed(qc: QueryClient, r: BodyWriteResult) {
+  qc.setQueryData(qk.fuelDay(r.view.day, false), r.view);
+  void qc.invalidateQueries({ queryKey: qk.fuel() });
+}
+
+export function useSetWeighIn() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ day, input }: { day: string; input: WeighInInput | null }) =>
+      api.setWeighIn(day, input),
+    onSuccess: (r) => landed(qc, r),
+  });
+}
+
+export function useLogActivity() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ActivityInput) => api.logActivity(input),
+    onSuccess: (r) => landed(qc, r),
+  });
+}
+
+export function useUpdateActivity() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ day, id, patch }: { day: string; id: string; patch: ActivityPatch }) =>
+      api.updateActivity(day, id, patch),
+    onSuccess: (r) => landed(qc, r),
+  });
+}
+
+export function useDeleteActivity() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ day, id }: { day: string; id: string }) => api.deleteActivity(day, id),
+    onSuccess: (r) => landed(qc, r),
   });
 }

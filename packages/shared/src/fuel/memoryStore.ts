@@ -1,5 +1,6 @@
 // The in-memory FuelStore: the stub's storage (its tables persist with the rest of the stub's store) and the
 // engine's unit tests. Reads hand back copies, as the Lambda's JSON does, so nothing outside edits a row.
+import type { FluxSet } from '../types';
 import type { FoodExport, FuelDayRows, FuelStore } from './engine';
 import { emptyBodyTables, MemoryBodyStore } from './bodyMemoryStore';
 import type { BodyTables } from './bodyMemoryStore';
@@ -41,13 +42,19 @@ export class MemoryFuelStore implements FuelStore {
   constructor(
     private readonly t: () => FuelTables,
     private readonly commit: () => void = () => {},
-    private readonly fluxDays: () => { day: string; deletedAt: number | null }[] = () => [],
+    private readonly fluxSetsOf: () => FluxSet[] = () => [],
   ) {
     this.body = new MemoryBodyStore(t, commit);
   }
 
   bodyRows(day: string) {
     return this.body.bodyRows(day);
+  }
+  bodyRange(from: string, to: string) {
+    return this.body.bodyRange(from, to);
+  }
+  async fluxSets(from: string, to: string) {
+    return copy(this.fluxSetsOf().filter((f) => f.day >= from && f.day <= to));
   }
   weighIns(from: string, to: string) {
     return this.body.weighIns(from, to);
@@ -99,7 +106,7 @@ export class MemoryFuelStore implements FuelStore {
     return copy(this.t().nutritionProfile);
   }
   async lastFluxDay(onOrBefore: string, earliest: string) {
-    const days = this.fluxDays()
+    const days = this.fluxSetsOf()
       .filter((f) => f.deletedAt == null && f.day <= onOrBefore && f.day >= earliest)
       .map((f) => f.day)
       .sort();

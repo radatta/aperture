@@ -379,6 +379,7 @@ import type {
   WeighInInput,
   WeighInWriteResult,
   WeightSeries,
+  BodySummary,
   FuelImportResult,
   FuelWarning,
   FuelWriteResult,
@@ -3924,6 +3925,9 @@ export class BackendClient implements ApiClient {
   }
   listWeights(range: DateRange): Promise<WeightSeries> {
     return this.fuel.listWeights(range);
+  }
+  getBodySummary(input?: { days?: number; to?: string }): Promise<BodySummary> {
+    return this.fuel.getBodySummary(input);
   }
   logActivity(input: ActivityInput): Promise<BodyWriteResult> {
     return this.fuel.logActivity(input);

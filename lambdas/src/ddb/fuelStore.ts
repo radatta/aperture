@@ -2,6 +2,7 @@ import type {
   Activity,
   BodyCheckin,
   BodyExport,
+  BodyRange,
   BodyRows,
   Food,
   FoodDay,
@@ -134,6 +135,16 @@ export class DynamoFuelStore implements FuelStore {
       .filter((it) => /^fuel#d#\d{4}-\d{2}-\d{2}#w$/.test(it.SK))
       .map((it) => toEntity<WeighIn>(it));
   }
+  // The summary's check-ins and activities: one bounded Query over the days, tombstones included.
+  async bodyRange(from: string, to: string, consistent?: boolean): Promise<BodyRange> {
+    const items = await this.doc.query(this.p(), sk.fuelDaysPrefix(), {
+      consistent,
+      from: sk.fuelDay(from),
+      to: `${sk.fuelDay(to)}${SK_END}`,
+    });
+    const x = bodyExportOf(items);
+    return { checkins: x.bodyCheckins, activities: x.bodyActivities };
+  }
   replaceCheckin(day: string, next: BodyCheckin, expectedUpdatedAt: number | null) {
     return won(() =>
       this.writes.putIf(entityItem(this.userId, sk.fuelCheckin(day), next), expectedUpdatedAt),
@@ -183,6 +194,16 @@ export class DynamoFuelStore implements FuelStore {
       if (f.deletedAt === null && (last === null || f.day > last)) last = f.day;
     }
     return last;
+  }
+
+  // The summary's Flux join: the sets on the days, tombstones included, from one bounded Query.
+  async fluxSets(from: string, to: string, consistent?: boolean): Promise<FluxSet[]> {
+    const items = await this.doc.query(this.p(), sk.fluxAllPrefix(), {
+      consistent,
+      from: `flux#${from}#`,
+      to: `flux#${to}#${SK_END}`,
+    });
+    return items.map((it) => toEntity<FluxSet>(it));
   }
 
   putEntryIfAbsent(e: FoodEntry) {

@@ -174,6 +174,7 @@ export const API_METHODS = [
   'setCheckin',
   'setWeighIn',
   'listWeights',
+  'getBodySummary',
   'logActivity',
   'updateActivity',
   'deleteActivity',

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { addDays, fmtMonthShortDay } from '@aperture/shared';
-import { RATE_MIN_POINTS, RATE_WINDOW_DAYS } from '@aperture/shared/fuel-body';
-import type { WeighInInput, WeightSeries } from '@aperture/shared/fuel-body';
+import { RATE_MIN_POINTS, RATE_WINDOW_DAYS } from '@aperture/shared';
+import type { WeighInInput, WeightSeries } from '@aperture/shared';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { DayChart } from '../../components/DayChart';

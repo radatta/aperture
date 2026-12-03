@@ -3281,6 +3281,7 @@ class StubClient implements ApiClient {
       fatG: 60,
       carbsG: 220,
       steps: 8000,
+      fluxDaysPerWeek: null,
       note: '',
     });
   }
@@ -3660,6 +3661,9 @@ class StubClient implements ApiClient {
   }
   listWeights(range: DateRange) {
     return this.fuel.listWeights(range);
+  }
+  getBodySummary(input?: { days?: number; to?: string }) {
+    return this.fuel.getBodySummary(input);
   }
   logActivity(input: ActivityInput) {
     return this.fuel.logActivity(input);

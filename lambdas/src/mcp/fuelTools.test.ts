@@ -233,6 +233,17 @@ describe('fuel MCP tools (T27)', () => {
     };
     expect(t.live).toMatchObject({ cal: 2000, proteinG: 140 });
     expect(t.versions).toHaveLength(2);
+    // The Flux goal rides on a version (T44): a goal-only set is a new version, get_targets reads it back.
+    await call('set_targets', { effectiveFrom: '2026-08-15', fluxDaysPerWeek: 4 });
+    const g = (await call('get_targets', { day: '2026-08-20' })) as {
+      live: { proteinG: number; fluxDaysPerWeek: number | null };
+      versions: unknown[];
+    };
+    expect(g.live).toMatchObject({ proteinG: 140, fluxDaysPerWeek: 4 });
+    expect(g.versions).toHaveLength(3);
+    await expect(
+      call('set_targets', { effectiveFrom: '2026-08-16', fluxDaysPerWeek: 8 }),
+    ).rejects.toThrow(/fluxDaysPerWeek/);
 
     await call('set_nutrition_profile', { dietNotes: 'Fixture diet note' });
     expect((await call('get_nutrition_profile')) as NutritionProfile).toMatchObject({

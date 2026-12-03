@@ -1,10 +1,17 @@
 import { useRef } from 'react';
 import { Link } from 'react-router';
-import { bodyOf, hhmmOfEpoch, toGoText } from '@aperture/shared';
+import {
+  addDays,
+  bodyOf,
+  hhmmOfEpoch,
+  toGoText,
+  WEIGH_IN_QUIET_DAYS,
+  weighInDue,
+} from '@aperture/shared';
 import type { FuelDayView } from '@aperture/shared';
 import { LoadError } from '../../components/LoadError';
 import { Text } from '../../components/Text';
-import { useSetCheckin } from '../../data/hooks/useBody';
+import { useSetCheckin, useWeights } from '../../data/hooks/useBody';
 import { useFuelDay, useSetFoodDay } from '../../data/hooks/useFuel';
 import { useSettings } from '../../data/hooks/useSettings';
 import { useNow } from '../../lib/useNow';
@@ -42,6 +49,14 @@ const fluxText = (v: FuelDayView) =>
 export function FuelCard({ today, mode }: { today: string; mode: 'morning' | 'day' | 'night' }) {
   const q = useFuelDay(today);
   const v = q.data;
+  // The weigh-in marker's read waits for the day read, so Home's cold-load burst is unchanged. It covers the
+  // quiet window only: no weigh-in in it means quiet, never due.
+  const w = useWeights(
+    addDays(today, -(WEIGH_IN_QUIET_DAYS - 1)),
+    today,
+    mode === 'morning' && !!v,
+  );
+  const due = !!w.data && weighInDue(w.data.latest?.day ?? null, today);
   if (mode === 'morning') {
     if (q.isError && !v)
       return (
@@ -56,20 +71,35 @@ export function FuelCard({ today, mode }: { today: string; mode: 'morning' | 'da
       );
     if (!v) return null;
     return (
-      <Link
-        to="/fuel"
-        className="flex items-start justify-between gap-2 px-1 text-sm hover:text-ink"
-      >
-        <Text size="sm" tone="muted" tabular>
-          {v.target
-            ? `Fuel · ${n(v.target.cal)} cal, ${n(v.target.proteinG)} g protein today`
-            : 'Fuel'}{' '}
-          · {fluxText(v)}
-        </Text>
-        <Text size="sm" tone="muted" aria-hidden className="shrink-0 whitespace-nowrap">
-          Fuel →
-        </Text>
-      </Link>
+      <div className="flex flex-col gap-1">
+        <Link
+          to="/fuel"
+          className="flex items-start justify-between gap-2 px-1 text-sm hover:text-ink"
+        >
+          <Text size="sm" tone="muted" tabular>
+            {v.target
+              ? `Fuel · ${n(v.target.cal)} cal, ${n(v.target.proteinG)} g protein today`
+              : 'Fuel'}{' '}
+            · {fluxText(v)}
+          </Text>
+          <Text size="sm" tone="muted" aria-hidden className="shrink-0 whitespace-nowrap">
+            Fuel →
+          </Text>
+        </Link>
+        {due && (
+          <Link
+            to="/fuel/body"
+            className="flex items-start justify-between gap-2 px-1 text-sm hover:text-ink"
+          >
+            <Text size="sm" tone="muted">
+              Fuel · weigh-in due
+            </Text>
+            <Text size="sm" tone="muted" aria-hidden className="shrink-0 whitespace-nowrap">
+              Body →
+            </Text>
+          </Link>
+        )}
+      </div>
     );
   }
   return (

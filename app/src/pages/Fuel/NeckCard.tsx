@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { NECK_PAIN_MAX } from '@aperture/shared/fuel-body';
-import type { BodySummary, NeckSeries } from '@aperture/shared/fuel-body';
+import { NECK_PAIN_MAX } from '@aperture/shared';
+import type { BodySummary, NeckSeries } from '@aperture/shared';
 import { ButtonLink, Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { DayChart } from '../../components/DayChart';
