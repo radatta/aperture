@@ -222,10 +222,22 @@ describe('Body page — weight (T46)', () => {
     );
   });
 
+  it('Cancel on a picked day empties the field, goes back to Today and keeps focus on the field', async () => {
+    const { user } = page();
+    const row = within(weightCard()).getAllByRole('listitem').at(-1)!;
+    await user.click(within(row).getByRole('button', { name: /^Update/ }));
+    await user.click(within(weightCard()).getByRole('button', { name: 'Cancel' }));
+    expect(kg().value).toBe('');
+    expect(kg()).toBe(document.activeElement);
+    expect(
+      within(weightCard()).getByRole('button', { name: 'Today' }).getAttribute('aria-pressed'),
+    ).toBe('true');
+  });
+
   it('with no weigh-ins the Recent heading stays, so a Clear of the last one keeps focus there', () => {
     page({ s: read(summary({ weighIns: [] })) });
     expect(within(weightCard()).getByText('Recent')).toBeTruthy();
-    expect(within(weightCard()).getByText('None in this range.')).toBeTruthy();
+    expect(within(weightCard()).queryByRole('list')).toBeNull();
   });
 });
 
@@ -336,6 +348,20 @@ describe('Body page — movement (T47)', () => {
     await waitFor(() => expect(document.activeElement).toBe(within(card).getByText('Today')));
   });
 
+  it('Cancel on an edit puts focus on Kind, never the page', async () => {
+    const today: BodyDayView = {
+      weighIn: null,
+      checkin: null,
+      activities: [activity('01J0000000000000000000000B', 'walk', 30)],
+    };
+    const { user } = page({ today });
+    const card = movement();
+    await user.click(within(card).getByRole('button', { name: 'Edit Walk, 30 min' }));
+    await user.click(within(card).getByRole('button', { name: 'Cancel' }));
+    expect(document.activeElement).toBe(within(card).getByLabelText('Kind'));
+    expect(within(card).getByRole('button', { name: 'Add' })).toBeTruthy();
+  });
+
   it('weeks: this week first, minutes from Flux and activities', () => {
     page({
       s: read(summary({ activities: [{ ...activity('a', 'walk', 30), day: day(-1) }] })),
@@ -412,6 +438,21 @@ describe('Body page — patterns (T49)', () => {
       ),
     ).toBeTruthy();
     expect(patterns().textContent).not.toMatch(/kcal/i);
+  });
+});
+
+describe('Body page — check-in charts', () => {
+  it('sleep sits on a date axis: a 10-day gap is ten times a 1-day one', () => {
+    const checkins = [
+      checkin(day(-11), { sleepHours: 7 }),
+      checkin(day(-1), { sleepHours: 8 }),
+      checkin(day(0), { sleepHours: 6 }),
+    ];
+    page({ s: read(summary({ checkins })) });
+    const chart = screen.getByRole('img', { name: /^Sleep over 30 days, 3 check-ins/ });
+    const cx = (d: string) =>
+      Number(chart.querySelector(`[data-day="${d}"] circle`)!.getAttribute('cx'));
+    expect(cx(day(-1)) - cx(day(-11))).toBeCloseTo((cx(day(0)) - cx(day(-1))) * 10);
   });
 });
 
