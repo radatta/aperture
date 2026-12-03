@@ -319,6 +319,11 @@ touch <area>; whichever merges second rebases — agree an order.`
   keeps, with the reason: CI-BOT.md → _Commands_. Then `git -C /workspace log --no-walk --decorate-refs=refs/claude-edits/ --format=%D --glob='refs/claude-edits/*'`
   names no merged or dropped branch; one it does missed its `close` (_Merge lines_). A branch admitted to the `dev` environment still needs the user's removal command
   (`docs/ops/FEATURE-WORKFLOW.md` → phase 11).
+- **Retro,** every 2–3 days, when the brief's last line says `RETRO due`: `pnpm board retro` (default the last 3
+  days; `--since` the last retro's date to cover a gap). Relay its top constraints, each with its number, and propose
+  a fix for the first unprompted. Then paste its last line, `"retroDueAt": "<ISO>"` (48 h on; up to 72 h is fine),
+  into `queue.json` with the usual tmp + rename write — retro never writes `queue.json` itself. The full table is
+  `localNotes/retro/retro-<date>.md`; what each number means: SESSION-BOARD.md → _Retro_.
 - **Relay** to the user what they ask for, not every message.
 - **Status.** When the user asks what's happening, paste `pnpm board brief`'s block verbatim — the script composes,
   the hub doesn't (`docs/ops/TOWER.md` → _Board freshness_ → _Derived files_); add a line only for what it can't know.

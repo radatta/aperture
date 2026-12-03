@@ -23,6 +23,7 @@ limiting the cap is stays a number, not a feeling (`cli.ts barriers`).
 | How limiting is the test cap      | `node scripts/src/board/cli.ts barriers /workspace/localNotes/board/history 7` — blocks/day, total + p50/p90 wait, by mix / holder / blocked session (also the last line of `board.sh status`)                                                                                 |
 | Is the machine throttled          | `node scripts/src/board/cli.ts machine /workspace/localNotes/board [--json]` — the Mac's battery / Low Power Mode / thermal line and the slowdown ratio (_History_ → _Slowdown_); also two lines of `board.sh status`, `.machine` in `board.sh json`, and HEALTH on the tower  |
 | What would the smart cap say      | `board.sh status` / `pnpm lanes status` print its `budget (log-only): …` line; `node scripts/src/board/cli.ts budget-report /workspace/localNotes/board/history 1` — what it would have decided against what ran (_Budget_)                                                    |
+| What limited throughput lately    | `pnpm board retro [--since 3d] [--until …] [--no-gh]` — the top constraints with their numbers, the full table in `localNotes/retro/` (_Retro_)                                                                                                                                |
 | Is `limits.json` stale            | `node scripts/src/board/cli.ts staleness scripts/board/limits.json /workspace/localNotes/board/history`                                                                                                                                                                        |
 | The whole picture, live           | `scripts/board/tower.sh` in its own tmux window — the control tower (_Control tower_)                                                                                                                                                                                          |
 | The web tower                     | http://localhost:6183 · `board.sh tower start\|restart\|stop\|status\|version`; the main sync loop keeps it current (`docs/ops/TOWER.md` → _Main sync_)                                                                                                                        |
@@ -259,6 +260,12 @@ keeps the old `sampler.sh` and `lib.sh` in memory but re-reads `sample.awk` each
 - Takes a **heavy slot** (below), runs the command in the background, and samples at 1 Hz: container
   pids / anon / current / PSI / cores, and the command's own process subtree (threads, RSS). Renews the slot
   every 30 s.
+- The event's `cwd` (heavy.sh's `$PWD`, 200 characters at most) and `workers` (`VITEST_MAX_WORKERS` as the command
+  starts with it, when it is a whole number; else null) say where a run ran and under what cap, so a slow run can be
+  told apart from a run of the whole repo or at a lower cap. Both are core keys, kept under `HEAVY_DETAIL=0`. Two
+  limits: `workers` is the cap heavy.sh hands down (after `tuning.test` below), not what a package resolved — `scripts`
+  pins its own 2, `matrix.sh` sets it in the command; and a gate step's `cwd` is the checkout root, so its package is
+  in the label.
 - On exit: releases the slot, appends the event, prints one line —
   `heavy: test exit 0 · 27.3s · pids +312 (peak 600/4096) · anon +3100 MiB (peak 5000/18432) · subtree 290 thr / 3200 MiB · 4.1 cores · psi 0 · clean`.
 - **verdict**: `pids-ceiling` (134 with peak pids ≥ 95 % of max), `cgroup-oom` (137 with an `oom_kill` delta
@@ -627,6 +634,49 @@ the PR's files change, as a lane's edits do) and runs them again. Arm order alte
   RSS, +111 container pids — `classes.warm` is 30 pids (the subtree's 25 threads; the pids delta carries neighbours)
   / 2200 MiB / 120 s.
 
+## Retro
+
+`pnpm board retro [--since <Nd | YYYY-MM-DD | ISO>] [--until <YYYY-MM-DD | ISO>] [--no-gh]` names what limited
+throughput over a window, with numbers: the hub's duty every 2–3 days (`docs/ops/HUB.md` → _Retro_).
+
+- **Window**: `[since, until)`, default the last 3 days to now. `Nd` counts back N × 24 h from `--until`; a bare date
+  is local midnight; an ISO time needs its zone. A bad value, or since not before until, exits 2.
+- **Reads**, and only reads: board history (samples, events, vm-pace, ctx — every day file from one day before the
+  window to one after, in UTC and local naming, rows kept by their own time), `queue.json` asks, the usage dir's
+  meter, phase log and estimates ledger, each lane's `review/` dir and `report-<lane>.md` (its live worktree's notes,
+  else its archive), `limits.json`, and one `gh pr list` of merged PRs (`--no-gh` skips it; a gh failure reads
+  unknown). It never writes a source, `queue.json` included.
+- **Writes** one file, `localNotes/retro/retro-<local date of until>.md` (tmp + rename; a same-day rerun overwrites):
+  every section's table, each row a number and its source; lines that didn't parse; what isn't measured.
+- **Prints** at most 8 lines: the window, sample coverage and the report path; the top 1–3 constraints; CPU; usage
+  burn against an even week; an `unknown:` line when a section had no data; and the next due time as
+  `"retroDueAt": "<ISO>"` (run time + 48 h), for the hub to paste into `queue.json`.
+
+| Section        | Source                                            | What                                                                                                                                                                                                                                                       |
+| -------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CPU            | `samples-<UTC day>.jsonl`                         | core-hours by process category (`cats.<c>.cpu` × the real seconds since the tick before, clipped; a null tick or one over 300 s after the last is unmeasured, never 0), average cores, hours at or over pace `coresBelow`                                  |
+| Jobs           | `kind: "job"` events                              | per class: runs, failures, wall-hours, wait, median and p90 wall; load tests and guard runs out; `gate-wide` / `gate-narrow` envelopes listed after their steps; test classes split by label × checkout-relative `cwd` × `workers` (`?` before those keys) |
+| Heavy slots    | `kind: "lease"`                                   | `barriers()` over the window: waited, gave up, denied, waited hours                                                                                                                                                                                        |
+| Pace           | `vm-pace-<local day>.jsonl`, lane `budget` events | each row replayed through the lane gate's `paceReasons` with today's limits; a row governs to the next or `staleSec`, the rest is "no reading"; lane starts by `actual.pace` and `actual.capResult`                                                        |
+| Dev slots      | `kind: "devlock"`, phase log                      | per slot: busy (holds unioned; no release row → one lock TTL at most), idle with a lane waiting, idle with a lane in `local` / `dev`, idle with none — the four add up to the window                                                                       |
+| The maintainer | gh, phase log, asks                               | PR open → merged lane-hours inside the window; lane-hours in `pr` and `blocked`; asks answered (pruned after a day) and open                                                                                                                               |
+| Review         | lane `review/` dirs                               | `round-<n>.md` count per lane, `replan` / `dev` / `rebase` chains apart; no dir reads unknown, never 0                                                                                                                                                     |
+| Estimates      | `report-<lane>.md`                                | the `Step · Estimate · Actual` table by phase: actual ÷ the estimate range's midpoint, share inside the range, minutes past its high end; unparsed rows counted by reason                                                                                  |
+| Usage          | `meter-<day>.jsonl`, `estimates.jsonl`            | burn per reset window (a reset is never negative burn), %/day against 100 ÷ 7, hours at or over `watchers.usage.hardPct`, the lanes' newest estimates                                                                                                      |
+| Context        | `ctx-<local day>.jsonl`                           | most sessions at or over 80 % in one reading; information only                                                                                                                                                                                             |
+
+**Ranking.** Seven candidates, by hours, ties in this order: CPU saturated, pace closed by load (wall-h); heavy-slot
+waits, dev-slot waits, waiting on the maintainer, steps past their estimate (lane-h); usage at or over the hard line
+(wall-h). wall-h is clock time; lane-h sums over lanes, so it can pass the window. Under 0.05 h never ranks. Without
+gh, the maintainer's wait is the phase log's `pr` + `blocked` and the line says so.
+
+**Not measured**: pace refusals before a lane takes its lock and `lanes start --wait` time; asks answered over a day
+before the run; step plans `lanes end` clears; CPU per job (a job event has wall time and peak cores, no CPU seconds);
+tests `gate:fast --remote` runs on GitHub; PRs still open at the window's end.
+
+The code: `scripts/src/board/retro.ts` (pure), `retro-read.ts` (the reads and the write, loaded only for `retro`),
+tests on an invented board in `retro-fixture.ts`.
+
 ## Control tower
 
 `scripts/board/tower.sh` — a full-screen board for its own tmux window (it replaces a
@@ -738,6 +788,7 @@ the wave grouped by state (in flight, open, not started; merged only counted) an
     }
   ],
   "planAt": "<ISO, when the hub last rewrote the plan>",
+  "retroDueAt": "<ISO, when `pnpm board retro` is next due: the value its last line prints>",
   "planNotes": ["<what slips, what moved and why, what can wait>"],
   "mergeOrder": [{ "branch": "", "pr": 41, "note": "<optional>" }],
   "askSeq": 12,
@@ -793,7 +844,8 @@ the row waits on, so the tower can mark it slipping; `done` strikes it (`true`, 
 the expanded view sets against its due as est vs actual). A `done` row leaves the PLAN panel and the next merge. `planAt` is when the hub last rewrote the plan; `planNotes` its
 notes on the whole. A bad value in any of them (a loose time, `to` before `from`, an unknown `source`, a `done` that
 is neither, a `lane` that isn't a branch name, a `planNotes` that isn't a list of text) is named as a problem and
-dropped; the row stays. The hub rewrites them at every lane ETA report.
+dropped; the row stays. The hub rewrites them at every lane ETA report. `retroDueAt` is when the next retro is due
+(_Retro_); the brief's last line reads it, and a bad value is a problem that leaves the rest of the file read.
 
 A wave item's named `pr` fills a missing title from gh, and gh's `MERGED` for it upgrades the item to merged
 but never downgrades one; an item with no `pr` takes the number and title of an open PR on its
