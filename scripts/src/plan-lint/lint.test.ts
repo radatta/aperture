@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { SEARCH_MAX } from './hook-deny.ts';
 import { cells, lint, pathClaims, searches, searchProblem, unfence, type Tree } from './lint.ts';
 
 // A synthetic repo: these files exist, with these line counts.
@@ -213,6 +214,83 @@ describe('census', () => {
     ]);
   });
 
+  // F425: the reviewer re-runs every search through Bash, so one the hooks refuse is flagged, alone and unechoed.
+  // The refused patterns are built from fragments: no refused shape sits in this file as one string.
+  describe('a search the Bash hooks refuse', () => {
+    const cases: [string, string, string][] = [
+      ['the secrets dir', ['', 'secrets'].join('.'), "'\\.secre[t]s'"],
+      ['a slash before curl or wget', ['', 'curl'].join('/'), "'[/]curl'"],
+      ['kill shape', ['socket', 'socket'].join('.'), "'socket[.]socket'"],
+      ['search load: pad', `'x.{0,${8 * 10}}'`, "'x.{0,19}'"],
+      ['a git-commit shape', `'git ${['com', 'mit'].join('')}'`, "'git commi[t]'"],
+      ['a git-push shape', `'git ${['pu', 'sh'].join('')}'`, "'git pus[h]'"],
+      // R1-01: a commit shape inside a quoted pattern, beside a second -e
+      [
+        'a git-commit shape',
+        `'git ${['com', 'mit'].join('')}' -e 'HOME='`,
+        "'git commi[t]' -e 'HOME='",
+      ],
+      // R2-01, R3-02: a quoted option value, an escaped space before the verb
+      [
+        'a git-commit shape',
+        `'git -c user.name="A B" ${['com', 'mit'].join('')}'`,
+        `'git -c user.name="A B" commi[t]'`,
+      ],
+      [
+        'a git-push shape',
+        `'git -C x\\ ${['pu', 'sh'].join('')} ${['--', 'force'].join('')} y'`,
+        `'git -C x\\ pus[h] --forc[e] y'`,
+      ],
+      // R3-01: two netcat tokens in one pattern
+      [
+        'netcat exec',
+        `'${['n', 'c'].join('')} ${['n', 'c'].join('')}at&foo' -e x`,
+        "'n[c] n[c]at&foo' -e x",
+      ],
+    ];
+
+    it.each(cases)('refuses %s, and passes its respelling', (cls, refused, respelt) => {
+      const bad = `\`git grep -n -e ${refused} -- docs\``;
+      const out = checks(plan('full', { 'Change census': row(`${bad} → 2; ${g2} → 1`) }));
+      expect(out).toHaveLength(1);
+      expect(out[0]).toMatch(new RegExp(`^census: a search the Bash hooks refuse \\(${cls}\\)`));
+      expect(out[0]).not.toContain(refused);
+      const good = `\`git grep -n -e ${respelt} -- docs\``;
+      expect(checks(plan('full', { 'Change census': row(`${good} → 2; ${g2} → 1`) }))).toEqual([]);
+    });
+
+    it('reports a refused search alone: no second problem for the same search, and no echo', () => {
+      const shape = ['', 'curl'].join('/');
+      const bad = `\`git grep -n -e ${shape} -- docs\``; // no hit count either
+      const out = checks(plan('full', { 'Change census': row(`${bad}; ${g1} → 2; ${g2} → 1`) }));
+      expect(out).toHaveLength(1);
+      expect(out[0]).toMatch(/^census: a search the Bash hooks refuse/);
+      expect(out[0]).not.toContain(shape);
+    });
+
+    it('still counts the refused search toward the minimum, and checks the rest', () => {
+      const bad = `\`git grep -n -e ${['', 'curl'].join('/')} -- docs\``;
+      const out = checks(
+        plan('full', { 'Change census': row(`${bad} → 2; \`cat docs/x.md\` → 1`) }),
+      );
+      expect(out).toHaveLength(2);
+      expect(out[1]).toBe('census: not a census search: "cat docs/x.md" (git grep)');
+    });
+
+    it(`refuses a search over ${SEARCH_MAX} characters with its own message, unechoed and still counted`, () => {
+      const long = `git grep -n -e ${'w'.repeat(SEARCH_MAX)} -- docs`;
+      const out = checks(plan('full', { 'Change census': row(`\`${long}\` → 2; ${g2} → 1`) }));
+      expect(out).toEqual([
+        'census: a search over 1,000 characters: the hook check reads at most that; split it into shorter searches',
+      ]);
+      const atCap = `git grep -n -e ${'w'.repeat(SEARCH_MAX - 'git grep -n -e  -- docs'.length)} -- docs`;
+      expect(atCap.length).toBe(SEARCH_MAX);
+      expect(checks(plan('full', { 'Change census': row(`\`${atCap}\` → 2; ${g2} → 1`) }))).toEqual(
+        [],
+      );
+    });
+  });
+
   it('the census row reports what searchProblem finds', () => {
     expect(
       checks(plan('full', { 'Change census': row(`\`find packages -name x\` → 2; ${g2} → 1`) })),
@@ -237,6 +315,90 @@ describe('searchProblem', () => {
       'git grep -n --max-count=2 -e doneAt docs',
     ])
       expect(p(cmd), cmd).toBeUndefined();
+  });
+
+  // the ignore-blind arm of coi-reverse-shell-guard.sh, moved here from the port
+  it('refuses --untracked or --no-index with .claude or its worktrees folder, by path segments', () => {
+    const all: Tree = { ...tree, exists: () => true };
+    const q = (cmd: string) => searchProblem(cmd, all);
+    for (const dir of [
+      '.claude',
+      './.claude',
+      '.claude/',
+      '.claude/worktrees',
+      './.claude/worktrees/',
+    ])
+      expect(q(`git grep -n --untracked -e x -- ${dir}`), dir).toBe(
+        `--untracked with "${dir}" searches ignored files over a root or every worktree, which the Bash hooks refuse: name the folders inside it, or drop --untracked`,
+      );
+    // P1R1-07: whatever the flag parse makes of a word (the hook splits words its own way), the pair is refused
+    for (const cmd of [
+      "git grep -n -e'' --untracked -- .claude",
+      "git grep -n --untracked -e'' .claude docs",
+      "git grep -n -e'' --no-index -- .claude",
+      'git grep -n --untracked -e .claude -- docs',
+    ])
+      expect(q(cmd), cmd).toMatch(
+        /^(?:--(?:untracked|no-index) with "\.claude" searches ignored files|an empty quote pair)/,
+      );
+    for (const cmd of [
+      'git grep -n --untracked -e x -- .claude/agents',
+      'git grep -n -e x -- .claude',
+      'git grep -n -e x -- .claude/worktrees',
+      'git grep -n -e x -- ./.claude/',
+    ])
+      expect(q(cmd), cmd).toBeUndefined();
+  });
+
+  // P1R2-01: the hook reads a quoted span as an opaque word part, so a flag made by dropping quotes, or an empty
+  // quote pair, would be read differently: refused, and the root half of the ignore-blind rule is in the union
+  it('refuses a quote in a flag word and an empty quote pair, and --untracked with a root', () => {
+    const all: Tree = { ...tree, exists: () => true };
+    const q = (cmd: string) => searchProblem(cmd, all);
+    expect(q("git grep -n --untracked -e'' . docs")).toBe('an empty quote pair: drop it');
+    expect(q("git grep -n '-e' x docs")).toBe(
+      'a quote inside the flag word "-e": write flags bare, quote only the pattern',
+    );
+    expect(q("git grep -n --untracked -e'x' docs")).toBe(
+      'a quote inside the flag word "-ex": write flags bare, quote only the pattern',
+    );
+    for (const root of ['.', './', '/', '/tmp', '..', '../..'])
+      expect(q(`git grep -n --untracked -e x -- docs ${root}`), root).toMatch(
+        /^--untracked with ".*" searches ignored files over a root/,
+      );
+    // a quoted pattern, a quoted pattern after a bare -e that starts with a dash, and a word with a quote that doesn't
+    // start with a dash, still pass
+    expect(q("git grep -n -e 'a b' -e '--x' -e x'y' -- docs")).toBeUndefined();
+    // but a quoted dash word where a flag may stand is refused, even after a glued -e
+    expect(q("git grep -n -ex '--untracked' -- docs")).toMatch(/^a quote inside the flag word/);
+    // P1R3-01: an -e that is the previous -e's pattern leaves the next word in flag position
+    expect(q("git grep -n --untracked -e -e -'e'e docs")).toMatch(
+      /^a quote inside the flag word "-ee"/,
+    );
+    expect(q("git grep -n -e -e -'e'A 1 docs")).toMatch(/^a quote inside the flag word/);
+    // P1R3-02: the union reads every word, even one the walk takes as the pattern
+    expect(q('git grep -n -e --untracked -- .claude')).toMatch(
+      /^--untracked with "\.claude" searches ignored files/,
+    );
+  });
+
+  // P1R1-01, P1R1-02: the hooks split words on ASCII whitespace only and drop NUL bytes, so plan-lint splits on a
+  // plain space and refuses the rest rather than guess
+  it('splits on a plain space only, and refuses other whitespace outside quotes and any control character', () => {
+    const all: Tree = { ...tree, exists: () => true };
+    const q = (cmd: string) => searchProblem(cmd, all);
+    expect(q('git grep --untracked docs\u00a0-e .claude scripts')).toBe(
+      'whitespace other than a plain space (U+00A0) outside quotes',
+    );
+    for (const ch of ['\u3000', '\u2028', '\u00a0'])
+      expect(q(`git grep -n -e x${ch}y -- docs`)).toMatch(/^whitespace other than a plain space/);
+    for (const ch of ['\t', '\u0000', '\r', '\u007f'])
+      for (const cmd of [`git grep -n -e x${ch}y -- docs`, `git grep -n -e 'x${ch}y' -- docs`])
+        expect(q(cmd)).toBe(
+          'a control character (a tab, NUL or the like): plain spaces and printable text only',
+        );
+    // inside quotes a Unicode space is pattern text, never a word break
+    expect(q("git grep -n -e 'a\u00a0b' -- docs")).toBeUndefined();
   });
 
   it('takes only git grep: grep -r and rg read ignored files', () => {

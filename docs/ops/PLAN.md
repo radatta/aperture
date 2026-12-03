@@ -55,7 +55,15 @@ flag, a name another file matches on.
   `SEARCH_FLAGS` in `scripts/src/plan-lint/lint.ts`, patterns in
   single quotes when they hold anything the shell reads, and the repo paths it searched — each one existing,
   relative, with no `..` (never the root as a whole). No pipe (one `-e` per form), `;`, `&`, redirection or `$`
-  outside quotes. Searches in one cell are separated by `;`.
+  outside quotes; words separated by plain spaces only (no tab, no other whitespace outside quotes, no control
+  character anywhere), flags written bare (no quote in a dash-led word where a flag may stand; a quoted pattern after `-e` is fine) and no empty quote pair. Searches in one cell are separated by `;`. A search with any shape a Bash hook denies is
+  refused too, since the reviewer couldn't type it — for example a secrets-dir name, a slash before `curl`, a kill
+  shape, a wide `.{M,N}` pad, any `git … commit` or `git … push`, a `gh pr merge`, a `gh auth` verb: respell the
+  pattern (a one-letter bracket class such as `secre[t]`) or describe it in words; the message names the class. So
+  is `--untracked` (or `--no-index`) with a root (`.`, a path from `/`, a `..` chain), `.claude` or
+  `.claude/worktrees` anywhere in the command (it walks ignored files there), and a search over 1,000 characters, the most the check reads: split it. The check is
+  `scripts/src/plan-lint/hook-deny.ts`, widened from the hooks' own fixtures: it flags every command they deny and
+  some they allow.
 - Full takes two searches per row: the identifier, and its other form (a string literal, snake or kebab case, the
   wire name). Between them they cover docs, shell, infra, tests and the extension wherever the name can occur.
 - Logged and board data count as a contract: a change that renames, reroutes or reshapes it (a `heavy.sh` job
