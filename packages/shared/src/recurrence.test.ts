@@ -13,6 +13,7 @@ import {
   seriesHasOccurrence,
 } from './recurrence';
 import type { Task, TaskPlan, TaskSeries } from './types';
+import { addDays } from './dates';
 
 const base = { userId: 'u', createdAt: 0, updatedAt: 0, deletedAt: null };
 const series = (over: Partial<TaskSeries> = {}): TaskSeries => ({
@@ -41,6 +42,28 @@ const plan = (taskId: string, day: string): TaskPlan => ({
   day,
   plannedMinutes: 60,
   order: 1,
+});
+
+// Characterization, written before the monthly kind: the four older kinds' due days over a fixed window, as
+// literals (never re-derived), so a change to the switch that moves one of them goes red.
+describe('seriesDueOn: the older kinds are unchanged', () => {
+  const window: string[] = [];
+  for (let d = '2026-07-30'; d <= '2026-08-20'; d = addDays(d, 1)) window.push(d);
+  const due = (rule: TaskSeries['rule']) =>
+    window
+      .filter((d) => seriesDueOn(series({ rule, anchorDate: '2026-08-03' }), d))
+      .map((d) => d.slice(8));
+  it('the four older kinds are due on the same days as before', () => {
+    expect(due({ kind: 'daily' })).toEqual(
+      '03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20'.split(' '),
+    );
+    expect(due({ kind: 'weekdays' })).toEqual(
+      '03 04 05 06 07 10 11 12 13 14 17 18 19 20'.split(' '),
+    );
+    expect(due({ kind: 'weekly', daysOfWeek: [1, 3] })).toEqual('03 05 10 12 17 19'.split(' '));
+    expect(due({ kind: 'everyN', interval: 3 })).toEqual('03 06 09 12 15 18'.split(' '));
+    expect(due({ kind: 'everyN', interval: 0 })).toEqual([]);
+  });
 });
 
 describe('seriesDueOn with until', () => {
