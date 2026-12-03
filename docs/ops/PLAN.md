@@ -58,6 +58,13 @@ flag, a name another file matches on.
   outside quotes. Searches in one cell are separated by `;`.
 - Full takes two searches per row: the identifier, and its other form (a string literal, snake or kebab case, the
   wire name). Between them they cover docs, shell, infra, tests and the extension wherever the name can occur.
+- Logged and board data count as a contract: a change that renames, reroutes or reshapes it (a `heavy.sh` job
+  class, an event's shape, a history file's name, a board JSON key) gets a row whose Readers are every consumer a
+  `git grep` of the old names finds (tower tiles, the status line, watchers, reports), plus the hub's gitignored
+  `localNotes/board/` scripts, which `git grep` can't see (ask the hub), and whose Change says what happens to each.
+  A gate change once moved typecheck and lint runs under the gate's own job classes; the tower's slowdown tile and a
+  hub-written status-line script no plan or review had read kept reading the old ones and showed no data for a day
+  (2026-11-18; such scripts now go through a lane: `docs/ops/HUB.md` → _The hub's duties_).
 
 **Unknowns** — every fact about an outside tool, OS, platform, version, API, limit or price the work depends on.
 
