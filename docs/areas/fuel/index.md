@@ -61,11 +61,15 @@ The user's partition, no GSI:
 | `fuel#d#<day>#e#<id>`              | a food entry                         |
 | `fuel#d#<day>#m`                   | the day's partial flag, note, hunger |
 | `fuel#d#<day>#s`                   | the day's steps                      |
+| `fuel#d#<day>#w`                   | the day's weigh-in ([body](body.md)) |
+| `fuel#d#<day>#c`                   | the day's check-in ([body](body.md)) |
+| `fuel#d#<day>#a#<id>`              | an activity ([body](body.md))        |
 | `fuel#food#<id>`                   | a food or combo                      |
 | `fuel#target#<effectiveFrom>#<id>` | one targets version                  |
 | `fuel#profile`                     | the nutrition profile (food rules)   |
 
-- One prefix Query on `fuel#d#<day>#` returns everything a day view needs; a range is a BETWEEN Query.
+- One prefix Query on `fuel#d#<day>#` returns everything a day view needs, food and body rows alike (the store
+  parses both from it); a range is a BETWEEN Query. The food and body readers each skip the other's suffixes.
 - Entries, foods and targets versions are soft-deleted (`deletedAt`). The meta, steps and profile rows are
   singletons that are never deleted: clearing one overwrites it with its empty value, and reads, lists and
   export treat an empty row as none ([TECH §2](../../arch/TECH.md)). Clearing steps on a day without a count
@@ -213,9 +217,8 @@ ledger kind is recorded and cleaned.
 
 ## 11. Room for later
 
-- Night check-in: a `fuel#d#<day>#c` row in the same day collection; `hunger` already sits on the meta row.
-- Weigh-ins and activities: `fuel#d#<day>#w#<id>` and `fuel#d#<day>#a#<id>`; the health token serves more
-  Shortcut posts on sibling routes.
+- More Shortcut posts on sibling routes of the health token (the check-in, weigh-ins and activities are built:
+  [body](body.md)).
 - History charts: `listFuelDays` is their data; `/fuel` takes child routes.
 - Siri quick-log: a token route calling the same parse and log methods.
 - Bank-charge prompts: `transactionId` on the entry and `place` on the food are stored now.

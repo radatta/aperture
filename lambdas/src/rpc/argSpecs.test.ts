@@ -364,6 +364,9 @@ describe('the RPC argument specs', () => {
       { id: 'A', kind: 'walk', minutes: 30, intensity: 'easy', steps: null, neckOk: true },
     ]);
     refuses('logActivity', [{ kind: 'walk' }], 'minutes is required');
+    refuses('logActivity', [{ kind: 'walk', minutes: '30' }], 'minutes');
+    refuses('logActivity', [{ kind: 5, minutes: 30 }], 'kind');
+    refuses('setWeighIn', ['2026-08-20', { kg: '74' }], 'kg');
     refuses('logActivity', [{ kind: 'walk', minutes: 30, deletedAt: 1 }], 'Unknown activity field');
     passes('updateActivity', ['2026-08-20', 'A', { minutes: 45, note: '' }]);
     refuses('updateActivity', ['2026-08-20', 'A', 'x'], 'activity patch must be an object');

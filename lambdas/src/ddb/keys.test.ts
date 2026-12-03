@@ -29,6 +29,19 @@ describe('single-table keys', () => {
     expect(catalogSk.stage().startsWith(catalogSk.stagePartPrefix())).toBe(false);
   });
 
+  it('puts the body rows under a day beside, never inside, the food rows’ keys', () => {
+    const d = '2026-01-05';
+    expect(sk.fuelWeighIn(d)).toBe('fuel#d#2026-01-05#w');
+    expect(sk.fuelCheckin(d)).toBe('fuel#d#2026-01-05#c');
+    expect(sk.fuelActivity(d, 'A1')).toBe('fuel#d#2026-01-05#a#A1');
+    const body = [sk.fuelWeighIn(d), sk.fuelCheckin(d), sk.fuelActivity(d, 'A1')];
+    const food = [sk.fuelEntry(d, 'E1'), sk.fuelMeta(d), sk.fuelSteps(d)];
+    for (const k of body) {
+      expect(k.startsWith(sk.fuelDay(d))).toBe(true);
+      expect(food.includes(k)).toBe(false);
+    }
+  });
+
   it('builds type-prefixed range keys that a prefix query can slice', () => {
     expect(sk.task('abc')).toBe('task#abc');
     expect(sk.task('abc').startsWith(sk.taskPrefix())).toBe(true);

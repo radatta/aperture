@@ -9,18 +9,22 @@
 // uses the app's today and empties its check-in in its own last step, so a later night scenario sees the card
 // as it was. Order 385: after fuel-core's scenario (380), which sets the profile this one's note joins.
 import type { DevBodyDay } from '../api';
-import { laDay, noConsoleErrors, type Ctx, type Scenario } from '../scenario';
+import { TIMEZONE } from '../browser';
+import { noConsoleErrors, type Ctx, type Scenario } from '../scenario';
 
 interface Shared {
   addDays(day: string, n: number): string;
+  entryDay(epochMs: number, timeZone: string, dayStartHour: number): string;
   ulid(): string;
 }
 const SHARED_SRC = new URL('../../../../packages/shared/src/', import.meta.url);
 let sharedP: Promise<Shared> | undefined;
-export const SHARED_BODY_NAMES = ['addDays', 'ulid'] as const;
+export const SHARED_BODY_NAMES = ['addDays', 'entryDay', 'ulid'] as const;
 export const shared = (): Promise<Shared> =>
   (sharedP ??= Promise.all(
-    ['dates.ts', 'ulid.ts'].map((f) => import(new URL(f, SHARED_SRC).href) as Promise<object>),
+    ['dates.ts', 'fuel/calc.ts', 'ulid.ts'].map(
+      (f) => import(new URL(f, SHARED_SRC).href) as Promise<object>,
+    ),
   ).then((mods) => Object.assign({}, ...mods) as Shared));
 
 export const BODY_TOOL_NAMES = [
@@ -47,17 +51,35 @@ async function poll<T>(read: () => Promise<T>, ok: (v: T) => boolean): Promise<T
   }
   return v;
 }
+// The app's day by the wall clock in the user's zone (shared's entryDay), so a DST change can't shift it.
 const appDay = async (ctx: Ctx) => {
   const { dayStartHour } = await ctx.api.reads.getSettings();
-  return laDay(new Date(Date.now() - dayStartHour * 3_600_000));
+  return (await shared()).entryDay(Date.now(), TIMEZONE, dayStartHour);
 };
 const bodyOf = async (ctx: Ctx, day: string): Promise<DevBodyDay> =>
   (await ctx.api.reads.getFuelDay(day)).body ?? fail(`${day}: the day view has no body block`);
+// A read in a new request is eventually consistent: a read-back after a write polls until it agrees.
+const settled = (ctx: Ctx, day: string, ok: (b: DevBodyDay) => boolean) =>
+  poll(() => bodyOf(ctx, day), ok);
+const refusal = (p: Promise<unknown>) =>
+  p.then(
+    () => null,
+    (e: unknown) => String(e),
+  );
 const EMPTY = (b: DevBodyDay) => b.checkin === null && b.weighIn === null && !b.activities.length;
 
-const made = { today: '', weighDay: '', checkinDay: '', activityDay: '', weights: [] as string[] };
+// Per run (the nonce): a second run in one process works out its own days.
+const made = {
+  nonce: '',
+  today: '',
+  weighDay: '',
+  checkinDay: '',
+  activityDay: '',
+  weights: [] as string[],
+};
 async function days(ctx: Ctx) {
-  if (made.today) return;
+  if (made.nonce === ctx.nonce) return;
+  made.nonce = ctx.nonce;
   const S = await shared();
   made.today = await appDay(ctx);
   made.weighDay = S.addDays(made.today, -33);
@@ -97,7 +119,7 @@ export const fuelBody: Scenario = {
       id: 'api-weigh-in',
       entry: 'api',
       kind: 'nominal',
-      what: 'A weigh-in on a past day with no food reads back in a fresh weights range; clearing takes it out',
+      what: 'A weigh-in on a past day with no food reads back in a fresh weights range; a second replaces it, a clear takes it out; a future day and a kg out of range are refused; the next day is untouched',
     },
     {
       id: 'api-activity',
@@ -143,7 +165,7 @@ export const fuelBody: Scenario = {
       offDev: {
         file: 'app/src/pages/Home/Home.test.tsx',
         test: 'the ask: from 21:30 only, with the flag unset and under 1,000 cal; Yes sets false, No sets true',
-        why: 'a run can’t choose its hour: the ask reads the wall clock',
+        why: 'the ask reads the wall clock, and moving the browser’s clock past 21:30 moves it for the sign-in too (oidc-client-ts times token expiry by Date.now), expiring the dev session mid-run; the write the ask makes is setFoodDay’s partial flag, proven on dev by fuel’s ui-day row',
       },
     },
   ],
@@ -195,21 +217,44 @@ export const fuelBody: Scenario = {
         await days(ctx);
         const S = await shared();
         const from = S.addDays(made.weighDay, -1);
-        const to = S.addDays(made.weighDay, 1);
+        const next = S.addDays(made.weighDay, 1);
+        const nextBefore = await bodyOf(ctx, next);
+        for (const [day, input, why] of [
+          [S.addDays(made.today, 2), { kg: 75 }, /is in the future/],
+          [made.weighDay, { kg: 500 }, /kg must be a number from/],
+        ] as const) {
+          const err = await refusal(ctx.api.writes.setWeighIn(day, input));
+          expect(err !== null && why.test(err), `${day} ${JSON.stringify(input)} refused`, err);
+        }
         const w = await ctx.api.writes.setWeighIn(made.weighDay, { kg: 75, context: 'devcheck' });
         expect(w.replaced === null, 'a first weigh-in replaces nothing', w.replaced);
-        const got = await ctx.api.reads.listWeights(from, to);
+        const range = (ok: (n: number[]) => boolean) =>
+          poll(
+            async () => (await ctx.api.reads.listWeights(from, next)).points,
+            (pts) => ok(pts.filter((p) => p.day === made.weighDay).map((p) => p.kg)),
+          );
+        const got = await range((kg) => kg[0] === 75);
         expect(
-          got.points.length === 1 &&
-            got.points[0]!.day === made.weighDay &&
-            got.points[0]!.kg === 75,
+          got.length === 1 && got[0]!.day === made.weighDay && got[0]!.kg === 75,
           'the range read has the body-only day',
           got,
         );
+        const again = await ctx.api.writes.setWeighIn(made.weighDay, { kg: 76 });
+        expect(again.replaced?.kg === 75, 'a second weigh-in replaces the first', again.replaced);
+        expect(
+          (await range((kg) => kg[0] === 76)).map((p) => p.kg).join() === '76',
+          'one weigh-in a day: the second',
+          made.weighDay,
+        );
         const cleared = await ctx.api.writes.setWeighIn(made.weighDay, null);
-        expect(cleared.replaced?.kg === 75, 'the clear says what it cleared', cleared.replaced);
-        const after = await ctx.api.reads.listWeights(from, to);
-        expect(after.points.length === 0, 'the cleared day is gone from the range', after);
+        expect(cleared.replaced?.kg === 76, 'the clear says what it cleared', cleared.replaced);
+        const after = await range((kg) => kg.length === 0);
+        expect(!after.some((p) => p.day === made.weighDay), 'the cleared day is gone', after);
+        expect(
+          JSON.stringify(await bodyOf(ctx, next)) === JSON.stringify(nextBefore),
+          'the next day is untouched',
+          next,
+        );
       },
     },
     {
@@ -221,19 +266,36 @@ export const fuelBody: Scenario = {
         await days(ctx);
         const S = await shared();
         const id = S.ulid();
+        const next = S.addDays(made.activityDay, 1);
+        const nextBefore = await bodyOf(ctx, next);
         const input = { id, day: made.activityDay, kind: 'light_gym', minutes: 20 };
         const first = await ctx.api.writes.logActivity(input);
         expect(first.created.includes(id), 'the first call made it', first.created);
         const second = await ctx.api.writes.logActivity(input);
         expect(second.created.length === 0, 'the retry made nothing', second.created);
         const mine = (b: DevBodyDay) => b.activities.filter((a) => a.id === id);
-        expect(mine(await bodyOf(ctx, made.activityDay)).length === 1, 'one row', id);
+        expect(
+          mine(await settled(ctx, made.activityDay, (b) => mine(b).length > 0)).length === 1,
+          'one row',
+          id,
+        );
         const ledgerId = `fuel-activity:${made.activityDay}:${id}`;
         await ctx.api.writes.updateActivity(ledgerId, { minutes: 25, neckOk: true });
-        const upd = mine(await bodyOf(ctx, made.activityDay))[0];
+        const upd = mine(
+          await settled(ctx, made.activityDay, (b) => mine(b)[0]?.minutes === 25),
+        )[0];
         expect(upd?.minutes === 25 && upd.neckOk === true, 'the edit landed', upd);
         await ctx.api.writes.deleteActivity(ledgerId);
-        expect(!mine(await bodyOf(ctx, made.activityDay)).length, 'the delete took it out', id);
+        expect(
+          !mine(await settled(ctx, made.activityDay, (b) => !mine(b).length)).length,
+          'the delete took it out',
+          id,
+        );
+        expect(
+          JSON.stringify(await bodyOf(ctx, next)) === JSON.stringify(nextBefore),
+          'the next day is untouched',
+          next,
+        );
         const err = await ctx.api.writes.updateActivity(ledgerId, { minutes: 30 }).then(
           () => null,
           (e: unknown) => String(e),
@@ -256,7 +318,10 @@ export const fuelBody: Scenario = {
           'the second call kept the first’s answers',
           c,
         );
-        const day = await ctx.mcp.reads.getDay({ day: made.checkinDay });
+        const day = await poll(
+          () => ctx.mcp.reads.getDay({ day: made.checkinDay }),
+          (d) => JSON.stringify(d.fuel.body?.checkin) === JSON.stringify(c),
+        );
         expect(
           JSON.stringify(day.fuel.body?.checkin) === JSON.stringify(c),
           'get_day carries the same check-in',
@@ -287,10 +352,13 @@ export const fuelBody: Scenario = {
           w,
         );
         expect(w.ratePerWeek !== null && w.ratePerWeek < 0, 'four weigh-ins give a rate', w);
-        const listed = await ctx.mcp.reads.listWeights(made.weights[0]!, lastDay);
+        const want = JSON.stringify(made.weights.map((d, i) => [d, 76 - i * 0.5]));
+        const listed = await poll(
+          () => ctx.mcp.reads.listWeights(made.weights[0]!, lastDay),
+          (l) => JSON.stringify(l.points.map((p) => [p.day, p.kg])) === want,
+        );
         expect(
-          JSON.stringify(listed.points.map((p) => [p.day, p.kg])) ===
-            JSON.stringify(made.weights.map((d, i) => [d, 76 - i * 0.5])),
+          JSON.stringify(listed.points.map((p) => [p.day, p.kg])) === want,
           'list_weights has the four',
           listed.points,
         );
@@ -339,9 +407,8 @@ export const fuelBody: Scenario = {
         );
         for (const id of [idA, idB])
           await ctx.mcp.writes.deleteActivity(`fuel-activity:${made.activityDay}:${id}`);
-        const left = (await bodyOf(ctx, made.activityDay)).activities.filter(
-          (x) => x.id === idA || x.id === idB,
-        );
+        const ours = (b: DevBodyDay) => b.activities.filter((x) => x.id === idA || x.id === idB);
+        const left = ours(await settled(ctx, made.activityDay, (b) => !ours(b).length));
         expect(!left.length, 'both deleted', left);
       },
     },
@@ -454,7 +521,11 @@ export const fuelBody: Scenario = {
           .createdIds()
           .find((id) => id.startsWith('fuel-body:') && id.endsWith(`:${made.today}`));
         await ctx.api.writes.clearFuelBody(rec ?? fail('today’s body day was never recorded'));
-        expect((await bodyOf(ctx, made.today)).checkin === null, 'today emptied', made.today);
+        expect(
+          (await settled(ctx, made.today, (b) => b.checkin === null)).checkin === null,
+          'today emptied',
+          made.today,
+        );
       },
     },
     noConsoleErrors,

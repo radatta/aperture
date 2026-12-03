@@ -74,6 +74,13 @@ export interface BodyDeps<V> {
   activityNote(): Promise<string>; // the profile's note: what movement the user is cleared for
 }
 
+// The export's body rows: no weigh-in tombstone, deleted activity or emptied check-in.
+export const liveBody = (x: BodyExport): BodyExport => ({
+  weighIns: liveWeighIns(x.weighIns),
+  bodyActivities: x.bodyActivities.filter((a) => a.deletedAt == null),
+  bodyCheckins: x.bodyCheckins.filter((c) => !checkinEmpty(c)),
+});
+
 const DUP_WINDOW_MS = 120_000;
 const CAS_TRIES = 4;
 const WEIGHT_WINDOW_DAYS = BODY_LIMITS.rangeDays;
@@ -126,12 +133,7 @@ export class BodyEngine<V> {
   }
 
   async exportBody(): Promise<BodyExport> {
-    const x = await this.d.store.bodyAll();
-    return {
-      weighIns: liveWeighIns(x.weighIns),
-      bodyActivities: x.bodyActivities.filter((a) => a.deletedAt == null),
-      bodyCheckins: x.bodyCheckins.filter((c) => !checkinEmpty(c)),
-    };
+    return liveBody(await this.d.store.bodyAll());
   }
 
   // --- check-in --------------------------------------------------------------

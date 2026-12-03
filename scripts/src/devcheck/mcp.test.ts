@@ -368,6 +368,42 @@ describe('createMcpClient', () => {
     ]);
   });
 
+  it('Fuel body over MCP: a day recorded once before its writes, an activity from created; args as sent', async () => {
+    const ledger = memLedger();
+    const day = { day: '2026-01-05' };
+    const fetch = server({
+      log_checkin: json({ day, created: [], warnings: [] }),
+      log_weight: json({ day, created: [], warnings: [], replaced: null, weights: {} }),
+      log_activity: json({ day, created: ['A1'], warnings: [] }),
+      update_activity: json({ day, created: [], warnings: [] }),
+      delete_activity: json({ day, created: [], warnings: [] }),
+    });
+    const c = client(fetch, ledger);
+    await c.writes.logCheckin('2026-01-05', { energy: 3 });
+    await c.writes.logWeight('2026-01-05', { kg: null }); // a clear: the same day, recorded once
+    await c.writes.logActivity({ day: '2026-01-05', kind: 'walk', minutes: 30 });
+    expect(ledger.entries.filter((e) => e.op === 'created').map((e) => e.id)).toEqual([
+      'fuel-body:r1:2026-01-05',
+      'fuel-activity:2026-01-05:A1',
+    ]);
+    await c.writes.updateActivity('fuel-activity:2026-01-05:A1', { minutes: 45 });
+    await c.writes.deleteActivity('fuel-activity:2026-01-05:A1');
+    expect(() => c.writes.deleteActivity('fuel-activity:2026-01-05:THEIRS')).toThrow(
+      /never recorded/,
+    );
+    const args = fetch.mock.calls.map(
+      ([, init]) =>
+        (JSON.parse(init.body as string) as { params: { arguments: unknown } }).params.arguments,
+    );
+    expect(args).toEqual([
+      { day: '2026-01-05', energy: 3 },
+      { day: '2026-01-05', kg: null },
+      { day: '2026-01-05', kind: 'walk', minutes: 30 },
+      { day: '2026-01-05', id: 'A1', minutes: 45 },
+      { day: '2026-01-05', id: 'A1' },
+    ]);
+  });
+
   it('set_focus_pattern refused at the param check resolves the record it made', async () => {
     const ledger = memLedger();
     const fetch = vi.fn<FetchLike>(async () =>

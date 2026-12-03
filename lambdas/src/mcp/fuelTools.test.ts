@@ -148,6 +148,12 @@ describe('fuel MCP tools (T27)', () => {
     expect(logged.day.totals.cal).toBe(400 + 60);
     expect(logged.day.remaining?.cal).toBe(2000 - 460);
     expect(logged.warnings.some((w) => w.kind === 'allergens_unpublished')).toBe(false);
+    // Every Fuel day answer carries the body block, empty on a day with no body row.
+    expect((logged.day as unknown as { body: unknown }).body).toEqual({
+      weighIn: null,
+      checkin: null,
+      activities: [],
+    });
 
     const yog = logged.day.entries.find((e) => e.fractionEaten === 0.5)!;
     const upd = (await call('update_food_entry', {
@@ -174,6 +180,11 @@ describe('fuel MCP tools (T27)', () => {
       ((await call('get_fuel_day', { day: '2026-08-20', stats: true })) as { stats: unknown })
         .stats,
     ).toBeTruthy();
+    await setup.setWeighIn('2026-08-20', { kg: 74 });
+    expect(
+      ((await call('get_fuel_day', { day: '2026-08-20' })) as { body: { weighIn: { kg: number } } })
+        .body.weighIn.kg,
+    ).toBe(74);
   });
 
   it('a named item with its numbers logs; an unknown name without numbers writes nothing', async () => {

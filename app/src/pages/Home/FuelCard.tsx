@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { Link } from 'react-router';
 import { bodyOf, hhmmOfEpoch, toGoText } from '@aperture/shared';
 import type { FuelDayView } from '@aperture/shared';
@@ -114,15 +115,24 @@ function NightFuel({ view }: { view: FuelDayView }) {
     hhmm: hhmmOfEpoch(now),
     dayStartHour: settings?.dayStartHour ?? 4,
   });
+  // An answer unmounts the ask and the button pressed: focus moves on to the check-in.
+  const checkinRef = useRef<HTMLDivElement>(null);
+  const answer = async (partial: boolean) => {
+    await setDay.mutateAsync({ partial });
+    checkinRef.current?.focus();
+  };
   return (
     <div className="mt-2 flex flex-col gap-3">
-      {view.status && (
+      {/* While the ask is open the day's status isn't settled: the auto "Partial day" waits for the answer. */}
+      {view.status && !ask && (
         <div>
           <StatusPill status={view.status} />
         </div>
       )}
-      {ask && <PartialAsk onAnswer={(partial) => setDay.mutateAsync({ partial })} />}
-      <CheckinForm checkin={bodyOf(view).checkin} onPatch={(p) => setCheckin.mutateAsync(p)} />
+      {ask && <PartialAsk onAnswer={answer} />}
+      <div ref={checkinRef} tabIndex={-1} className="outline-none">
+        <CheckinForm checkin={bodyOf(view).checkin} onPatch={(p) => setCheckin.mutateAsync(p)} />
+      </div>
     </div>
   );
 }

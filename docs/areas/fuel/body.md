@@ -125,7 +125,17 @@ The body rows are part of Fuel, not a module beside it:
 ## 6. Tests
 
 - `packages/shared/src/fuel/body.test.ts`: the pure rules, the trend, the rate and the series.
-- `bodyEngine.test.ts`: runs the `bodyContract` suite on the memory store. The same suite runs on both
-  clients once wired.
+- `bodyEngine.test.ts`: runs the `bodyContract` suite on the memory store; `contractTests.ts` runs the same
+  suite on both clients (the stub and the Lambda through `handleRpc`).
+- `lambdas/src/ddb/fuelStore.test.ts`: the body keys beside the food keys, one Query per day view and per
+  export, the weights range's bounds, and each compare-and-set.
 - `app/src/modules/fuel/*.test.tsx`: taps, order, clear, failure and Retry, keyboard, and the partial ask.
-- `lambdas/src/mcp/bodyTools.test.ts`: each tool, its refusals and its descriptions.
+- `lambdas/src/mcp/bodyTools.test.ts`: each tool, its refusals and its descriptions; `logTools.test.ts`:
+  `get_day`'s body block from the one Fuel day read.
+- `app/src/pages/Home/Home.test.tsx` and `failedReads.test.tsx`: the night card's pill, the ask, the
+  check-in's single patch, the cache keeping its food half, focus after Edit and after the ask, and no form
+  over a failed read.
+- The dev check: `scripts/src/devcheck/scenarios/fuel-body.ts` drives the night card, the API and MCP on dev.
+  Its ledger kinds: an activity (`fuel-activity:<day>:<id>`, from `created`, or before the call when the
+  client sends the id) and a day's check-in and weigh-in (`fuel-body:<run>:<day>`, recorded before the first
+  write and emptied at cleanup) — [DEV-CHECK](../../ops/DEV-CHECK.md).

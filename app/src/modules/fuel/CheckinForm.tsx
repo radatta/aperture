@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { BODY_LIMITS, CHECKIN_FIELDS, SLEEP_CHIPS, STOMACH_FEELS } from '@aperture/shared';
 import type { BodyCheckin, CheckinField, CheckinPatch, StomachFeel } from '@aperture/shared';
 import { Button } from '../../components/Button';
@@ -110,6 +110,14 @@ export function CheckinForm({
     setBlind(false);
     if (Object.keys(draft).length === 0) setCollapsed(isComplete(checkin));
   }
+  // Edit unmounts the button it was pressed on: focus moves to the opened form, never to the page.
+  const sectionRef = useRef<HTMLElement>(null);
+  const focusOnOpen = useRef(false);
+  useEffect(() => {
+    if (collapsed || !focusOnOpen.current) return;
+    focusOnOpen.current = false;
+    sectionRef.current?.focus();
+  }, [collapsed]);
 
   if (collapsed && checkin)
     return (
@@ -117,7 +125,15 @@ export function CheckinForm({
         <Text size="sm" tone="muted" tabular>
           Check-in · {summaryOf(checkin)}
         </Text>
-        <Button variant="quiet" size="sm" className="min-h-11" onClick={() => setCollapsed(false)}>
+        <Button
+          variant="quiet"
+          size="sm"
+          className="min-h-11"
+          onClick={() => {
+            focusOnOpen.current = true;
+            setCollapsed(false);
+          }}
+        >
           Edit
         </Button>
       </div>
@@ -142,7 +158,12 @@ export function CheckinForm({
   const failedNames = keysOf(failed);
 
   return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-3">
+    <section
+      ref={sectionRef}
+      tabIndex={-1}
+      aria-labelledby={headingId}
+      className="flex flex-col gap-3 outline-none"
+    >
       <Text id={headingId} size="sm" weight="semibold">
         Check-in
       </Text>
@@ -167,7 +188,7 @@ export function CheckinForm({
             −
           </Button>
           <Text tabular aria-live="polite">
-            {sleep === null ? '—' : fmtSleep(sleep)}
+            {sleep === null ? '— h' : fmtSleep(sleep)}
           </Text>
           <Button
             variant="ghost"
