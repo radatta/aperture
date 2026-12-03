@@ -860,6 +860,12 @@ sfail('sim: an erase walk that finds nothing keeps the MISS, word for word', 'MI
       simCount={DEL: 2, **{w: 1 for w in WALK}, '--point 220,985 ': 0})
 spass('sim: an expect after the walk reads the field where it was re-found', [L, BAR, {'op': 'keys', 'text': 'ab', 'in': 'bar'}, {'op': 'expect', 'as': 'bar', 'valueIs': 'ab'}],
       tape=[pt(220, 895, CAPTURE, n=2), pt(220, 895, CB0), pt(198, 895, CB0), moved('ab', 60)], notes={'3': 'bar value as expected'}, simCount={WALK[2]: 2})
+sfail('sim: under the walk the label on another role is not the field, even holding the text: TYPED as before', 'TYPED', [L, BAR, {'op': 'keys', 'text': 'ab', 'in': 'bar'}],
+      tape=[pt(220, 895, CAPTURE, n=2), pt(220, 895, CB0), pt(198, 895, CB0)] + [{'m': w, 'out': el('AXButton', 'Capture log', 'ab', 25, 877, 346, 36)} for w in WALK],
+      notes={'2': 'typed "ab" 3 times; the field reads AXCheckBox "0" at 220,895'}, simCount={WALK[0]: 1, WALK[4]: 1, 'tap -x 48 -y 744': 3})
+spass('sim: an erase after a keys walk reads the field where the walk re-found it', [L, BAR, {'op': 'keys', 'text': 'ab', 'in': 'bar'}, {'op': 'erase', 'n': 2, 'in': 'bar'}],
+      tape=[pt(220, 895, CAPTURE, n=2), pt(220, 895, CB0), pt(198, 895, CB0), moved('ab', 60, n=1), moved('What happened?', 60)],
+      notes={'2': 'typed 2 keys; re-found 60 pt lower', '3': 'erased 2'}, simCount={WALK[0]: 1, WALK[1]: 1, WALK[2]: 2, '--point 220,895 ': 3})
 spass('sim: the second look being the field still counts its letters', KV('tap'),
       tape=[pt(220, 895, CAPTURE, n=2), pt(220, 895, CB0, n=1), typed('A', 198, n=1), typed('Ab')],
       notes={'2': 'via tap, drops 1'}, fileHas=[[TRIAL, '"op":"keys","via":"tap","n":2,"drops":1']])

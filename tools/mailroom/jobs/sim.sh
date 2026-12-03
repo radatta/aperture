@@ -1413,7 +1413,8 @@ sim_op_expect() {
   rm -f "$SIM_P.unread"
   e="$(sim_point "$(jq -r '.at.x' <<<"$r")" "$(jq -r '.at.y' <<<"$r")")" || return 1
   sim_hung_err "reading $a again" && return 1
-  sim_read_put "$a" "$e"
+  # A re-found field keeps its find's at and frame (calibration compares them); the re-read's frame is its new `moved`.
+  sim_read_put "$a" "$(jq -c --argjson e "$e" 'if .moved then $e + {at, frame, moved: {at: .moved.at, frame: ($e.frame // .moved.frame)}} else $e end' <<<"$(sim_read_get "$a")")"
   if jq -e 'has("enabled")' <<<"$1" >/dev/null; then
     f="$(jq -r .enabled <<<"$e")"
     SIM_NOTE="$a enabled $f"
@@ -1662,7 +1663,7 @@ sim_tap_selected() {
 sim_typed_read() {
   local e r="${4:-}" strict=false
   [ -n "$r" ] || r='{}'
-  [ -z "${5:-}" ] || strict=true # a walk's read: an unlabelled run counts only inside the field's (moved) frame
+  [ -z "${5:-}" ] || strict=true # a walk's read: an unlabelled run, or a field with no label, counts only inside the moved frame
   SIM_TYPED_OK="" SIM_TYPED_LEN=0 SIM_TYPED_FIELD=""
   rm -f "$SIM_P.unread"
   e="$(sim_point "$2" "$3")" || return 1
@@ -1677,7 +1678,7 @@ sim_typed_read() {
     def inframe: ((.frame.x // 0) + (.frame.w // 0) / 2) as $cx | ((.frame.y // 0) + (.frame.h // 0) / 2) as $cy
       | ($r.frame // {}) as $f | ($f.w // 0) > 0 and $cx >= $f.x and $cx <= ($f.x + $f.w) and $cy >= $f.y and $cy <= ($f.y + $f.h);
     ((.role // "") != "" and (.role // "") == ($r.role // "")
-      and (($r.label // "") == "" or ((.label // "") | ascii_downcase) == (($r.label // "") | ascii_downcase)))
+      and (if ($r.label // "") == "" then ($strict | not) or inframe else ((.label // "") | ascii_downcase) == (($r.label // "") | ascii_downcase) end))
     or ((.label // "") == "" and (.value // "") != "" and subseq((.value | ascii_downcase); $t) and (($strict | not) or inframe))' <<<"$e" >/dev/null 2>&1; then
     SIM_TYPED_FIELD=1
   fi
@@ -1692,7 +1693,7 @@ sim_typed_read() {
 # the read globals are then the walk's last read, so a caller that finds nothing restores its own.
 # Args: keys|erase, the field's name, its record (as read), x, y, the typed text (keys).
 sim_walk_field() {
-  local d y2 r2
+  local d y2 r2 w
   SIM_WALK_DY=""
   for d in 30 -30 60 -60 90 -90; do
     y2=$(($5 + d))
@@ -1702,13 +1703,15 @@ sim_walk_field() {
       sim_typed_read "${6:-}" "$4" "$y2" "$r2" strict || return 1
       [ -n "$SIM_TYPED_FIELD" ] || continue
     else
-      sim_erased_read "$r2" "$4" "$y2" || return 1
+      sim_erased_read "$r2" "$4" "$y2" strict || return 1
       [ -n "$SIM_ERASED_FIELD" ] || continue
     fi
     SIM_WALK_DY="$d"
     sim_read_put "$2" "$(jq -c --argjson x "$4" --argjson y "$y2" --argjson r2 "$r2" \
       '. + {moved: {at: {x: $x, y: $y}, frame: $r2.frame}}' <<<"$(sim_read_get "$2")")"
-    SIM_NOTE="$SIM_NOTE; re-found ${d#-} pt $(case "$d" in -*) echo higher ;; *) echo lower ;; esac)"
+    w=lower # never a case inside $( ): bash 3.2 reads its pattern's ) as the substitution's end
+    [ "$d" -ge 0 ] || w=higher
+    SIM_NOTE="$SIM_NOTE; re-found ${d#-} pt $w"
     return 0
   done
 }
@@ -1790,14 +1793,18 @@ sim_op_keys() {
 # value `in` recorded while it was empty (iOS reads a placeholder as the AXValue). Else SIM_LEFT is the characters
 # left (0 when it isn't the field), and SIM_ERASED what it read, filtered like a MISS note.
 sim_erased_read() {
-  local e
+  local e strict=false
+  [ -z "${4:-}" ] || strict=true # a walk's read: a field with no label counts only inside the moved frame
   SIM_ERASED_OK="" SIM_LEFT=0 SIM_ERASED_FIELD=""
   rm -f "$SIM_P.unread"
   e="$(sim_point "$2" "$3")" || return 1
   sim_hung_err "reading the erased field" && return 1
   SIM_ERASED="$(jq -r '"\(.role // "") \"\((.value // "") | gsub("[^A-Za-z0-9 .,:;()/+_&?-]"; "") | .[0:40])\""' <<<"$e")"
-  if ! jq -e --argjson r "$1" '(.role // "") != "" and (.role // "") == ($r.role // "")
-    and (($r.label // "") == "" or ((.label // "") | ascii_downcase) == (($r.label // "") | ascii_downcase))' <<<"$e" >/dev/null 2>&1; then
+  if ! jq -e --argjson r "$1" --argjson strict "$strict" '(.role // "") != "" and (.role // "") == ($r.role // "")
+    and (if ($r.label // "") == "" then ($strict | not) or (((.frame.x // 0) + (.frame.w // 0) / 2) as $cx
+      | ((.frame.y // 0) + (.frame.h // 0) / 2) as $cy | ($r.frame // {}) as $f
+      | ($f.w // 0) > 0 and $cx >= $f.x and $cx <= ($f.x + $f.w) and $cy >= $f.y and $cy <= ($f.y + $f.h))
+      else ((.label // "") | ascii_downcase) == (($r.label // "") | ascii_downcase) end)' <<<"$e" >/dev/null 2>&1; then
     # A field holding text reads as an unlabelled run of that text (smoke round 2026-11-17: Bulk add's field holding
     # "f" read AXStaticText "f"): inside the field's recorded frame, and the start of what `keys` typed into it (deletes
     # take letters off the end), it is the field, with that many letters left. Other text there is not.

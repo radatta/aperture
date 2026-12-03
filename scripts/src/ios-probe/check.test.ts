@@ -420,6 +420,31 @@ describe('checkJob mirrors sim.sh', () => {
     expect(gone.ops.at(-1)!.note).toMatch(/^MISS: bar is at neither/);
   });
 
+  it('walks for keys too, and keeps the find’s frame for the calibration', async () => {
+    const page = DOCK();
+    const type = page.type;
+    page.type = async (t) => (await type(t), page.move('Capture log', 62)); // the 62 pt the AX frame read high
+    const r = await checkJob(page, job([tapBar, bar300, { op: 'keys', text: 'zz', in: 'bar' }]));
+    expect(r.ops.at(-1)).toMatchObject({ status: 'pass', note: 'bar re-found 60 pt lower, at (300,570)' });
+    expect(r.found!.bar!.frame).toEqual({ x: 25, y: 489, w: 346, h: 36 });
+  });
+
+  it('never walks off screen (sim_walk_field: 0 ≤ y < SIM_H)', async () => {
+    const page = fakePage([
+      { role: 'AXTextArea', label: 'Capture log', value: '', frame: { x: 25, y: 900, w: 346, h: 36 } },
+    ]);
+    const ys: number[] = [];
+    const read = page.read;
+    page.read = async (p) => (ys.push(p.y), read(p));
+    const backspace = page.backspace;
+    page.backspace = async (k) => (await backspace(k), page.move('Capture log', 300));
+    const find: IosOp = { op: 'find', label: 'Capture log', near: { x: 300, y: 920 }, radius: 10, as: 'bar' };
+    const r = await checkJob(page, job([find, { op: 'erase', n: 1, in: 'bar' }]));
+    expect(r.ops.at(-1)!.note).toMatch(/^MISS: /);
+    const walk = ys.slice(ys.lastIndexOf(918) + 1);
+    expect(walk).toEqual([950, 890, 860, 830]);
+  });
+
   it('warns FRAGILE on a hit within the calibration error of the frame edge', async () => {
     const page = fakePage([
       { role: 'AXCheckBox', label: 'Log', value: '1', frame: { x: 28, y: 446, w: 42, h: 28 } },

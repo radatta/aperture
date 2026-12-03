@@ -108,7 +108,13 @@ interface Found {
   at: Pt;
   modelled?: boolean;
   kbUp?: boolean;
+  // sim_walk_field's re-found spot: later reads use it, while `el.frame` stays the find's for the calibration.
+  moved?: { at: Pt; frame: Frame };
 }
+
+// sim_read_view: a record as its reads see it.
+const view = (r: Found): { at: Pt; frame: Frame } =>
+  r.moved ?? { at: r.at, frame: r.el.frame };
 
 const describe = (o: IosOp): string => {
   const w = o as IosOp & Where & { label?: string; as?: string; tab?: string; text?: string };
@@ -438,7 +444,7 @@ export async function checkJob(
           break;
         }
         // sim_op_expect: re-read at the found point; an empty read is enabled, with no label or value (sim_point).
-        const now = await page.read(rec.at);
+        const now = await page.read(view(rec).at);
         const got = now ?? {
           role: '',
           label: '',
@@ -453,12 +459,13 @@ export async function checkJob(
         else if ('enabled' in op && got.enabled !== op.enabled)
           await fail(`ENABLED: ${op.as} enabled ${got.enabled}, expected ${op.enabled}`);
         else add(i, op, 'pass', `${op.as} as expected`);
-        found.set(op.as, {
-          el: got,
-          at: rec.at,
-          modelled: rec.modelled !== false && !pageKeyboard,
-          kbUp,
-        }); // sim_op_expect stores the re-read under the same name
+        // sim_op_expect stores the re-read under the same name; a re-found field keeps its find's frame.
+        found.set(
+          op.as,
+          rec.moved
+            ? { ...rec, el: { ...got, frame: rec.el.frame }, moved: { at: rec.moved.at, frame: got.frame } }
+            : { el: got, at: rec.at, modelled: rec.modelled !== false && !pageKeyboard, kbUp },
+        );
         break;
       }
       case 'keys':
@@ -472,7 +479,7 @@ export async function checkJob(
         }
         // sim_typed_read / sim_erased_read: at the found point, then a second look at the frame's centre.
         const rec = found.get(op.in)!;
-        const fr = rec.el.frame;
+        const { at: recAt, frame: fr } = view(rec);
         const centre = { x: Math.floor(fr.x + fr.w / 2), y: Math.floor(fr.y + fr.h / 2) };
         const isField = (e: AxEl | null): e is AxEl =>
           !!e &&
@@ -482,20 +489,20 @@ export async function checkJob(
           op.op === 'keys'
             ? !!e && e.value.toLowerCase() === op.text
             : isField(e) && (e.value === '' || e.value === rec.el.value);
-        const first = await page.read(rec.at);
+        const first = await page.read(recAt);
         let now = holds(first) ? first : await page.read(centre);
-        let where = `${op.in} read back at (${rec.at.x},${rec.at.y})`;
+        let where = `${op.in} read back at (${recAt.x},${recAt.y})`;
         // sim_walk_field: neither look is the field (the dock moved), so the found point's column is walked, nearest
         // first, on screen only; the first read that is the field is kept, and later reads of the name use it.
-        if (!isField(first) && !isField(now))
+        if (!holds(now) && !isField(first) && !isField(now))
           for (const d of WALK_PT) {
-            const at = { x: rec.at.x, y: rec.at.y + d };
+            const at = { x: recAt.x, y: recAt.y + d };
             if (at.y < 0 || at.y >= VIEWPORT.h) continue;
             const e = await page.read(at);
             if (!isField(e)) continue;
             now = e;
             where = `${op.in} re-found ${Math.abs(d)} pt ${d > 0 ? 'lower' : 'higher'}, at (${at.x},${at.y})`;
-            found.set(op.in, { ...rec, at, el: { ...rec.el, frame: { ...fr, y: fr.y + d } } });
+            found.set(op.in, { ...rec, moved: { at, frame: { ...fr, y: fr.y + d } } });
             break;
           }
         if (holds(now)) add(i, op, 'pass', where);
