@@ -293,9 +293,10 @@ describe('the night Fuel card: pill, the partial ask and the check-in (T18, T19)
     await user.click(screen.getByRole('button', { name: 'Yes, it was a light day' }));
     await waitFor(() => expect(a.setFoodDay).toHaveBeenCalledWith(a.real.day, { partial: false }));
     // The answer unmounts the button pressed: focus moves on to the check-in, never to the page.
-    await waitFor(() =>
-      expect(document.activeElement?.contains(screen.getByText('Check-in'))).toBe(true),
-    );
+    await waitFor(() => {
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement?.contains(screen.getByText('Check-in'))).toBe(true);
+    });
     cleanup();
 
     const b = await night({ totals: { cal: 600, proteinG: 0, fatG: 0, carbsG: 0 } });

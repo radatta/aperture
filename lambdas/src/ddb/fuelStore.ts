@@ -157,9 +157,6 @@ export class DynamoFuelStore implements FuelStore {
       ),
     );
   }
-  async bodyAll(): Promise<BodyExport> {
-    return bodyExportOf(await this.doc.query(this.p(), sk.fuelDaysPrefix()));
-  }
   async foods(consistent?: boolean): Promise<Food[]> {
     return (await this.doc.query(this.p(), sk.fuelFoodPrefix(), { consistent })).map((i) =>
       toEntity<Food>(i),
