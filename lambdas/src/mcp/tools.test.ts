@@ -1093,6 +1093,18 @@ describe('mcp tools — backfill_tasks and the backfilled mark', () => {
     ]);
   });
 
+  it('a mixed batch answers each row its own outcome, in the order sent', async () => {
+    const { call, setup } = makeEnv();
+    const a = await setup.createTask({ title: 'a', estimateMin: 30 });
+    const b = await setup.createTask({ title: 'b', estimateMin: 30 });
+    await call('backfill_tasks', { tasks: [row(a.id)] });
+    const out = (await call('backfill_tasks', { tasks: [row(a.id), row(b.id)] })) as Row[];
+    expect(out).toEqual([
+      { id: a.id, outcome: 'skipped' },
+      { id: b.id, outcome: 'done' },
+    ]);
+  });
+
   it('backfill_tasks takes a note per row; the minutes rule stays in its description', async () => {
     const tool = TOOLS.find((t) => t.name === 'backfill_tasks')!;
     expect(tool.description).toMatch(/never guess/);

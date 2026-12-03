@@ -7,6 +7,9 @@
 // example / trace) and at least TRACE_STEP_MIN other step lines (a digit plus one of -> => → = : |). LeetCode's
 // starter comments (`:type`, `@param`, "Definition for …") never count. Known limit: three commented-out literal
 // assignments read as a trace. It is the only traced/untraced source (sittings.ts commentTrace).
+//
+// `get_sitting`'s code timeline has its own line rule (lambdas/src/mcp/codeTimeline.ts commentLines), on purpose
+// apart: there an unclosed block is comment to the end and a one-line docstring is comment; here neither is a block.
 
 export const TRACE_BLOCK_MIN_LINES = 3;
 export const TRACE_STEP_MIN = 2;

@@ -287,7 +287,8 @@ Its `codeTimeline` (`codeTimelineOf`) is how the code grew, never the code: one 
 timeline's clock (pauses out), each the minute's last snapshot — `chars`, `lines`, `codeLines` (neither blank, nor
 comment, and holding a letter or digit), `added`/`removed` (trimmed lines as a multiset, so a re-indent or a moved
 line is neither; null on the first row) — and `firstCodeMinute`, the first snapshot after the first to hold a new
-non-comment line (the first is the baseline: the starter or restored code). Comment is language-blind: `#` and `//`
+non-comment line (the first is the baseline: the starter or restored code; so is a snapshot in a new language, a
+switch loading its starter). Comment is language-blind: `#` and `//`
 lines, and `"""`, `'''` or `/*` blocks to their close, or to the end while still open. Past 120 minutes the rows
 thin to `bucketMin`-minute buckets (at most 120 rows, each a bucket's last snapshot). It is empty (`kept: false`,
 no rows, `firstCodeMinute` null) from `keptUntil` on — Start + 15 days, when the raw bulk expires (_Storage and

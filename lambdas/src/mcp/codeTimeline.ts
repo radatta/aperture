@@ -85,7 +85,10 @@ interface Snap {
   minute: number;
   lines: string[];
   chars: number;
+  lang: unknown; // LeetCode's language id, as the extension sends it
 }
+const langOf = (payload: unknown) =>
+  payload && typeof payload === 'object' ? (payload as { lang?: unknown }).lang : undefined;
 
 export function codeTimelineOf(
   s: Sitting,
@@ -107,15 +110,17 @@ export function codeTimelineOf(
       minute: msToMin(sittingActiveMsAt(s, e.at)),
       lines: splitLines(code),
       chars: code.length,
+      lang: langOf(e.payload),
     });
   }
   if (!snaps.length)
     return { kept: true, keptUntil, snapshots: 0, bucketMin: 1, firstCodeMinute: null, rows: [] };
 
   // The first snapshot is the baseline (the starter, or restored code): a code line counts once its trimmed text is
-  // on no line of the snapshot before it.
+  // on no line of the snapshot before it. A language switch loads a new starter, so that snapshot is a new baseline.
   let firstCodeMinute: number | null = null;
   for (let i = 1; i < snaps.length && firstCodeMinute === null; i++) {
+    if (snaps[i]!.lang !== snaps[i - 1]!.lang) continue;
     const prev = new Set(snaps[i - 1]!.lines.map((l) => l.trim()));
     const { lines } = snaps[i]!;
     const fresh = lines.map((l) => HAS_WORD.test(l) && !prev.has(l.trim()));

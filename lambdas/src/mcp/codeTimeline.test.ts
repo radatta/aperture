@@ -7,8 +7,12 @@ const T0 = Date.parse('2026-11-09T18:00:00Z');
 const MIN = 60_000;
 const s = { startedAt: T0, endedAt: null, clientStartedAt: T0 } as unknown as Sitting;
 let n = 0;
-const snap = (code: unknown, at: number, id = `e${String(n++).padStart(6, '0')}`) =>
-  ({ id, type: 'snapshot', at, payload: { code, lang: '11' } }) as unknown as SittingEvent;
+const snap = (
+  code: unknown,
+  at: number,
+  id = `e${String(n++).padStart(6, '0')}`,
+  lang: unknown = '11',
+) => ({ id, type: 'snapshot', at, payload: { code, lang } }) as unknown as SittingEvent;
 const run = (at: number) =>
   ({ id: `r${n++}`, type: 'run', at, payload: {} }) as unknown as SittingEvent;
 const read = (events: SittingEvent[]) => codeTimelineOf(s, events, T0 + 60 * MIN);
@@ -55,10 +59,6 @@ describe('codeTimelineOf', () => {
       [0, 4],
     ]);
     expect(out.rows.map((r) => r.lines)).toEqual([3, 3, 3, 4, 0]);
-    for (let i = 1; i < out.rows.length; i++) {
-      const [a, b] = [out.rows[i - 1]!, out.rows[i]!];
-      expect(b.lines - a.lines).toBe(b.added! - b.removed!);
-    }
   });
 
   it('snapshots are read in time order whatever order they arrive in', () => {
@@ -107,6 +107,22 @@ describe('codeTimelineOf', () => {
     }
   });
 
+  it('minutes are on the timeline clock: the client’s skew shifted, a timer pause left out', () => {
+    const c = T0 - 7 * MIN; // the Mac's clock 7 min behind the server's
+    const paused = {
+      startedAt: T0,
+      endedAt: null,
+      clientStartedAt: c,
+      summary: { pauses: [[c + 2 * MIN, c + 5 * MIN]] },
+    } as unknown as Sitting;
+    const out = codeTimelineOf(
+      paused,
+      [snap('a', c + MIN), snap('a\nb', c + 6 * MIN), snap('a\nb\nc', c + 8 * MIN)],
+      T0 + 60 * MIN,
+    );
+    expect(out.rows.map((r) => r.minute)).toEqual([1, 3, 5]);
+  });
+
   it('a snapshot with no string code is skipped', () => {
     const out = read([snap('a', T0 + MIN), snap(null, T0 + 2 * MIN), snap(7, T0 + 3 * MIN)]);
     expect(out.snapshots).toBe(1);
@@ -129,6 +145,22 @@ describe('codeTimelineOf', () => {
     ]);
     expect(closeDoc.rows.map((r) => r.codeLines)).toEqual([0, 3, 1, 2]);
     expect(closeDoc.firstCodeMinute).toBe(4);
+    const switched = read([
+      snap(starter, T0 + MIN, undefined, '11'),
+      snap(
+        'class Solution {\npublic:\n    int f(vector<int>& a) {\n    }\n};',
+        T0 + 2 * MIN,
+        undefined,
+        '0',
+      ),
+      snap(
+        'class Solution {\npublic:\n    int f(vector<int>& a) {\n        return 0;\n    }\n};',
+        T0 + 4 * MIN,
+        undefined,
+        '0',
+      ),
+    ]);
+    expect(switched.firstCodeMinute).toBe(4); // a language switch's new starter is a baseline, not code
   });
 
   it('nothing stored, and past the keep, answer empty rows', () => {

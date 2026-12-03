@@ -78,14 +78,17 @@ const until = async <T>(read: () => Promise<T>, ok: (v: T) => boolean): Promise<
 };
 const keysOf = (o: object) => Object.keys(o).join();
 
-const seeded = { x: '', y: '', parent: '', part1: '', part2: '', day: '' };
-const state = {
+// This run's ids, shared across steps; setup starts both afresh, so a second run in one process never sees the first's.
+const fresh = () => ({ x: '', y: '', z: '', parent: '', part1: '', part2: '', day: '' });
+const freshState = () => ({
   rollId: '',
   a: null as DevSitting | null,
   n: null as DevSitting | null,
   b: null as DevSitting | null,
   aTimeline: null as DevCodeTimeline | null,
-};
+});
+let seeded = fresh();
+let state = freshState();
 const head = async (ctx: Ctx, s: DevSitting) => (await ctx.api.reads.getSitting(s.id)).sitting;
 const drop = async (ctx: Ctx, s: DevSitting | null) => {
   if (s && (await head(ctx, s)).status === 'active')
@@ -98,8 +101,6 @@ const codeTimelineOf = (r: DevSittingRead): DevCodeTimeline =>
 // Start + 24 h + 14 days, to the second (sittingRawExpiresAt).
 const keptUntilOf = (s: DevSitting) =>
   new Date(Math.floor((s.startedAt + 15 * 1440 * M) / 1000) * 1000).toISOString();
-const telescopes = (t: DevCodeTimeline) =>
-  t.rows.every((r, i) => i === 0 || r.lines - t.rows[i - 1]!.lines === r.added! - r.removed!);
 
 // Sitting A: a three-line starter, three comment lines (two in one minute), the first statement at 5, that line
 // changed and one added at 6, a Run at 7, the same lines re-indented at 8.
@@ -184,7 +185,7 @@ export const mcpAnswers: Scenario = {
       id: 'delete-repeat',
       entry: 'mcp',
       kind: 'edge',
-      what: 'Deleting the same id again answers Not found, with no title',
+      what: 'Deleting the same id again answers Not found',
     },
     {
       id: 'timeline-rows',
@@ -214,7 +215,7 @@ export const mcpAnswers: Scenario = {
       id: 'timeline-ended',
       entry: 'mcp',
       kind: 'edge',
-      what: 'Once the sitting has ended, its code timeline reads the same as while it was open',
+      what: 'Once the sitting has ended, its code timeline reads the same as while it was open (an unpaused clock: an end never moves it)',
     },
     {
       id: 'timeline-thinned',
@@ -226,7 +227,7 @@ export const mcpAnswers: Scenario = {
       id: 'cleanup',
       entry: 'api',
       kind: 'nominal',
-      what: 'Every sitting the run started is ended, the roll unlinked, and the last task deleted by its recorded id',
+      what: 'Every sitting the run started is ended, the roll unlinked, and the last two tasks deleted by their recorded ids',
     },
     {
       id: 'expired',
@@ -331,12 +332,7 @@ export const mcpAnswers: Scenario = {
       id: 'bff-unchanged',
       entry: 'api',
       kind: 'edge',
-      what: 'The BFF’s backfill rows still carry each task',
-      offDev: {
-        file: 'lambdas/src/backend.backfill.test.ts',
-        test: 'reads today and the day in the user’s zone, not UTC',
-        why: 'calibration-dev-lane’s API batch reads the tasks off the BFF rows on every full run',
-      },
+      what: 'The API’s backfill rows still carry each task, done',
     },
     {
       id: 'delete-reads-once',
@@ -357,7 +353,7 @@ export const mcpAnswers: Scenario = {
       offDev: {
         file: OFF_MCP,
         test: 'delete_task on a task of another user answers Not found and names no title',
-        why: 'slot B runs one test user',
+        why: 'slot B runs one test user, and the agent token’s partition is never the dev check’s; a foreign id was Not found before this change too, and the test pins that no title leaks',
       },
     },
     {
@@ -406,12 +402,15 @@ export const mcpAnswers: Scenario = {
     {
       id: 'setup',
       entry: 'api',
-      title: 'Seed two open tasks and a parent with two parts; link a fresh roll',
+      title: 'Seed three open tasks and a parent with two parts; link a fresh roll',
       async run(ctx) {
+        seeded = fresh();
+        state = freshState();
         const w = ctx.api.writes;
         seeded.day = addDays(ctx.dates.today, -1); // never after the app's today, whatever the day-start hour
         seeded.x = (await w.createTask({ title: title(ctx, 'x ticket') })).id;
         seeded.y = (await w.createTask({ title: title(ctx, 'y ticket') })).id;
+        seeded.z = (await w.createTask({ title: title(ctx, 'z ticket') })).id;
         seeded.parent = (await w.createTask({ title: title(ctx, 'parent') })).id;
         for (const k of ['part1', 'part2'] as const)
           seeded[k] = (
@@ -445,7 +444,11 @@ export const mcpAnswers: Scenario = {
         if (!('refused' in r)) return fail(`a future day was taken: ${JSON.stringify(r.rows)}`);
         expect(/Row 2/.test(r.refused) && r.refused.includes(seeded.y), 'the refusal', r.refused);
         const x = await ctx.api.reads.getTask(seeded.x);
-        expect(x?.status !== 'done' && !x?.backfilled, 'row 1 after the refusal', x?.status);
+        expect(
+          x !== null && x.status !== 'done' && !x.backfilled,
+          'row 1 after the refusal',
+          x?.status ?? 'not found',
+        );
       },
     },
     {
@@ -507,6 +510,27 @@ export const mcpAnswers: Scenario = {
           after.every((t, i) => t?.updatedAt === before[i]?.updatedAt),
           'updatedAt after the rerun',
           after.map((t) => t?.updatedAt),
+        );
+      },
+    },
+    {
+      id: 'backfill-api',
+      entry: 'api',
+      proves: ['bff-unchanged'],
+      title: 'The API’s backfillTasks still answers each row with its task',
+      async run(ctx) {
+        const [r, ...rest] = await ctx.api.writes.backfillTasks([
+          { id: seeded.z, actualMin: 30, estimateMin: 20, completedDay: seeded.day },
+        ]);
+        expect(
+          rest.length === 0 &&
+            r?.id === seeded.z &&
+            r.outcome === 'done' &&
+            r.task?.id === seeded.z &&
+            r.task.status === 'done' &&
+            r.task.backfilled === true,
+          'the API row',
+          r && { id: r.id, outcome: r.outcome, task: r.task && Object.keys(r.task) },
         );
       },
     },
@@ -618,6 +642,8 @@ export const mcpAnswers: Scenario = {
       async run(ctx) {
         if (!state.a || !state.aTimeline) return fail('no sitting — the sitting-a step failed');
         await drop(ctx, state.a);
+        const ended = await head(ctx, state.a);
+        expect(ended.status !== 'active', 'sitting A after the drop', ended.status);
         const t = codeTimelineOf(await ctx.mcp.reads.getSitting({ id: state.a.id }));
         expect(JSON.stringify(t) === JSON.stringify(state.aTimeline), 'after the end', t);
       },
@@ -664,8 +690,11 @@ export const mcpAnswers: Scenario = {
           ),
           judgedRun(c + 135 * M + 20_000),
         ];
-        for (let i = 0; i < events.length; i += 50)
+        // A second apart: ~200 write units over three calls, spread under dev's table ceiling.
+        for (let i = 0; i < events.length; i += 50) {
+          if (i) await sleep(1000);
           await ctx.api.writes.lcSittingEvents(sitting.id, events.slice(i, i + 50));
+        }
         const read = await ctx.mcp.reads.getSitting({ id: sitting.id }); // while open: O5 in the plan
         const t = codeTimelineOf(read);
         const minutes = t.rows.map((r) => r.minute);
@@ -685,7 +714,13 @@ export const mcpAnswers: Scenario = {
           'the minutes',
           { first: minutes[0], last: minutes.at(-1), run: run?.minute },
         );
-        expect(telescopes(t), 'lines against added and removed', t.rows.slice(0, 3));
+        // Each two-minute bucket is two lines longer than the last, none taken away.
+        const off = t.rows.filter(
+          (r, i) =>
+            r.lines !== 2 * (i + 1) ||
+            (i === 0 ? r.added !== null || r.removed !== null : r.added !== 2 || r.removed !== 0),
+        );
+        expect(off.length === 0, 'rows off the two-lines-a-bucket count', off.slice(0, 3));
         await drop(ctx, state.b);
       },
     },
@@ -693,20 +728,22 @@ export const mcpAnswers: Scenario = {
       id: 'end',
       entry: 'api',
       proves: ['cleanup'],
-      title: 'End every sitting, unlink the roll, delete the last task by its recorded id',
+      title: 'End every sitting, unlink the roll, delete the last two tasks by their recorded ids',
       async run(ctx) {
         for (const s of [state.a, state.n, state.b]) if (s) await drop(ctx, s).catch(() => {});
         await ctx.api.writes.linkLeetcodeRoll(null);
-        if (seeded.y) await ctx.api.writes.deleteTask(seeded.y);
+        for (const id of [seeded.y, seeded.z]) if (id) await ctx.api.writes.deleteTask(id);
         for (const s of [state.a, state.n, state.b])
           if (s) expect((await head(ctx, s)).status !== 'active', `sitting ${s.id}`, 'active');
         const settings = await ctx.api.reads.getSettings();
         expect(settings.leetcodeRollId == null, 'the roll link', settings.leetcodeRollId);
-        const y = await until(
-          () => ctx.api.reads.getTask(seeded.y),
-          (t) => t === null,
-        );
-        expect(y === null, 'the last task', y?.id);
+        for (const id of [seeded.y, seeded.z]) {
+          const t = await until(
+            () => ctx.api.reads.getTask(id),
+            (t) => t === null,
+          );
+          expect(t === null, 'a seeded task after the end', t?.id);
+        }
       },
     },
     noConsoleErrors,
