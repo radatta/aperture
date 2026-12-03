@@ -12,9 +12,10 @@ export function PartialAsk({ onAnswer }: { onAnswer: (partial: boolean) => Promi
   const [failed, setFailed] = useState<boolean | null>(null);
   const answer = async (partial: boolean) => {
     setBusy(true);
-    setFailed(null);
+    // The error (and its focused Retry) stays mounted while a retry is in flight.
     try {
       await onAnswer(partial);
+      setFailed(null);
     } catch {
       setFailed(partial);
     } finally {
@@ -45,7 +46,9 @@ export function PartialAsk({ onAnswer }: { onAnswer: (partial: boolean) => Promi
         </Button>
       </div>
       {failed !== null && (
-        <LoadError onRetry={() => void answer(failed)}>Couldn’t save that answer.</LoadError>
+        <LoadError onRetry={() => !busy && void answer(failed)}>
+          Couldn’t save that answer.
+        </LoadError>
       )}
     </div>
   );
