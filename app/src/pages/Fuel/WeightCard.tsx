@@ -113,7 +113,7 @@ export function WeightCard({
         points={weight.points.map((p) => ({ day: p.day, value: p.kg }))}
         line={trendLine}
         fmt={fmtKg}
-        empty="No weigh-ins yet"
+        empty="No weigh-ins in this range"
         label={
           weight.latest
             ? `Weight, ${weight.points.length} weigh-ins since ${fmtMonthShortDay(weight.from)}; trend ${fmtKg(weight.trend!)}`
@@ -190,11 +190,7 @@ export function WeightCard({
         <Text as="h3" size="sm" tone="muted" ref={list} tabIndex={-1}>
           Recent
         </Text>
-        {recent.length === 0 ? (
-          <Text size="sm" tone="muted">
-            None in this range.
-          </Text>
-        ) : (
+        {recent.length > 0 && (
           <ul className="flex flex-col">
             {recent.map((p) => (
               <li key={p.day} className="flex items-center justify-between gap-2">

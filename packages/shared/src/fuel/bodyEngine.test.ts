@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TIME_ZONE } from '../dates';
 import { fluxSetError } from '../flux/history';
 import type { FluxSet } from '../types';
@@ -104,5 +104,38 @@ describe('body engine — contract on the memory store', () => {
     const back = await api.setWeighIn('2026-08-20', { kg: 75 });
     expect(back.replaced).toBeNull();
     expect(tables.weighIns).toEqual([expect.objectContaining({ kg: 75, deletedAt: null })]);
+  });
+});
+
+// The summary's weigh-in reads: one when the range touches the prompt's two weeks, two disjoint ones when it
+// ends far back, so a read never spans from an old range to today.
+describe('body engine — summary weigh-in reads', () => {
+  it('reads [from, to] and the prompt window apart when `to` is far back', async () => {
+    const clock = Date.parse('2026-08-20T20:00:00Z');
+    const store = new MemoryBodyStore(() => emptyBodyTables());
+    const spy = vi.spyOn(store, 'weighIns');
+    const engine = new BodyEngine({
+      store,
+      now: () => clock,
+      newId: createUlid(() => clock),
+      userId: 'u',
+      timeZone: USER_TIME_ZONE,
+      dayStartHour: async () => 4,
+      strong: () => false,
+      wrote: () => {},
+      view: async (day: string) => ({ day }),
+      activityNote: async () => '',
+      fuelDays: async () => [],
+      fluxSets: async () => [],
+      fluxGoal: async () => null,
+    });
+    await engine.getBodySummary({ days: 7, to: '2026-06-20' });
+    expect(spy.mock.calls.map((c) => [c[0], c[1]])).toEqual([
+      ['2026-06-14', '2026-06-20'],
+      ['2026-08-07', '2026-08-20'],
+    ]);
+    spy.mockClear();
+    await engine.getBodySummary({ days: 7, to: '2026-08-06' }); // ends the day before the window: one read
+    expect(spy.mock.calls.map((c) => [c[0], c[1]])).toEqual([['2026-07-31', '2026-08-20']]);
   });
 });

@@ -3,6 +3,7 @@ import {
   ACTIVITY_INTENSITIES,
   ACTIVITY_KINDS,
   BODY_LIMITS,
+  NECK_PAIN_MAX,
   CHECKIN_FIELDS,
   STOMACH_FEELS,
 } from '@aperture/shared';
@@ -88,7 +89,7 @@ export const BODY_TOOLS: Tool[] = [
     name: 'log_checkin',
     description: [
       "Sets fields of the day's check-in: sleep last night, sleep quality, energy, neck pain, stomach, mood, a note.",
-      'Only the fields given change; null clears one, and a check-in left with nothing reads as none. Scales: sleepQuality, energy and mood 1–5 (5 best), neckPain 0–10 (0 none).',
+      `Only the fields given change; null clears one, and a check-in left with nothing reads as none. Scales: sleepQuality, energy and mood 1–5 (5 best), neckPain 0–${NECK_PAIN_MAX} (0 none).`,
       WRITE,
       RULES,
     ].join(' '),
@@ -105,7 +106,7 @@ export const BODY_TOOLS: Tool[] = [
         }),
         sleepQuality: scale(1, 5, '1–5'),
         energy: scale(1, 5, '1–5'),
-        neckPain: scale(0, 10, '0–10, 0 is none'),
+        neckPain: scale(0, NECK_PAIN_MAX, `0–${NECK_PAIN_MAX}, 0 is none`),
         stomach: nullable({ type: 'string', enum: STOMACH_FEELS }),
         mood: scale(1, 5, '1–5'),
         note: { type: 'string', description: `at most ${BODY_LIMITS.note} characters` },
