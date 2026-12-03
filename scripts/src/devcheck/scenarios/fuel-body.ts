@@ -17,7 +17,8 @@ interface Shared {
 }
 const SHARED_SRC = new URL('../../../../packages/shared/src/', import.meta.url);
 let sharedP: Promise<Shared> | undefined;
-const shared = (): Promise<Shared> =>
+export const SHARED_BODY_NAMES = ['addDays', 'ulid'] as const;
+export const shared = (): Promise<Shared> =>
   (sharedP ??= Promise.all(
     ['dates.ts', 'ulid.ts'].map((f) => import(new URL(f, SHARED_SRC).href) as Promise<object>),
   ).then((mods) => Object.assign({}, ...mods) as Shared));
