@@ -159,7 +159,16 @@ describe('parseQueue', () => {
 
   it('retroDueAt: an ISO time to the second, absent or null reads null, anything else one problem and null', () => {
     const read = (retroDueAt: unknown) =>
-      parseQueue(JSON.stringify({ v: 1, updatedAt: '2026-11-08T06:00:00Z', retroDueAt, plan: [] }));
+      parseQueue(
+        JSON.stringify({
+          v: 1,
+          updatedAt: '2026-11-08T06:00:00Z',
+          retroDueAt,
+          planAt: '2026-11-08T07:00:00Z',
+          planNotes: ['keep me'],
+          plan: [{ what: 'a step', kind: 'dev' }],
+        }),
+      );
     expect(read('2026-11-10T06:00:00Z').data!.retroDueAt).toBe(Date.parse('2026-11-10T06:00:00Z'));
     expect(read('2026-11-10T06:00:00Z').status).toBe('ok');
     for (const v of [undefined, null]) {
@@ -171,7 +180,10 @@ describe('parseQueue', () => {
       expect(q.status).toBe('bad');
       expect(q.problems).toEqual([RETRO_BAD]);
       expect(q.data!.retroDueAt).toBeNull();
-      expect(q.data!.plan).toEqual([]); // the rest of the file still reads
+      // the rest of the file still reads
+      expect(q.data!.plan.map((x) => x.what)).toEqual(['a step']);
+      expect(q.data!.planNotes).toEqual(['keep me']);
+      expect(q.data!.planAt).toBe(Date.parse('2026-11-08T07:00:00Z'));
     }
   });
   it('the example and the fixture queue carry a retroDueAt that parses', () => {

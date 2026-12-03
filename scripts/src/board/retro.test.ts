@@ -19,11 +19,15 @@ import {
   usage,
   type Inputs,
   type Section,
+  MIN_RANK_H,
+  phaseOf,
+  relDir,
 } from './retro.ts';
 import { EXPECT, S, U, fixtureInputs } from './retro-fixture.ts';
 import { planAt } from './tower/queue.ts';
 
 const H = 3600e3;
+const DAY = 24 * H;
 const nums = (s: Section) => s.rows.map((r) => r[1]);
 const row = (s: Section, what: string) => s.rows.find((r) => r[0].includes(what))?.[1];
 const hours = (x: string) => Number(/([\d.]+) h/.exec(x)![1]);
@@ -113,11 +117,37 @@ describe('T3 jobs by class', () => {
   it('none → unknown', () => {
     expect(jobs({ ...fixtureInputs(), events: [] }).unknown).toMatch(/no job events/);
   });
+  it('an empty class, a guard run and a load test are not jobs', () => {
+    const base = { v: 1, t: new Date(S + H).toISOString(), kind: 'job', wallSec: 9, exit: 0 };
+    const out = jobs({
+      ...fixtureInputs(),
+      events: [
+        { ...base, class: '' },
+        { ...base, class: 'test', guard: true },
+        { ...base, class: 'test', loadTest: true },
+      ],
+    });
+    expect(out.unknown).toMatch(/no job events/);
+  });
+  it('relDir: a worktree and the main checkout drop their prefix; the root is .', () => {
+    expect(relDir('/workspace/.claude/worktrees/lane-a/scripts')).toBe('scripts');
+    expect(relDir('/workspace/app')).toBe('app');
+    expect(relDir('/workspace')).toBe('.');
+    expect(relDir('/workspace/.claude/worktrees/lane-a')).toBe('.');
+  });
 });
 
 describe('T3b heavy slots', () => {
   it('barriers() over the window', () => {
     expect(nums(heavySlots(fixtureInputs()))).toEqual(EXPECT.heavy);
+  });
+  it('no events in the window → unknown, not zero blocks', () => {
+    const s = heavySlots({
+      ...fixtureInputs(),
+      events: [{ kind: 'lease', t: new Date(S - H).toISOString() }],
+    });
+    expect(s.unknown).toMatch(/no events/);
+    expect(s.rows).toEqual([]);
   });
 });
 
@@ -152,7 +182,7 @@ describe('T5 dev slots', () => {
   it('the four buckets of each slot add up to the window', () => {
     for (const slot of ['dev', 'devb']) {
       const parts = row(s, slot)!.split(' · ').map(hours);
-      expect(parts.reduce((a, b) => a + b, 0)).toBeCloseTo(24, 0);
+      expect(Math.abs(parts.reduce((a, b) => a + b, 0) - 24)).toBeLessThanOrEqual(0.2);
     }
   });
   it('overlapping holds are never summed past the window', () => {
@@ -180,6 +210,77 @@ describe('T5 dev slots', () => {
     expect(row(devSlots({ ...i, events: many }), 'dev')).toMatch(
       /^busy 24 h · idle, a lane waiting 0 h/,
     );
+  });
+});
+
+describe('T5b dev-lock edges', () => {
+  const i = fixtureInputs();
+  const ev = (hr: number, x: Record<string, unknown>) => ({
+    v: 1,
+    t: new Date(S + hr * H).toISOString(),
+    kind: 'devlock',
+    name: null,
+    ...x,
+  });
+  const take = (hr: number, branch: string, x: Record<string, unknown> = {}) =>
+    ev(hr, {
+      action: 'acquired',
+      branch,
+      slot: 'dev',
+      takenAt: new Date(S + hr * H).toISOString(),
+      waitSec: 0,
+      ...x,
+    });
+  const rel = (hr: number, branch: string) =>
+    ev(hr, { action: 'released', branch, slot: 'dev', heldSec: 3600 });
+  const dev = (events: unknown[]) => devSlots({ ...i, phases: [], events });
+  it('a renewed hold with no release runs to the next take of its slot, not one TTL', () => {
+    const s = dev([take(1, 'a'), take(5, 'b'), rel(6, 'b')]);
+    expect(row(s, 'dev')).toMatch(/^busy 5 h /);
+    expect(row(s, 'no release')).toMatch(/^1 /);
+  });
+  it('a hold still open at the end of the window runs to the window end', () => {
+    expect(row(dev([take(20, 'a')]), 'dev')).toMatch(/^busy 4 h /);
+  });
+  it('the same branch taking the slot again with no release: the first hold ends at that take', () => {
+    const s = dev([take(1, 'a'), take(3, 'a'), rel(4, 'a')]);
+    expect(row(s, 'dev')).toMatch(/^busy 3 h /);
+  });
+  it('an open wait counts to one OPEN_WAIT_MS past its last row; a wait-end keeps it alive', () => {
+    const s = dev([
+      ev(10, { action: 'wait-start', branch: 'w' }),
+      ev(10.5, { action: 'wait-end', branch: 'w', slot: 'dev' }),
+      ev(11, { action: 'wait-end', branch: 'w', slot: 'dev' }),
+    ]);
+    expect(row(s, 'waiting for a slot')).toBe('2 lane-h over 1 wait (1 with no take)');
+  });
+  it('a wait abandoned past OPEN_WAIT_MS closes there, and a later wait-start opens a new one', () => {
+    const s = dev([
+      ev(1, { action: 'wait-start', branch: 'w' }),
+      ev(5, { action: 'wait-start', branch: 'w' }),
+    ]);
+    expect(row(s, 'waiting for a slot')).toBe('2 lane-h over 2 waits (2 with no take)');
+  });
+  it('a wait that ends in a take counts once, from waitFrom when it is there', () => {
+    const s = dev([
+      ev(1, { action: 'wait-start', branch: 'a' }),
+      take(3, 'a', { waitSec: 9000, waitFrom: new Date(S + H).toISOString() }),
+    ]);
+    expect(row(s, 'waiting for a slot')).toBe('2 lane-h over 1 wait');
+  });
+  it('rows from the padding days count only where they touch the window', () => {
+    const b = S - 10 * H;
+    const s = dev([
+      {
+        ...take(0, 'old', { waitSec: 600 }),
+        t: new Date(b).toISOString(),
+        takenAt: new Date(b).toISOString(),
+      },
+      { ...rel(0, 'old'), t: new Date(b + H).toISOString() },
+    ]);
+    expect(row(s, 'waiting for a slot')).toBe('0 lane-h over 0 waits');
+    expect(s.unknown).toMatch(/no devlock events touch/);
+    expect(row(s, 'no release')).toBeUndefined();
   });
 });
 
@@ -247,6 +348,23 @@ describe('T8 report tables', () => {
   it('no table', () => {
     expect(parseReportTable('# nothing').skipped).toEqual({ 'no estimate table': 1 });
   });
+  it('a count in the actual cell is not minutes', () => {
+    const t = parseReportTable(
+      '| Step | Estimate | Actual |\n|---|---|---|\n| Dev | 20 | 4 runs, 3–7 min each |\n| Local | 10 | 2 captures |\n| Gate | 10 | 12 min |\n| Plan | 30 | 25 (two passes) |\n',
+    );
+    expect(t.rows.map((r) => [r.step, r.actual])).toEqual([
+      ['Gate', 12],
+      ['Plan', 25],
+    ]);
+    expect(t.skipped).toEqual({ 'actual not a number': 2 });
+  });
+  it('a phase column wins; without one a PR step naming gate:ci is pr', () => {
+    expect(phaseOf('8 ready, scan, push, gate:ci, open-pr')).toBe('pr');
+    const t = parseReportTable(
+      '| Step | Phase | Estimate | Actual |\n|---|---|---|---|\n| 3 fixes and gate | review | 20 | 25 |\n| odd | ? | 5 | 5 |\n',
+    );
+    expect(t.rows.map((r) => r.phase)).toEqual(['review', 'other']);
+  });
 });
 
 describe('T9 usage', () => {
@@ -256,6 +374,11 @@ describe('T9 usage', () => {
   });
   it('no meter files → unknown', () => {
     expect(usage({ ...i, meter: null }).unknown).toMatch(/no meter/);
+  });
+  it('meter files with no reading inside the window → unknown, not 0%', () => {
+    const u = usage({ ...i, meter: i.meter!.filter((m) => m.ts < S || m.ts >= U) });
+    expect(u.unknown).toMatch(/no fresh meter reading/);
+    expect(u.line).toBeNull();
   });
 });
 
@@ -268,13 +391,56 @@ describe('T10 the summary', () => {
     const due = /"retroDueAt": "([^"]+)"/.exec(r.summary.at(-1)!)![1]!;
     expect(due).toBe('2026-01-13T00:00:00Z');
     expect(planAt(due)).toBe(U + 48 * H);
+    expect(r.summary[0]).toMatch(/ · samples 1% covered · \/x\/retro-2026-01-10\.md$/);
+    expect(r.summary.slice(1, 4)).toEqual([
+      '#1 waiting on the maintainer 3 lane-h (PR open → merged, gh)',
+      '#2 usage at or over the hard line 3 wall-h (meter)',
+      '#3 dev-slot waits 2.5 lane-h over 3 waits (devlock events, 1 with no take)',
+    ]);
+    expect(r.summary.slice(4, 6)).toEqual([
+      'CPU 1.4 core-h, top claude 55%',
+      'usage 10% in 1 d = 10%/day vs an even 14.3%/day; lanes planned 2.5%',
+    ]);
   });
-  it('ranks by hours, not by how many', () => {
+  it("the next retro is 48 h after the run's clock, or the window's end if that is later", () => {
+    const due = (now?: number) => retro(i, '/x', now).summary.at(-1);
+    expect(due(U + 5 * DAY)).toBe(
+      `next retro: "retroDueAt": "${new Date(U + 7 * DAY).toISOString().replace('.000', '')}"`,
+    );
+    expect(due(S)).toBe('next retro: "retroDueAt": "2026-01-13T00:00:00Z"');
+    expect(retro(i, '/x', U + 5 * DAY).report).toBe(retro(i, '/x').report);
+  });
+  it('ranks by hours, not by how many: without the dev waits, heavy (3 blocks, 1.5 h) is third', () => {
     const one: Inputs = {
       ...i,
-      events: i.events.filter((e) => (e as { kind: string }).kind !== 'lease'),
+      events: i.events.filter((e) => (e as { kind: string }).kind !== 'devlock'),
     };
-    expect(retro(one, '/x').top.map((t) => t.key)).toEqual(['you', 'usage', 'dev']);
+    expect(retro(one, '/x').top.map((t) => t.key)).toEqual(['you', 'usage', 'heavy']);
+  });
+  it(`a candidate under ${MIN_RANK_H} h never ranks; all of them under says none`, () => {
+    const only = (hs: number[]): Inputs => ({
+      ...i,
+      samples: [],
+      pace: [],
+      phases: [],
+      prs: null,
+      reports: [],
+      meter: null,
+      events: hs.map((x, k) => ({
+        v: 1,
+        t: new Date(S + H).toISOString(),
+        kind: 'lease',
+        lease: 'heavy',
+        class: 'test',
+        action: 'waited',
+        name: `l${k}`,
+        waitedSec: Math.round(x * 3600),
+      })),
+    });
+    const r = retro(only([0.04]), '/x');
+    expect(r.top).toEqual([]);
+    expect(r.summary[1]).toBe('no constraint measured above zero');
+    expect(retro(only([0.06]), '/x').top.map((t) => t.key)).toEqual(['heavy']);
   });
   it('none above zero says so, and an unknown section gets its line', () => {
     const empty: Inputs = {
@@ -310,10 +476,8 @@ describe('T11 the whole fixture', () => {
   });
   it('the report carries every expected number', () => {
     const { report } = retro(fixtureInputs(), '/x');
-    for (const v of Object.values(EXPECT)
-      .flat()
-      .filter((x) => !['you', 'usage', 'heavy'].includes(x)))
-      expect(report).toContain(v);
+    for (const [k, l] of Object.entries(EXPECT))
+      if (k !== 'top') for (const v of l) expect(report).toContain(`| ${v} |`);
     expect(report).toContain('- samples: 1');
     expect(report).toMatch(/## Not measured/);
   });
