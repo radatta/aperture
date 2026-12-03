@@ -123,7 +123,7 @@ export function ruleSummary(rule: RecurrenceRule): string {
 }
 
 // A day for a row's text: "Dec 20", with the year when it isn't today's.
-const shortDay = (key: string, today: string): string =>
+export const shortDay = (key: string, today: string): string =>
   `${fmtMonthShortDay(key)}${key.slice(0, 4) === today.slice(0, 4) ? '' : `, ${key.slice(0, 4)}`}`;
 
 // The series row's one line: the rule, then the cadence's due offset (and time, D8) and end when set

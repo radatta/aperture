@@ -195,8 +195,12 @@ steps are slow-tier (`slowPaths`: the shared rule, the form, the labels, MCP's t
 default day (16px, 440 and 390), day 20's and day 31's Next lines and rows (after a reload too), Cancel,
 today's occurrence once and its editor label, `create_series` and its refusals, and on the Lambda, API
 series anchored in the past read on past days — the latest 30-day month's 30th, February's last day, a
-20th due the 21st. `bff-shapes` proves the RPC boundary's monthly shapes. Off dev: a leap February, `until`,
-an unknown kind, another user's id and a refused form save.
+20th due the 21st, a 19th outside a series' anchor and `until`; it refuses to run those reads while the test
+user has an active series it didn't make (`getDay` would spawn that one's copies too). `bff-shapes` proves
+the RPC boundary's monthly shapes. Off dev: a leap February, an unknown kind, another user's id and a refused
+form save. `slowPaths` leaves out the Lambda's spawn (`backend.ts`) and the sweep (`machines.ts`), as most
+slow scenarios do: a branch that changes only those defers the past-day rows, covered off dev by the
+contract case "a monthly series spawns on its day, or the last day of a shorter month" through `handleRpc`.
 
 Cleanup by recorded id, as every scenario: a series is ledgered from its create response (the browser's
 `upsertSeries`, `recorder.ts`; the API's; MCP's `create_series`) with the `series` ledger kind, and

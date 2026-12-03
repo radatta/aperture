@@ -20,7 +20,7 @@ import { useDeactivateSeries, useSeries, useUpsertSeries } from '../../data/hook
 import { useDisclosure } from '../../lib/useDisclosure';
 import { useSettings } from '../../data/hooks/useSettings';
 import { CategoryTag } from './CategoryTag';
-import { seriesSummary } from './taskMath';
+import { seriesSummary, shortDay } from './taskMath';
 
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 type Kind = RecurrenceRule['kind'];
@@ -148,7 +148,8 @@ function SeriesForm() {
         categoryId: categoryId || null,
         defaultEstimateMin: estimate === '' ? null : Number(estimate),
         rule: buildRule(),
-        anchorDate: today,
+        // the day at Save, not at the last render: a form left open across the day start anchors on the new day
+        anchorDate: todayKey(settings?.dayStartHour ?? 4),
         dueOffsetDays: dueOffset === '' ? null : Number(dueOffset),
         dueTime: dueOffset === '' ? null : dueTime || null,
         until: until || null,
@@ -210,7 +211,7 @@ function SeriesForm() {
               { value: 'everyN', label: 'Every N days' },
               { value: 'monthly', label: 'Monthly (pick a day)' },
             ]}
-            className="w-44"
+            className="w-52"
           />
           {kind === 'monthly' && (
             <Select
@@ -287,7 +288,7 @@ function SeriesForm() {
           <Text size="xs" tone="muted">
             {nextDays.length
               ? `Next: ${nextDays.map(fmtMonthShortDay).join(', ')}`
-              : `No occurrence on or before ${fmtMonthShortDay(until)}`}
+              : `No occurrence on or before ${shortDay(until, today)}`}
             {Number(monthDayValue) >= 29 && ' · Shorter months use their last day.'}
           </Text>
         )}

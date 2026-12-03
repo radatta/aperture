@@ -194,6 +194,15 @@ describe('RecurringSection — monthly (D9)', () => {
     );
   });
 
+  it('an until in the next year with no day before it names that year', async () => {
+    pinClock(new Date(2026, 11, 30, 12));
+    const { user } = await openForm();
+    await user.selectOptions(screen.getByLabelText('Repeats'), 'monthly');
+    await user.selectOptions(screen.getByLabelText('Day of month'), '5');
+    await user.type(screen.getByLabelText('Until'), '2027-01-03');
+    expect(nextLine()).toBe('No occurrence on or before Jan 3, 2027');
+  });
+
   it('cancel keeps the monthly pick; a refused monthly save keeps the draft', async () => {
     pinClock(new Date(2026, 11, 2, 12));
     const api = stub();

@@ -9,9 +9,10 @@
 // latest 19th and 20th. Those reads leave occurrences on up to six past days until the teardown deletes them,
 // as recurring.ts's time-sweep leaves yesterday's. No series here is timed, so no calendar event is written.
 //
-// Every "today" is the app's day — todayKey(dayStartHour), not the calendar's — read in `smoke`, as
-// recurring.ts does. Only `smoke` and the teardown run on every full run; the rest is slow-tier (slowPaths).
-import type { DevSeries } from '../api';
+// Every "today" is the app's day — todayKey(dayStartHour), not the calendar's — recomputed per step from the
+// day start `smoke` reads (a run can cross it). Reads are eventual, so a check of a fresh write asks again
+// (`settled`) before it fails. Only `smoke` and the teardown run on every full run; the rest is slow-tier (slowPaths).
+import type { DevSeries, DevTask } from '../api';
 import { laDay, noConsoleErrors, type Ctx, type Scenario } from '../scenario';
 
 const name = (ctx: Ctx, what: string) => `devcheck-monthly ${ctx.nonce} ${what}`;
@@ -76,7 +77,9 @@ function probeDays(today: string) {
 }
 
 // Steps share what earlier ones made; a deferred step never sets its own, so the teardown filters.
+let dayStartHour = 4;
 let appToday: string;
+const appDay = () => laDay(new Date(Date.now() - dayStartHour * 3_600_000));
 let smokeSeries: DevSeries | undefined;
 let day20: DevSeries | undefined; // the form's day-20 series
 let day31: DevSeries | undefined; // the form's day-31 series
@@ -84,14 +87,26 @@ let todays: DevSeries | undefined; // the form's series left on its default day 
 let viaMcp: DevSeries | undefined;
 let api31: DevSeries | undefined; // the API's day-31 series, anchored before the probe days
 let api20: DevSeries | undefined; // the API's day-20 series, due the next day
+let apiUntil: DevSeries | undefined; // day 19, ended the day before the probed 19th
+let apiAnchor: DevSeries | undefined; // day 19, anchored the day after the probed 19th
 
 const lastCreated = (ctx: Ctx, what: string): string => {
   const id = ctx.createdIds().at(-1);
   if (!id) throw new Error(`${what}: the create response never reached the ledger`);
   return id;
 };
+// Ask `read` again, up to 10 × 500 ms, until `ok`; the last answer either way.
+async function settled<T>(read: () => Promise<T>, ok: (x: T) => boolean): Promise<T> {
+  let got = await read();
+  for (let i = 0; i < 9 && !ok(got); i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    got = await read();
+  }
+  return got;
+}
 async function seriesOnServer(ctx: Ctx, id: string): Promise<DevSeries> {
-  const s = (await ctx.api.reads.listSeries()).find((x) => x.id === id);
+  const find = async () => (await ctx.api.reads.listSeries()).find((x) => x.id === id);
+  const s = await settled(find, (x) => !!x);
   if (!s) throw new Error(`series ${id} is not on the server`);
   return s;
 }
@@ -224,19 +239,14 @@ export const recurringMonthly: Scenario = {
       offDev: {
         file: 'packages/shared/src/recurrence.test.ts',
         test: 'monthly day 29 and 30 in February: the last day, leap or not',
-        why: 'the next leap February is 2028; dev can only read past days, and lambda-feb proves the same branch on the latest February',
+        why: 'same path as lambda-feb (proven on dev): day 29 in a leap February is a plain day match, and 30 or 31 take the tomorrow-is-the-1st branch lambda-feb runs; the leap year changes only which day that is, which the test pins for 2027 and 2028',
       },
     },
     {
       id: 'until',
       entry: 'api',
       kind: 'edge',
-      what: 'A monthly series spawns nothing before its anchor or after its until',
-      offDev: {
-        file: 'packages/shared/src/recurrence.test.ts',
-        test: 'monthly starts at the anchor and stops after until',
-        why: 'same path as lambda-30th (proven on dev): the anchor and until guards run before the monthly branch for every kind',
-      },
+      what: 'A monthly series spawns nothing after its until, nor before its anchor: a day-19 series ending the 18th, and one starting the 20th, have no copy on the 19th',
     },
     {
       id: 'unknown-kind',
@@ -279,8 +289,8 @@ export const recurringMonthly: Scenario = {
       proves: ['api-smoke'],
       title: 'Read the app’s day boundary; a monthly day-20 series saves and reads back',
       async run(ctx) {
-        const { dayStartHour } = await ctx.api.reads.getSettings();
-        appToday = laDay(new Date(Date.now() - dayStartHour * 3_600_000));
+        ({ dayStartHour } = await ctx.api.reads.getSettings());
+        appToday = appDay();
         ctx.log(
           `app today ${appToday} (calendar ${ctx.dates.today}, day starts ${dayStartHour}:00)`,
         );
@@ -288,8 +298,9 @@ export const recurringMonthly: Scenario = {
           { title: name(ctx, 'smoke'), rule: { kind: 'monthly', day: 20 } },
           appToday,
         );
-        if (!sameRule(await seriesOnServer(ctx, smokeSeries.id), 20))
-          throw new Error(`the rule read back as ${JSON.stringify(smokeSeries.rule)}`);
+        const read = await seriesOnServer(ctx, smokeSeries.id);
+        if (!sameRule(read, 20))
+          throw new Error(`the rule read back as ${JSON.stringify(read.rule)}`);
       },
     },
     {
@@ -300,6 +311,7 @@ export const recurringMonthly: Scenario = {
       title:
         'Monthly picked: today’s day in the select before any pick; 16px; no overflow at 440 or 390',
       async run(ctx) {
+        appToday = appDay();
         await openMonthly(ctx);
         const today = Number(appToday.slice(8, 10));
         const value = await daySelect(ctx).inputValue();
@@ -333,6 +345,7 @@ export const recurringMonthly: Scenario = {
       title:
         'Monthly on day 20: the Next line, saved, the row, the server; the row again after a reload',
       async run(ctx) {
+        appToday = appDay();
         const title = name(ctx, 'day20');
         await openMonthly(ctx);
         await daySelect(ctx).selectOption({ label: '20' });
@@ -356,6 +369,7 @@ export const recurringMonthly: Scenario = {
       title:
         '“31 (last day)”: the Next line with the hint; saved; the row reads “Monthly on the last day”',
       async run(ctx) {
+        appToday = appDay();
         const title = name(ctx, 'day31');
         await openMonthly(ctx);
         await daySelect(ctx).selectOption({ label: '31 (last day)' });
@@ -403,6 +417,7 @@ export const recurringMonthly: Scenario = {
       title:
         'A series on today’s day: one occurrence on Today, one after a reload; the editor names the rule',
       async run(ctx) {
+        appToday = appDay();
         const title = name(ctx, 'today');
         const day = Number(appToday.slice(8, 10));
         // the form left on its default day: a fresh page, so not the 15 form-cancel kept
@@ -437,6 +452,7 @@ export const recurringMonthly: Scenario = {
       title:
         'create_series {monthly, day 20} → rule and anchor; list_series; the Recurring row names its next day',
       async run(ctx) {
+        appToday = appDay();
         const title = name(ctx, 'mcp');
         viaMcp = await ctx.mcp.writes.createSeries({ title, rule: { kind: 'monthly', day: 20 } });
         if (!sameRule(viaMcp, 20) || viaMcp.anchorDate !== appToday)
@@ -482,10 +498,21 @@ export const recurringMonthly: Scenario = {
       id: 'lambda-days',
       entry: 'api',
       cost: 'slow',
-      proves: ['lambda-30th', 'lambda-feb', 'lambda-20th'],
+      proves: ['lambda-30th', 'lambda-feb', 'lambda-20th', 'until'],
       title:
-        'Past days on the Lambda: day 31 on a 30-day month’s 30th and February’s last day; day 20 on the 20th, due the 21st',
+        'Past days on the Lambda: day 31 on a 30-day month’s 30th and February’s last day; day 20 on the 20th, due the 21st; day 19 outside its anchor and until',
       async run(ctx) {
+        appToday = appDay();
+        // getDay spawns every active series due that day, not only this run's: a leftover series (a run whose
+        // teardown failed) would get copies on these past days that no teardown names. Refuse to read with one.
+        const ours = [smokeSeries, day20, day31, todays, viaMcp].map((s) => s?.id);
+        const strays = (await ctx.api.reads.listSeries()).filter(
+          (s) => s.active && !ours.includes(s.id),
+        );
+        if (strays.length)
+          throw new Error(
+            `the test user has active series this run didn't make (${strays.map((s) => s.title).join(', ')}): delete them before the past-day reads`,
+          );
         const p = probeDays(appToday);
         const earliest = [p.d29, p.febBefore, p.d19].sort()[0]!;
         api31 = await ctx.api.writes.createSeries(
@@ -496,34 +523,55 @@ export const recurringMonthly: Scenario = {
           { title: name(ctx, 'api20'), rule: { kind: 'monthly', day: 20 }, dueOffsetDays: 1 },
           shiftDays(earliest, -1),
         );
+        apiUntil = await ctx.api.writes.createSeries(
+          {
+            title: name(ctx, 'until'),
+            rule: { kind: 'monthly', day: 19 },
+            until: shiftDays(p.d19, -1),
+          },
+          shiftDays(earliest, -1),
+        );
+        apiAnchor = await ctx.api.writes.createSeries(
+          { title: name(ctx, 'anchor'), rule: { kind: 'monthly', day: 19 } },
+          shiftDays(p.d19, 1),
+        );
         ctx.log(`probe days ${JSON.stringify(p)} (app today ${appToday})`);
         // Chronological, each negative day before its positive one; the 30th twice (a reload spawns no second).
         const reads = [p.d29, p.d30, p.d30, p.febBefore, p.febLast, p.d19, p.d20].sort();
         for (const day of reads) await ctx.api.reads.getDay(day);
         // Assert the seriesDay sets and due days, never a status: a later past day's sweep may move an earlier
-        // copy. Reads are eventual, so ask again until they settle.
+        // copy. Only past days count: a page still open may load today and spawn today's copy, which is not a
+        // probe. Reads are eventual, so ask again until they settle (one listTasks a pass).
         const want31 = [p.d30, p.febLast].sort();
-        const want20 = [p.d20];
-        let got31: string[] = [];
-        let got20: { seriesDay?: string | null; dueDay?: string | null }[] = [];
-        for (let i = 0; i < 10; i++) {
-          got31 = (await occurrencesOf(ctx, api31.id)).map((t) => t.seriesDay ?? '').sort();
-          got20 = await occurrencesOf(ctx, api20.id);
-          if (JSON.stringify(got31) === JSON.stringify(want31) && got20.length === 1) break;
-          await new Promise((r) => setTimeout(r, 500));
-        }
+        const of = (ts: DevTask[], id: string) =>
+          ts.filter((t) => t.seriesId === id && (t.seriesDay ?? '') < appToday);
+        const days = (ts: DevTask[], id: string) =>
+          of(ts, id)
+            .map((t) => t.seriesDay ?? '')
+            .sort();
+        const tasks = await settled(
+          () => ctx.api.reads.listTasks(),
+          (ts) =>
+            JSON.stringify(days(ts, api31!.id)) === JSON.stringify(want31) &&
+            of(ts, api20!.id).length === 1,
+        );
+        const got31 = days(tasks, api31.id);
+        const got20 = of(tasks, api20.id);
         if (JSON.stringify(got31) !== JSON.stringify(want31))
           throw new Error(
             `day 31 spawned on ${JSON.stringify(got31)}, want ${JSON.stringify(want31)}`,
           );
         if (
           got20.length !== 1 ||
-          got20[0]!.seriesDay !== want20[0] ||
+          got20[0]!.seriesDay !== p.d20 ||
           got20[0]!.dueDay !== shiftDays(p.d20, 1)
         )
           throw new Error(
             `day 20 spawned ${JSON.stringify(got20)}, want one on ${p.d20} due the next day`,
           );
+        for (const s of [apiUntil, apiAnchor])
+          if (of(tasks, s.id).length)
+            throw new Error(`${s.title} spawned ${JSON.stringify(days(tasks, s.id))}, want none`);
       },
     },
     {
@@ -531,17 +579,31 @@ export const recurringMonthly: Scenario = {
       entry: 'api',
       title: 'Delete this run’s series with their occurrences (by recorded id)',
       async run(ctx) {
-        const mine = [smokeSeries, day20, day31, todays, viaMcp, api31, api20].filter(
-          (s): s is DevSeries => !!s,
-        );
+        const mine = [
+          smokeSeries,
+          day20,
+          day31,
+          todays,
+          viaMcp,
+          api31,
+          api20,
+          apiUntil,
+          apiAnchor,
+        ].filter((s): s is DevSeries => !!s);
         for (const s of mine) await ctx.api.writes.deleteSeries(s.id);
-        const left = (await ctx.api.reads.listTasks()).filter((t) =>
-          mine.some((s) => s.id === t.seriesId),
-        );
+        const left = (
+          await settled(
+            () => ctx.api.reads.listTasks(),
+            (ts) => !ts.some((t) => mine.some((s) => s.id === t.seriesId)),
+          )
+        ).filter((t) => mine.some((s) => s.id === t.seriesId));
         if (left.length) throw new Error(`${left.length} occurrences left after deleteSeries`);
-        const listed = (await ctx.api.reads.listSeries()).filter((s) =>
-          mine.some((m) => m.id === s.id),
-        );
+        const listed = (
+          await settled(
+            () => ctx.api.reads.listSeries(),
+            (ss) => !ss.some((x) => mine.some((m) => m.id === x.id)),
+          )
+        ).filter((s) => mine.some((m) => m.id === s.id));
         if (listed.length)
           throw new Error(`${listed.length} series still listed after deleteSeries`);
       },

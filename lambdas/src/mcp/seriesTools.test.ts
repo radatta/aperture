@@ -73,7 +73,7 @@ describe('create_series / list_series', () => {
 
   it('a monthly rule is stored as sent and listed back; another user lists none of it', async () => {
     const s = (await call('create_series', {
-      title: 'Rent on the 1st',
+      title: 'Rent on the 14th',
       rule: { kind: 'monthly', day: 14 },
     })) as TaskSeries;
     expect(s).toMatchObject({ rule: { kind: 'monthly', day: 14 }, anchorDate: TODAY });
