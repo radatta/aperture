@@ -294,7 +294,11 @@ export function fuelWrites(c: Core) {
     // The body rows (docs/areas/fuel/body.md). A day's check-in and weigh-in are recorded first and emptied at
     // cleanup; an activity is ledgered from the answer's `created`, or before the call when the client sends its id. Every write names its day: an omitted one is
     // the server's today, which the recorded id couldn't name.
-    recordFuelBody: (day: string) => recordOnce(fuelBodyId(run, day), `fuel body ${day}`),
+    recordFuelBody: (day: string): string => {
+      const id = fuelBodyId(run, day);
+      recordOnce(id, `fuel body ${day}`);
+      return id;
+    },
     setCheckin: async (day: string, patch: Record<string, unknown>) => {
       writes.recordFuelBody(day);
       return call<DevFuelWrite>('setCheckin', [day, patch]);
