@@ -15,13 +15,13 @@ import type { Tool } from './types';
 // here, before any write, so a mistake is a param error that lands nothing.
 
 const RULE_DESC =
-  'the recurrence: {kind:"daily"} · {kind:"weekdays"} (Mon–Fri) · {kind:"weekly", daysOfWeek:[0–6]} (0 = Sunday … 6 = Saturday; "every Tue and Thu" is [2,4]) · {kind:"everyN", interval:N} (every N days from today)';
+  'the recurrence: {kind:"daily"} · {kind:"weekdays"} (Mon–Fri) · {kind:"weekly", daysOfWeek:[0–6]} (0 = Sunday … 6 = Saturday; "every Tue and Thu" is [2,4]) · {kind:"everyN", interval:N} (every N days from today) · {kind:"monthly", day:1–31} (that day each month; a shorter month uses its last day, so 31 is always the last day — "rent on the 1st" is day 1)';
 
 function ruleArg(args: Record<string, unknown>): RecurrenceRule {
   const r = args.rule;
   if (!r || typeof r !== 'object')
     throw new RpcParamError('"rule" is required: an object with kind');
-  const { kind, daysOfWeek, interval } = r as Record<string, unknown>;
+  const { kind, daysOfWeek, interval, day } = r as Record<string, unknown>;
   switch (kind) {
     case 'daily':
     case 'weekdays':
@@ -39,8 +39,14 @@ function ruleArg(args: Record<string, unknown>): RecurrenceRule {
       if (!Number.isInteger(interval) || (interval as number) < 1)
         throw new RpcParamError('"rule.interval" must be an integer >= 1');
       return { kind, interval: interval as number };
+    case 'monthly':
+      if (!Number.isInteger(day) || (day as number) < 1 || (day as number) > 31)
+        throw new RpcParamError(
+          '"rule.day" must be an integer 1–31 (31 = the last day of each month)',
+        );
+      return { kind, day: day as number };
     default:
-      throw new RpcParamError('"rule.kind" must be daily, weekdays, weekly or everyN');
+      throw new RpcParamError('"rule.kind" must be daily, weekdays, weekly, everyN or monthly');
   }
 }
 
@@ -91,9 +97,10 @@ export const SERIES_TOOLS: Tool[] = [
           type: 'object',
           description: RULE_DESC,
           properties: {
-            kind: { type: 'string', enum: ['daily', 'weekdays', 'weekly', 'everyN'] },
+            kind: { type: 'string', enum: ['daily', 'weekdays', 'weekly', 'everyN', 'monthly'] },
             daysOfWeek: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 6 } },
             interval: { type: 'integer', minimum: 1 },
+            day: { type: 'integer', minimum: 1, maximum: 31 },
           },
           required: ['kind'],
         },

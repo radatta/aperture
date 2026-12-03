@@ -71,6 +71,38 @@ describe('create_series / list_series', () => {
     });
   });
 
+  it('a monthly rule is stored as sent and listed back; another user lists none of it', async () => {
+    const s = (await call('create_series', {
+      title: 'Rent on the 1st',
+      rule: { kind: 'monthly', day: 14 },
+    })) as TaskSeries;
+    expect(s).toMatchObject({ rule: { kind: 'monthly', day: 14 }, anchorDate: TODAY });
+    expect(((await call('list_series')) as TaskSeries[]).map((x) => x.rule)).toEqual([
+      { kind: 'monthly', day: 14 },
+    ]);
+    // due on its day of the month: the app's load of today (the 14th) spawns it
+    await setup.getDay(TODAY);
+    expect((await setup.listTasks()).filter((t) => t.seriesId === s.id)).toMatchObject([
+      { seriesDay: TODAY },
+    ]);
+    const other = await handleRpc(doc, {
+      userId: 'someone-else',
+      method: 'listSeries',
+      args: [],
+      now,
+    });
+    expect(other).toEqual([]);
+    const tool = TOOLS.find((t) => t.name === 'create_series');
+    const ruleSchema = (
+      tool?.inputSchema.properties as Record<
+        string,
+        { properties: Record<string, { enum?: string[] }> }
+      >
+    ).rule;
+    expect(ruleSchema.properties.kind.enum).toContain('monthly');
+    expect(ruleSchema.properties.day).toMatchObject({ type: 'integer', minimum: 1, maximum: 31 });
+  });
+
   it('omitted cadence fields are none; the title is trimmed; weekly days are deduped and sorted', async () => {
     const s = (await call('create_series', {
       title: '  Standup ',
@@ -94,7 +126,12 @@ describe('create_series / list_series', () => {
       [{ ...report, rule: { kind: 'weekly', daysOfWeek: [] } }, /daysOfWeek/],
       [{ ...report, rule: { kind: 'weekly', daysOfWeek: [7] } }, /daysOfWeek/],
       [{ ...report, rule: { kind: 'everyN', interval: 0 } }, /interval/],
-      [{ ...report, rule: { kind: 'monthly' } }, /rule.kind/],
+      [{ ...report, rule: { kind: 'yearly' } }, /"rule.kind" must be .* or monthly/],
+      [{ ...report, rule: { kind: 'monthly' } }, /"rule.day" must be an integer 1–31/],
+      [{ ...report, rule: { kind: 'monthly', day: 0 } }, /"rule.day"/],
+      [{ ...report, rule: { kind: 'monthly', day: 32 } }, /"rule.day"/],
+      [{ ...report, rule: { kind: 'monthly', day: 1.5 } }, /"rule.day"/],
+      [{ ...report, rule: { kind: 'monthly', day: '20' } }, /"rule.day"/],
       [{ ...report, rule: 'daily' }, /"rule" is required/],
       [{ ...report, title: '  ' }, /"title" is required/],
       [{ ...report, defaultEstimateMin: -5 }, /defaultEstimateMin/],
