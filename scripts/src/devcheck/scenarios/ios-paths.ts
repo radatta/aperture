@@ -45,9 +45,20 @@ export const CATEGORY_SUGGEST_IOS_PATHS = [
   'scripts/src/devcheck/scenarios/category-suggest.ts',
   'scripts/src/devcheck/scenarios/category-suggest-ios.ts',
 ];
+// The Body page's kg field on the Simulator (fuel-body-ios): the page, its field and charts, and Home's way in.
+export const FUEL_BODY_IOS_PATHS = [
+  'app/src/pages/Fuel/BodyPage.tsx',
+  'app/src/pages/Fuel/WeightCard.tsx',
+  'app/src/pages/Fuel/FuelTabs.tsx',
+  'app/src/pages/Home/FuelCard.tsx',
+  'app/src/components/Field/**',
+  'app/src/components/DayChart/**',
+  'scripts/src/devcheck/scenarios/fuel-body-ios.ts',
+];
 // Every scenario with an ios step; scenarios/index.test.ts pins it to their slowPaths.
 export const IOS_SLOW_PATHS = [
   ...IOS_STANDALONE_PATHS,
   ...IOS_PROBE_PATHS,
   ...CATEGORY_SUGGEST_IOS_PATHS,
+  ...FUEL_BODY_IOS_PATHS,
 ];

@@ -12,11 +12,12 @@ import { recordIosPlans } from '../ios-plans';
 import { probeJobs, type Plan } from '../probe-only';
 import { needsYou, type Ctx, type Scenario } from '../scenario';
 import { categorySuggestIos } from './category-suggest-ios';
+import { fuelBodyIos } from './fuel-body-ios';
 import { iosStandalone } from './ios-standalone';
 
 // The scenarios whose plans are cut, in the order a full run sends them (index.test pins: every scenario that
 // sends a sim job).
-export const SOURCES = [iosStandalone, categorySuggestIos];
+export const SOURCES = [iosStandalone, categorySuggestIos, fuelBodyIos];
 // A cut job is a few dozen point reads; the full jobs' 480 s is for typing and relaunches.
 const TIMEOUT_SEC = 240;
 
@@ -54,12 +55,13 @@ async function probe(ctx: Ctx, name: string): Promise<void> {
 }
 
 // The cut jobs, one step each; a recorded job it doesn't send is in probe-only.ts → NOT_PROBED, with why.
-export const PROBE_STEPS = ['launch', 'capture', 'done-form', 'review-chip'];
+export const PROBE_STEPS = ['launch', 'capture', 'done-form', 'review-chip', 'body-kg'];
 const STEP_TITLES: Record<string, string> = {
   launch: 'Launch from the Home Screen on the deployed build (no sign-in)',
   capture: 'The capture bar and its mode row, keyboard up: found where the plan reads them',
   'done-form': 'Tasks search, the Done form and its Reflection box: found, tapped, cancelled',
   'review-chip': 'The capture bar switched to Task and back',
+  'body-kg': 'Home → Fuel → Body and its kg field, keyboard up: found where the plan reads them',
 };
 
 export const iosProbe: Scenario = {
@@ -79,7 +81,7 @@ export const iosProbe: Scenario = {
       id: 'probe-points',
       entry: 'ios',
       kind: 'nominal',
-      what: 'Every find, tap and absent of ios-standalone’s and category-suggest-ios’s plans lands on the deployed build (the reads outside drafts)',
+      what: 'Every find, tap and absent of ios-standalone’s, category-suggest-ios’s and fuel-body-ios’s plans lands on the deployed build (the reads outside drafts)',
     },
     {
       id: 'probe-closes',

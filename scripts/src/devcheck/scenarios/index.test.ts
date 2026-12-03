@@ -182,6 +182,7 @@ describe('the slow tier', () => {
     const ios = SCENARIOS.filter((s) => s.steps.some((x) => x.entry === 'ios'));
     expect(ios.map((s) => s.id).sort()).toEqual([
       'category-suggest-ios',
+      'fuel-body-ios',
       'ios-probe',
       'ios-standalone',
     ]);

@@ -273,21 +273,6 @@ export const fuelBody: Scenario = {
       kind: 'edge',
       what: 'A failed summary read shows the error with Retry, never empty charts; Retry loads the page',
     },
-    {
-      id: 'prod-neck',
-      entry: 'ui',
-      kind: 'nominal',
-      what: 'On prod, the Body page’s neck chart and Flux History agree on one past day’s angle',
-      needsYou: 'only your own Flux history on prod has real sessions to compare',
-    },
-    {
-      id: 'iphone-body',
-      entry: 'ui',
-      kind: 'nominal',
-      what: 'The Body page in the installed iPhone PWA: the kg field doesn’t zoom the page, and no chart runs off its card',
-      needsYou:
-        'the Simulator runs on slot A only and this page moves no probe point; the installed PWA on the phone is yours',
-    },
   ],
   steps: [
     {

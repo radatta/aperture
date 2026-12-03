@@ -26,6 +26,8 @@ point at `get_nutrition_profile`.
     macros to one decimal.
   - The targets live on a day are the last version with `effectiveFrom` ≤ the day, ties to the later id. A
     new version carries unset fields from the one live at its date; the first needs all four macros.
+    A version may also carry `fluxDaysPerWeek` (0–7, null: none), the Body page's Flux goal; a row from
+    before it reads null ([body](body.md) §7).
   - Status is by calories against that day's target: `hit` at ≥ 97%, `close` at ≥ 85%, else `under`. No
     target: no status.
   - A day is **partial** when its flag is true, or the flag is unset and it has under 1,000 cal. An
@@ -203,8 +205,9 @@ sends the chunks to `importFuel`; a chunk that fails says where it stopped, and 
 - **Usuals chips:** a tap logs the food at its default amount; a long press opens the amount sheet first
   (`-webkit-touch-callout: none` stops iOS's callout). The logged row's sheet is the path with no gesture.
 - **Home:** a Fuel card in day and night modes (cal and protein against target, steps, days since Flux, a link
-  to `/fuel`), and one line in morning mode, which is at its card cap.
-- **Settings › Fuel:** targets versions (add, remove), food rules, the importer, the health token and the
+  to `/fuel`), and one line in morning mode, which is at its card cap; under it, while a weigh-in is due, a
+  second line links to the Body page ([body](body.md) §5).
+- **Settings › Fuel:** targets versions (add, remove; a version may set Flux days a week), food rules, the importer, the health token and the
   Shortcut recipe. Fuel is not a dock tab.
 - Every field is 16px or more. A failed read shows the load error, never an empty day.
 
