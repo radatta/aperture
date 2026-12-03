@@ -215,7 +215,7 @@ export const settingsCollapse: Scenario = {
       offDev: {
         file: TEST,
         test: 'blocked storage still renders every header, and a tap still opens for the visit',
-        why: 'dev can’t block the page’s own local storage without a switch in shipped code; the read and write are pure client',
+        why: 'site data is never blocked on dev by itself, and the row is about the page’s own try/catch around the read and write: pure client code',
       },
     },
     {
@@ -244,23 +244,13 @@ export const settingsCollapse: Scenario = {
       id: 'one-read-each',
       entry: 'ui',
       kind: 'edge',
-      what: 'A closed section’s count reads its list once, shared with the body',
-      offDev: {
-        file: TEST,
-        test: 'collapsed sections still read once each: the summary shares the body’s query',
-        why: 'counting the page’s own calls needs a pass-through route on each list, and a live route turns the page’s HTTP cache off; the summary and the body share one query hook, a pure client fact',
-      },
+      what: 'Closed, Places and Capture read their lists once each: the count shares the body’s query',
     },
     {
       id: 'back-to-arrival',
       entry: 'ui',
       kind: 'edge',
-      what: 'Back to the entry a link arrived on opens that section again',
-      offDev: {
-        file: TEST,
-        test: 'Back to the entry it arrived on opens it again',
-        why: 'Settings has no link to another of its own sections, so dev can’t make the in-page history this needs; router state only',
-      },
+      what: 'Back to the entry a link arrived on opens that section again, even after it was closed',
     },
     {
       id: 'other-alerts',
@@ -316,6 +306,33 @@ export const settingsCollapse: Scenario = {
           }
           await ctx.shot('fresh-390');
         });
+      },
+    },
+    {
+      id: 'one-read',
+      title: 'Closed Places and Capture read their lists once each',
+      entry: 'ui',
+      proves: ['one-read-each'],
+      async run(ctx) {
+        // Pass-through routes (times 0) that count; a live route turns the HTTP cache off, so every read is seen.
+        const places = await ctx.intercept('listPlaces', { times: 0 });
+        const tokens = await ctx.intercept('listScopedTokens', { times: 0 });
+        try {
+          await load(ctx);
+          await until('the closed headers’ counts', async () => {
+            const p = await headerText(ctx, 'places');
+            const t = await headerText(ctx, 'capture');
+            return /\d+ places?/.test(p) && /\d+ tokens?/.test(t);
+          });
+          await ctx.ui.settle();
+          if (places.passed() !== 1 || tokens.passed() !== 1)
+            throw new Error(
+              `reads: places ${places.passed()}, tokens ${tokens.passed()} (expected 1 each)`,
+            );
+        } finally {
+          await places.release();
+          await tokens.release();
+        }
       },
     },
     {
@@ -474,6 +491,29 @@ export const settingsCollapse: Scenario = {
       },
     },
     {
+      id: 'back-to-arrival',
+      title: 'Arrive on #leetcode, close it, move to #flux, Back: LeetCode opens again',
+      entry: 'ui',
+      proves: ['back-to-arrival'],
+      async run(ctx) {
+        try {
+          await load(ctx, '/settings#leetcode');
+          await until('LeetCode open on arrival', () => isOpen(ctx, 'leetcode'));
+          await header(ctx, 'leetcode').click();
+          if (await isOpen(ctx, 'leetcode')) throw new Error('LeetCode didn’t close');
+          // A fragment navigation: Settings stays mounted, so only the re-arrival effect can reopen it.
+          await ctx.page.evaluate(`location.hash = 'flux'`);
+          await until('Flux open on the in-page link', () => isOpen(ctx, 'flux'));
+          await ctx.page.goBack();
+          await until('LeetCode open again on Back', () => isOpen(ctx, 'leetcode'));
+          if ((await stored(ctx, 'leetcode')) !== '0')
+            throw new Error('Back changed what is stored for LeetCode');
+        } finally {
+          await forget(ctx);
+        }
+      },
+    },
+    {
       id: 'attention',
       title: 'A failed categories read flags the closed header; Retry clears it',
       entry: 'ui',
@@ -494,7 +534,10 @@ export const settingsCollapse: Scenario = {
           await header(ctx, 'categories').click();
           await ctx.ui.expectText('Couldn’t load categories.');
           await i.release();
-          await ctx.page.getByRole('button', { name: 'Retry', exact: true }).click();
+          await ctx.page
+            .locator('#settings-panel-categories')
+            .getByRole('button', { name: 'Retry', exact: true })
+            .click();
           // The count shows only once the list has loaded and no flag is left.
           await until('the loaded count back on the header', async () =>
             /\d+ categor(y|ies)/.test(await headerText(ctx, 'categories')),

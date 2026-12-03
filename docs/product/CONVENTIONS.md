@@ -202,8 +202,8 @@ mounted while closed (`hidden`), so typed text, a one-time token reveal and an e
 survive a collapse; closing with focus inside moves focus to the header first (WebKit fires no blur on a
 field hidden by `display: none`, so a blur-save would never run). **Every danger or gold line inside a
 section has a `SectionFlag` beside it**, under the same condition, so a closed section shows "Didn’t
-load", "Not saved" and the like in its header (never fail silently); `test/settingsSections.ts`'s
-`expectSectionFlagsMatch`, in each Settings test file's `afterEach`, fails a line without one. A new
+load", "Not saved" and the like in its header (never fail silently); `test/settingsFlagGuard.ts`, run by
+`setup.ts` after every app test, fails a line without one (and a flag without its line). A new
 section adds its id to `SETTINGS_SECTIONS` and the devcheck's `SETTINGS_SECTION_IDS` (a test pins the
 two), and its tests open it with `openAllSettingsSections`.
 

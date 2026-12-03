@@ -55,6 +55,7 @@ describe('Settings sections: collapsed by default, remembered per device', () =>
     expect(expanded('places')).toBe('false');
     expect(stored('categories')).toBe('1');
     expect(stored('places')).toBeNull();
+    expectSectionFlagsMatch();
     unmount();
 
     await page('/settings', api);
@@ -69,6 +70,7 @@ describe('Settings sections: collapsed by default, remembered per device', () =>
     expect(expanded('data')).toBe('true');
     await user.click(header('data')!);
     expect(stored('data')).toBe('0');
+    expectSectionFlagsMatch();
     unmount();
     await page('/settings', api);
     expect(expanded('data')).toBe('false');
@@ -246,6 +248,7 @@ describe('Settings sections: attention shows in the header', () => {
     pending.getSettings = () => new Promise(() => {});
     const { unmount } = await page('/settings', pending);
     expect(header('calendar')!.textContent).toBe('Calendar');
+    expectSectionFlagsMatch(); // setup.ts's guard only sees the last render
     unmount();
 
     await page('/settings', createStubClient({ seed: false, storageKey: `s-${Math.random()}` }));
@@ -371,7 +374,7 @@ describe('Settings sections: while settings load, and when they fail', () => {
 });
 
 // Each alert the Settings page can show, reached while its section is closed: the header says so. A flag the
-// other Settings tests already reach (their afterEach guard counts it) isn't repeated here.
+// other Settings tests already reach (setup.ts's guard counts it at each test's end) isn't repeated here.
 describe('Settings sections: every alert reaches its header', () => {
   const withStatus = (api: ApiClient, patch: Record<string, unknown>) => {
     const real = api.getGoogleStatus.bind(api);
@@ -428,6 +431,7 @@ describe('Settings sections: every alert reaches its header', () => {
         await waitFor(() => expect(header(id)!.textContent, what).toContain(label));
         expect(expanded(id), what).toBe('false');
       }
+      expectSectionFlagsMatch(); // setup.ts's guard only sees the last render
       unmount();
     }
   });
