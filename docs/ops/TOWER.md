@@ -350,6 +350,7 @@ beside `queue.json` every 30 s, tmp + rename:
   VM anon 6.2G/18.0G · cpu 3.1/9 · slow <slowdown line>
   BUDGET jobs 3.8/6.5 · lanes 2.6/4.5 · sessions 12/14 · k 1 ac (log-only)   SESSION-BOARD.md → Budget; unknown on a read error
   CTX ≥50 <session> 78% · ≥40 <session> 41%
+  RETRO due 5h ago · pnpm board retro                      queue.json retroDueAt: in 2d, not set, or unknown (bad, or no queue.json)
   ```
 
 **Status line.** `scripts/board/statusline-board.sh` (builtins only, sourced by `statusline-snippet.sh`) prints
