@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { bodyOf } from '@aperture/shared/fuel-body';
 import type { BodyCheckin, CheckinPatch } from '@aperture/shared/fuel-body';
@@ -195,6 +195,38 @@ describe('CheckinForm — a radio group per scale (T17)', () => {
     neck[0]!.focus();
     await user.keyboard(' ');
     await waitFor(() => expect(onPatch).toHaveBeenLastCalledWith({ neckPain: 0 }));
+  });
+});
+
+describe('CheckinForm — assistive clicks and a late row', () => {
+  it('a click with no pointer detail picks a value; a tap after a Space press is not swallowed', async () => {
+    const onPatch = vi.fn(async () => {});
+    const user = userEvent.setup();
+    render(<CheckinForm checkin={null} onPatch={onPatch} />);
+    fireEvent.click(radio('Energy (1–5)', '2')); // detail 0, no keydown: how assistive tech clicks
+    await waitFor(() => expect(onPatch).toHaveBeenLastCalledWith({ energy: 2 }));
+    radio('Neck pain (0–10)', '3').focus();
+    await user.keyboard(' ');
+    await waitFor(() => expect(onPatch).toHaveBeenLastCalledWith({ neckPain: 3 }));
+    await new Promise((r) => setTimeout(r, 0));
+    await user.click(radio('Neck pain (0–10)', '3')); // a tap on the checked option clears it
+    await waitFor(() => expect(onPatch).toHaveBeenLastCalledWith({ neckPain: null }));
+  });
+
+  it('mounted disabled before the day loads: the row arriving fills the note and collapses a complete check-in', async () => {
+    const onPatch = vi.fn(async () => {});
+    const user = userEvent.setup();
+    const { rerender } = render(<CheckinForm checkin={null} onPatch={onPatch} disabled />);
+    rerender(<CheckinForm checkin={row({ energy: 3, note: 'stored note' })} onPatch={onPatch} />);
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    expect((screen.getByLabelText('Note') as HTMLTextAreaElement).value).toBe('stored note');
+    expect((screen.getByRole('button', { name: 'Save note' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    const full = row({ sleepHours: 7, sleepQuality: 3, energy: 4, neckPain: 1, stomach: 'ok' });
+    const second = render(<CheckinForm checkin={null} onPatch={onPatch} disabled />);
+    second.rerender(<CheckinForm checkin={full} onPatch={onPatch} />);
+    expect(within(second.container).getByRole('button', { name: 'Edit' })).toBeTruthy();
   });
 });
 

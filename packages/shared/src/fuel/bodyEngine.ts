@@ -9,9 +9,12 @@ import {
   checkActivityInput,
   checkActivityPatch,
   checkBodyDay,
+  checkinEmpty,
+  checkStartedOnDay,
   checkCheckinPatch,
   checkRange,
   checkWeighInInput,
+  liveWeighIns,
   mergeCheckin,
   sameCheckin,
   weightSeries,
@@ -45,17 +48,14 @@ export interface BodyRows {
 export interface BodyStore {
   bodyRows(day: string, consistent?: boolean): Promise<BodyRows>;
   weighIns(from: string, to: string, consistent?: boolean): Promise<WeighIn[]>;
-  // null `next` deletes; null `expectedUpdatedAt` = the row must not exist. Answers whether it won.
+  // Rows are never deleted (docs/arch/TECH.md §2): an emptied check-in is written all null and a cleared
+  // weigh-in gets deletedAt. Null `expectedUpdatedAt` = the row must not exist. Answers whether it won.
   replaceCheckin(
     day: string,
-    next: BodyCheckin | null,
+    next: BodyCheckin,
     expectedUpdatedAt: number | null,
   ): Promise<boolean>;
-  replaceWeighIn(
-    day: string,
-    next: WeighIn | null,
-    expectedUpdatedAt: number | null,
-  ): Promise<boolean>;
+  replaceWeighIn(day: string, next: WeighIn, expectedUpdatedAt: number | null): Promise<boolean>;
   putActivityIfAbsent(a: Activity): Promise<boolean>;
   replaceActivity(a: Activity, expectedUpdatedAt: number): Promise<boolean>;
   bodyAll(): Promise<BodyExport>;
@@ -118,18 +118,26 @@ export class BodyEngine<V> {
     const { from, to } = checkRange(range);
     checkDay(from);
     checkDay(to);
-    return weightSeries(await this.d.store.weighIns(from, to, this.d.strong()), from, to);
+    return weightSeries(
+      liveWeighIns(await this.d.store.weighIns(from, to, this.d.strong())),
+      from,
+      to,
+    );
   }
 
   async exportBody(): Promise<BodyExport> {
     const x = await this.d.store.bodyAll();
-    return { ...x, bodyActivities: x.bodyActivities.filter((a) => a.deletedAt == null) };
+    return {
+      weighIns: liveWeighIns(x.weighIns),
+      bodyActivities: x.bodyActivities.filter((a) => a.deletedAt == null),
+      bodyCheckins: x.bodyCheckins.filter((c) => !checkinEmpty(c)),
+    };
   }
 
   // --- check-in --------------------------------------------------------------
 
   // A per-field patch: undefined keeps a field, null clears it; a patch equal to the row writes nothing, and
-  // a row left empty is deleted.
+  // a row left empty stays, all null, and reads as none.
   async setCheckin(
     dayIn: string | null | undefined,
     patch: CheckinPatch,
@@ -140,7 +148,7 @@ export class BodyEngine<V> {
     await cas(async () => {
       const cur = (await this.d.store.bodyRows(day, true)).checkin;
       const next = mergeCheckin(day, cur, p, this.bump(cur));
-      if (sameCheckin(cur, next)) return true;
+      if (cur ? sameCheckin(cur, next) : checkinEmpty(next)) return true;
       return this.d.store.replaceCheckin(day, next, cur?.updatedAt ?? null);
     }, 'The check-in');
     return this.result(day, [], []);
@@ -159,9 +167,18 @@ export class BodyEngine<V> {
     const w = input === null ? null : checkWeighInInput(input);
     let replaced: WeighIn | null = null;
     await cas(async () => {
-      const cur = (await this.d.store.bodyRows(day, true)).weighIn;
+      const row = (await this.d.store.bodyRows(day, true)).weighIn;
+      const cur = row?.deletedAt == null ? row : null; // a cleared day's tombstone is not a weigh-in
       replaced = cur;
-      if (!w) return cur ? this.d.store.replaceWeighIn(day, null, cur.updatedAt) : true;
+      if (!w) {
+        if (!cur) return true;
+        const t = this.bump(cur);
+        return this.d.store.replaceWeighIn(
+          day,
+          { ...cur, deletedAt: t, updatedAt: t },
+          cur.updatedAt,
+        );
+      }
       const next: WeighIn = {
         day,
         kg: w.kg,
@@ -169,7 +186,8 @@ export class BodyEngine<V> {
         context: (w.context ?? '').trim(),
         note: (w.note ?? '').trim(),
         loggedBy: w.loggedBy ?? 'app',
-        updatedAt: this.bump(cur),
+        updatedAt: this.bump(row),
+        deletedAt: null,
       };
       if (
         cur &&
@@ -181,12 +199,16 @@ export class BodyEngine<V> {
         replaced = null; // the same weigh-in again changes nothing
         return true;
       }
-      return this.d.store.replaceWeighIn(day, next, cur?.updatedAt ?? null);
+      return this.d.store.replaceWeighIn(day, next, row?.updatedAt ?? null);
     }, 'The weigh-in');
     const today = await this.today();
     const to = day > today ? day : today;
     const from = addDays(to, -(WEIGHT_WINDOW_DAYS - 1));
-    const weights = weightSeries(await this.d.store.weighIns(from, to, true), from, to);
+    const weights = weightSeries(
+      liveWeighIns(await this.d.store.weighIns(from, to, true)),
+      from,
+      to,
+    );
     return { ...(await this.result(day, [], [])), replaced, weights };
   }
 
@@ -201,6 +223,7 @@ export class BodyEngine<V> {
           ? entryDay(a.startedAt, this.d.timeZone, await this.d.dayStartHour())
           : null),
     );
+    checkStartedOnDay(a.startedAt, day, this.d.timeZone, await this.d.dayStartHour());
     const rows = await this.d.store.bodyRows(day, true);
     const existing = rows.activities.filter((x) => x.deletedAt == null);
     const now = this.d.now();
@@ -235,6 +258,8 @@ export class BodyEngine<V> {
         });
     }
     const created: string[] = [];
+    // The cap is read once, outside a CAS: two writes racing at 19 can both land (21 rows). Accepted — one
+    // person's log, and nothing reads the cap as an invariant.
     if (!rows.activities.some((x) => x.id === row.id)) {
       if (existing.length >= BODY_LIMITS.activitiesPerDay)
         throw new Error(`At most ${BODY_LIMITS.activitiesPerDay} activities a day`);
@@ -250,6 +275,7 @@ export class BodyEngine<V> {
     this.d.wrote();
     checkDay(day);
     const p = checkActivityPatch(patch);
+    checkStartedOnDay(p.startedAt, day, this.d.timeZone, await this.d.dayStartHour());
     await cas(async () => {
       const cur = (await this.d.store.bodyRows(day, true)).activities.find((x) => x.id === id);
       if (!cur || cur.deletedAt != null) throw new Error(`No activity ${id} on ${day}`);

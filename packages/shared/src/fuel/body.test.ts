@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { addDays } from '../dates';
+import { USER_TIME_ZONE, addDays } from '../dates';
 import {
   bodyDayOf,
   checkActivityInput,
   checkBodyDay,
   checkCheckinPatch,
+  checkinEmpty,
   checkKg,
+  checkStartedOnDay,
+  checkWeighInInput,
+  liveWeighIns,
   mergeCheckin,
   trendPoints,
   weightRate,
@@ -53,11 +57,49 @@ describe('body rules', () => {
     expect(() => checkCheckinPatch({ note: 'x'.repeat(501) })).toThrow('Note over 500');
   });
 
-  it('check-in merge: undefined keeps, null clears, all empty is no row', () => {
-    const a = mergeCheckin(D, null, { energy: 3 }, 1)!;
-    const b = mergeCheckin(D, a, { neckPain: 0, note: '  fine ' }, 2)!;
+  it('check-in merge: undefined keeps, null clears, all empty stays a row that reads as none', () => {
+    const a = mergeCheckin(D, null, { energy: 3 }, 1);
+    const b = mergeCheckin(D, a, { neckPain: 0, note: '  fine ' }, 2);
     expect(b).toMatchObject({ energy: 3, neckPain: 0, note: 'fine', updatedAt: 2 });
-    expect(mergeCheckin(D, b, { energy: null, neckPain: null, note: '' }, 3)).toBeNull();
+    const empty = mergeCheckin(D, b, { energy: null, neckPain: null, note: '' }, 3);
+    expect(checkinEmpty(empty)).toBe(true);
+    expect(bodyDayOf({ weighIn: null, checkin: empty, activities: [] }).checkin).toBeNull();
+  });
+
+  it('a cleared weigh-in is a tombstone: no view, no series point', () => {
+    const w = {
+      day: D,
+      kg: 74,
+      measuredAt: null,
+      context: '',
+      note: '',
+      loggedBy: 'app' as const,
+      updatedAt: 1,
+    };
+    const gone = { ...w, deletedAt: 2 };
+    expect(bodyDayOf({ weighIn: gone, checkin: null, activities: [] }).weighIn).toBeNull();
+    expect(
+      bodyDayOf({ weighIn: { ...w, deletedAt: null }, checkin: null, activities: [] }).weighIn,
+    ).toMatchObject({ kg: 74 });
+    expect(
+      liveWeighIns([gone, { ...w, day: addDays(D, 1), deletedAt: null }]).map((x) => x.day),
+    ).toEqual([addDays(D, 1)]);
+  });
+
+  it('loggedBy and startedAt: a bad source is refused; startedAt must fall on the day', () => {
+    expect(() => checkActivityInput({ kind: 'walk', minutes: 10, loggedBy: 'bot' })).toThrow(
+      'loggedBy must be app, mcp, import',
+    );
+    expect(() => checkWeighInInput({ kg: 74, loggedBy: 'bot' })).toThrow('loggedBy must be');
+    const t = Date.parse(`${D}T20:00:00Z`); // early afternoon in the user's zone
+    expect(() => checkStartedOnDay(t, D, USER_TIME_ZONE, 4)).not.toThrow();
+    expect(() => checkStartedOnDay(t, addDays(D, -1), USER_TIME_ZONE, 4)).toThrow(
+      `startedAt is not on ${addDays(D, -1)}`,
+    );
+    // 01:30 the next morning: the app day is D, the calendar date the next; both are accepted.
+    const late = t + 12.5 * 3_600_000;
+    expect(() => checkStartedOnDay(late, D, USER_TIME_ZONE, 4)).not.toThrow();
+    expect(() => checkStartedOnDay(late, addDays(D, 1), USER_TIME_ZONE, 4)).not.toThrow();
   });
 
   it('activity: kinds, 1–600 minutes, intensities; a Flux kind refused with the pointer', () => {

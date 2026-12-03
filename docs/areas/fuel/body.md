@@ -13,15 +13,18 @@ and pattern charts, is the next PR.
 
 Each row sits in the food day's collection, so one day read returns food and body together.
 
-| Sort key              | Row      | Rule                                                                  |
-| --------------------- | -------- | --------------------------------------------------------------------- |
-| `fuel#d#<day>#c`      | check-in | one per day; a per-field patch; a row left empty is deleted           |
-| `fuel#d#<day>#w`      | weigh-in | one per day; a second write replaces the first and answers `replaced` |
-| `fuel#d#<day>#a#<id>` | activity | ULID rows, put-if-absent on the id, soft delete, at most 20 a day     |
+| Sort key              | Row      | Rule                                                                     |
+| --------------------- | -------- | ------------------------------------------------------------------------ |
+| `fuel#d#<day>#c`      | check-in | one per day; a per-field patch; a row left empty stays, all null         |
+| `fuel#d#<day>#w`      | weigh-in | one per day; a second write replaces the first; a clear sets `deletedAt` |
+| `fuel#d#<day>#a#<id>` | activity | ULID rows, put-if-absent on the id, soft delete, at most 20 a day        |
 
 - **The day.** A body row's day is the app day (`dayStartHour`). A write may name any date up to the user's
   **calendar** date, so a weigh-in at 01:30 can go on the new date while the app day is still yesterday's. A
   write without a day lands on today's app day. An activity with `startedAt` takes that moment's app day.
+- **Never hard-deleted** (`docs/arch/TECH.md` §2). An emptied check-in is kept all null and a cleared weigh-in
+  keeps its row with `deletedAt`; the view, the series and the export read both as none. A new weigh-in on a
+  cleared day revives the row and replaces nothing.
 - **The view.** `getFuelDay` gains `body: {weighIn, checkin, activities}`. Activities are live only, sorted by
   `startedAt`, then by creation time. An older view without `body` reads as empty (`bodyOf`).
 - **Writes** answer `{view, created[], warnings[]}`, like the food writes. `setWeighIn` also answers
@@ -49,11 +52,15 @@ Each row sits in the food day's collection, so one day read returns food and bod
   - `kind` is one of `walk`, `light_gym`, `sport` or `other`. A Flux session is refused with a pointer to
     Flux, which is joined on read.
   - `minutes` is a whole number, 1–600.
-  - Optional: `intensity` (`easy` or `moderate`), `steps`, `neckOk`, `startedAt` and `note`.
+  - Optional: `intensity` (`easy` or `moderate`), `steps`, `neckOk`, `startedAt` and `note`. `startedAt` must
+    fall on the row's day: that moment's app day or its calendar date. `loggedBy` is `app`, `mcp` or
+    `import`, on every body row.
   - A server-minted repeat warns `duplicate`, naming the earlier id. A repeat is the same kind and minutes on
     the same day, within 120 s. It is still written.
   - A non-empty profile `activityNote` comes back as an `activity_note` warning.
   - A second delete changes nothing. An update after a delete is refused.
+  - The 20-a-day cap is read once, outside the put's CAS, so two writes racing at 19 can both land.
+    Accepted: one person's log, and nothing treats the cap as an invariant.
 - **Writes** use CAS on `updatedAt` with 4 tries, as the food rows do. After a write, reads in the same
   request are strong.
 
@@ -82,7 +89,7 @@ Each row sits in the food day's collection, so one day read returns food and bod
 `BODY_TOOLS` is a separate array beside `FUEL_TOOLS`:
 
 - `log_checkin`
-- `log_weight` (`kg: null` clears)
+- `log_weight` (`kg: null` clears; marked destructive, since it replaces or clears the day's weigh-in)
 - `list_weights` (at most 92 days)
 - `log_activity`
 - `update_activity`
@@ -114,7 +121,8 @@ The wiring:
 - the stub's day-set includes the body days;
 - `contractTests` runs `bodyContract` on both clients;
 - `tools.ts` spreads `BODY_TOOLS`, and `get_day` gains `body`;
-- the Home card's night state mounts the form and the ask;
+- the Home card's night state mounts the form and the ask, keyed by the day (`key={day}`), so a rollover
+  never carries a failed tap's Retry or the draft onto the next day;
 - the dev check's ledger learns the body kinds;
 - `docs/index.md`, `docs/arch/TECH.md` and `docs/areas/mcp/index.md` get their entries;
 - the subpath folds into `fuel/index.ts`.

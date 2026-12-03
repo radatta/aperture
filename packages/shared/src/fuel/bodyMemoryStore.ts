@@ -49,21 +49,21 @@ export class MemoryBodyStore implements BodyStore {
         .sort((a, b) => a.day.localeCompare(b.day)),
     );
   }
-  async replaceCheckin(day: string, next: BodyCheckin | null, expectedUpdatedAt: number | null) {
+  async replaceCheckin(day: string, next: BodyCheckin, expectedUpdatedAt: number | null) {
     const t = this.t();
     const i = t.bodyCheckins.findIndex((c) => c.day === day);
     if ((i === -1 ? null : t.bodyCheckins[i]!.updatedAt) !== expectedUpdatedAt) return false;
-    if (i !== -1) t.bodyCheckins.splice(i, 1);
-    if (next) t.bodyCheckins.push(copy(next));
+    if (i === -1) t.bodyCheckins.push(copy(next));
+    else t.bodyCheckins[i] = copy(next);
     this.commit();
     return true;
   }
-  async replaceWeighIn(day: string, next: WeighIn | null, expectedUpdatedAt: number | null) {
+  async replaceWeighIn(day: string, next: WeighIn, expectedUpdatedAt: number | null) {
     const t = this.t();
     const i = t.weighIns.findIndex((w) => w.day === day);
     if ((i === -1 ? null : t.weighIns[i]!.updatedAt) !== expectedUpdatedAt) return false;
-    if (i !== -1) t.weighIns.splice(i, 1);
-    if (next) t.weighIns.push(copy(next));
+    if (i === -1) t.weighIns.push(copy(next));
+    else t.weighIns[i] = copy(next);
     this.commit();
     return true;
   }

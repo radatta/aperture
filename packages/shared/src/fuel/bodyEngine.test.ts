@@ -1,4 +1,4 @@
-import { beforeEach, describe } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { USER_TIME_ZONE } from '../dates';
 import { createUlid } from '../ulid';
 import { bodyContract } from './bodyContract';
@@ -12,9 +12,11 @@ import type { BodyDayView } from './bodyTypes';
 describe('body engine — contract on the memory store', () => {
   let clock = 0;
   let api: BodyApi;
+  let tables = emptyBodyTables();
+  let eng: BodyEngine<{ day: string; body: BodyDayView }>;
   beforeEach(() => {
     clock = 1_700_000_000_000;
-    const tables = emptyBodyTables();
+    tables = emptyBodyTables();
     const s = new MemoryBodyStore(() => tables);
     let note = '';
     let strong = false;
@@ -36,6 +38,7 @@ describe('body engine — contract on the memory store', () => {
       view,
       activityNote: async () => note,
     });
+    eng = engine;
     api = {
       getFuelDay: async (input = {}) => view(input.day!),
       setNutritionProfile: async (p) => {
@@ -57,5 +60,26 @@ describe('body engine — contract on the memory store', () => {
     advance: (ms) => {
       clock += ms;
     },
+  });
+
+  // Clears never delete a row (docs/arch/TECH.md §2): the stored rows stay, as an all-null check-in and a
+  // weigh-in tombstone, and the export leaves both out.
+  it('body: a cleared check-in and weigh-in keep their rows; the export skips them', async () => {
+    clock = Date.parse('2026-08-20T20:00:00Z');
+    await api.setCheckin('2026-08-20', { energy: 3 });
+    await api.setCheckin('2026-08-20', { energy: null });
+    await api.setWeighIn('2026-08-20', { kg: 74 });
+    await api.setWeighIn('2026-08-20', null);
+    expect(tables.bodyCheckins).toEqual([
+      expect.objectContaining({ day: '2026-08-20', energy: null }),
+    ]);
+    expect(tables.weighIns).toEqual([
+      expect.objectContaining({ kg: 74, deletedAt: expect.any(Number) }),
+    ]);
+    expect(await eng.exportBody()).toEqual({ weighIns: [], bodyActivities: [], bodyCheckins: [] });
+    // A new weigh-in on the cleared day revives the row and replaces nothing.
+    const back = await api.setWeighIn('2026-08-20', { kg: 75 });
+    expect(back.replaced).toBeNull();
+    expect(tables.weighIns).toEqual([expect.objectContaining({ kg: 75, deletedAt: null })]);
   });
 });

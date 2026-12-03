@@ -20,6 +20,7 @@ export interface WeighIn {
   note: string;
   loggedBy: FuelLoggedBy;
   updatedAt: number;
+  deletedAt: number | null; // a cleared day keeps its row (never hard-delete: docs/arch/TECH.md §2)
 }
 
 export interface Activity extends BaseEntity {

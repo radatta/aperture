@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useId, useRef } from 'react';
 import type { KeyboardEvent } from 'react';
 import { Text } from '../../components/Text';
 import { cx } from '../../lib/cx';
@@ -30,6 +30,10 @@ export function ScaleRow<T extends string | number>({
   unsaved?: boolean;
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const labelId = useId();
+  // Space and Enter are handled on keydown (check, never clear); the click they then fire is skipped. Any
+  // other click toggles, including the detail-0 clicks VoiceOver, Voice Control and Switch Control send.
+  const keyed = useRef(false);
   const checked = options.findIndex((o) => o.value === value);
   const stop = checked === -1 ? 0 : checked;
   const check = (i: number) => {
@@ -39,7 +43,8 @@ export function ScaleRow<T extends string | number>({
   };
   const onKeyDown = (e: KeyboardEvent, i: number) => {
     if (e.key === ' ' || e.key === 'Enter') {
-      e.preventDefault(); // checks, never clears: only a pointer tap toggles off
+      e.preventDefault(); // checks, never clears: only a tap toggles off
+      keyed.current = true;
       check(i);
       return;
     }
@@ -58,9 +63,9 @@ export function ScaleRow<T extends string | number>({
     check(to);
   };
   return (
-    <div role="radiogroup" aria-label={label} aria-disabled={disabled || undefined}>
+    <div role="radiogroup" aria-labelledby={labelId} aria-disabled={disabled || undefined}>
       <div className="mb-1 flex items-baseline justify-between gap-2">
-        <Text size="sm" tone="muted">
+        <Text id={labelId} size="sm" tone="muted">
           {label}
         </Text>
         {unsaved && (
@@ -86,9 +91,15 @@ export function ScaleRow<T extends string | number>({
               onKeyDown={(e) => onKeyDown(e, i)}
               onKeyUp={(e) => {
                 if (e.key === ' ') e.preventDefault();
+                // Any click the key fires has run by now (Enter's on keydown, Space's on keyup).
+                setTimeout(() => (keyed.current = false));
               }}
-              onClick={(e) => {
-                if (e.detail === 0) return; // a keyboard click: handled on keydown
+              onPointerDown={() => (keyed.current = false)}
+              onClick={() => {
+                if (keyed.current) {
+                  keyed.current = false;
+                  return;
+                }
                 onChange(on ? null : o.value);
               }}
               className={cx(
