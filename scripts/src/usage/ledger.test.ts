@@ -268,6 +268,11 @@ describe('scoreRows', () => {
         lastCall: T(100),
       })[0]!.atActual!;
     expect(at(big)).toBeGreaterThan(at(small));
+    // a plan checker the merged PR ran is charged at its price; one it didn't run, not at all
+    const ran = [
+      { ...rows[0]!, lines: 50, runs: [{ agentType: 'plan-reviewer', model: 'm', qu: 1 }] },
+    ];
+    expect(at(ran) - at(small)).toBeCloseTo(units.prices.get('plan-reviewer')!.v, 6);
   });
 });
 

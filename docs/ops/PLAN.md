@@ -56,9 +56,9 @@ flag, a name another file matches on.
   single quotes when they hold anything the shell reads, and the repo paths it searched — each one existing,
   relative, with no `..` (never the root as a whole). No pipe (one `-e` per form), `;`, `&`, redirection or `$`
   outside quotes. Searches in one cell are separated by `;`. A search the Bash hooks would refuse (a secrets-dir
-  name, a slash before `curl`, a kill shape, a wide `.{M,N}` pad) is refused too, since the reviewer couldn't type
-  it: respell the pattern (a one-letter bracket class such as `secre[t]`) or describe it in words. The check is
-  `scripts/src/plan-lint/hook-deny.ts`, held to the hooks' own fixtures.
+  name, a slash before `curl`, a kill shape, a wide `.{M,N}` pad, a `git … commit`) is refused too, since the
+  reviewer couldn't type it: respell the pattern (a one-letter bracket class such as `secre[t]`) or describe it in
+  words. The check is `scripts/src/plan-lint/hook-deny.ts`, held to the hooks' own fixtures.
 - Full takes two searches per row: the identifier, and its other form (a string literal, snake or kebab case, the
   wire name). Between them they cover docs, shell, infra, tests and the extension wherever the name can occur.
 

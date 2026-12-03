@@ -18,8 +18,9 @@ export const BASH_HOOKS: Record<string, string> = {
   'coi-reverse-shell-guard.sh':
     'mirrored: coiDeny (the search-load arm reduced to a command starting git grep)',
   'gh-safety-guard.sh':
-    'mirrored: ghSafetyDeny (not its -C directory or current-branch arms: checkout state)',
-  'precommit-guard.sh': 'not mirrored: its denies read the branch, the staged diff and the message',
+    'mirrored: ghSafetyDeny (its current-branch arm is checkout state; a push behind git -C <dir> other than . is flagged)',
+  'precommit-guard.sh':
+    'flagged whole: precommitDeny refuses any command its git … commit gate admits (past the gate it reads the branch, the staged diff and identity words in the text)',
   'validation-cadence.sh': 'not mirrored: it never denies',
   'board-heavy-guard.sh': 'not mirrored: it exits at once on a command starting git',
 };
@@ -163,31 +164,38 @@ export function coiDeny(command: string): string | undefined {
 
 // ---- gh-safety-guard.sh ----
 
-const ARG = String.raw`(?:[^\s"']+|"[^"]*"|'[^']*')`;
-// One git global option, tried sticky at an offset just past its whitespace.
+// The guards' [[:space:]] under C.UTF-8 is ASCII whitespace: JS \s also takes U+00A0 and friends, which would end
+// an option value early and miss a verb the guard sees.
+const S = String.raw`[ \t\n\r\f\v]`;
+const ARG = String.raw`(?:[^ \t\n\r\f\v"']+|"[^"]*"|'[^']*')`;
+// One git global option, tried sticky at an offset just past its whitespace; the last is any dash word, as
+// precommit-guard's GITOPTS takes one.
 const OPTS = [
-  re(`-[Cc]\\s+${ARG}`, 'uy'),
-  re(`--(?:git-dir|work-tree|namespace|exec-path|config-env)\\s+${ARG}`, 'uy'),
+  re(`-[Cc]${S}+${ARG}`, 'uy'),
+  re(`--(?:git-dir|work-tree|namespace|exec-path|config-env)${S}+${ARG}`, 'uy'),
   re(`--[a-z-]+(?:=${ARG})?`, 'uy'),
   /-[a-zA-Z]+/uy,
+  re(`-${ARG}`, 'uy'),
 ];
-const WS = /\s+/uy;
-const PUSH = /\s+push\b/uy;
+const WS = re(`${S}+`, 'uy');
+// precommit's gate has no \b on either side of git … commit, so `legit commits` passes it too
+const VERB = { push: re(`${S}+push\\b`, 'uy'), commit: re(`${S}+commit`, 'uy') };
 const GIT_WORD = /\bgit/g;
+const GIT_ANY = /git/g;
 
-// The offsets just past `push` where `\bgit(\s+<option>)*\s+push\b` matches in this line. Each offset is visited
-// once over the whole line, so it's linear in the options, never the exponential backtrack of one regex.
-function pushEnds(line: string): number[] {
+// The offsets just past the verb where `\bgit(\s+<option>)*\s+<verb>\b` matches in this line. Each offset is
+// visited once over the whole line, so it's linear in the options, never the exponential backtrack of one regex.
+function verbEnds(line: string, verb: RegExp, git = GIT_WORD): number[] {
   const seen = new Set<number>();
   const ends: number[] = [];
-  for (const g of line.matchAll(GIT_WORD)) {
+  for (const g of line.matchAll(git)) {
     const todo = [g.index + 3];
     while (todo.length) {
       const at = todo.pop()!;
       if (seen.has(at)) continue;
       seen.add(at);
-      PUSH.lastIndex = at;
-      if (PUSH.test(line)) ends.push(PUSH.lastIndex);
+      verb.lastIndex = at;
+      if (verb.test(line)) ends.push(verb.lastIndex);
       WS.lastIndex = at;
       if (!WS.test(line)) continue;
       const from = WS.lastIndex;
@@ -202,16 +210,22 @@ function pushEnds(line: string): number[] {
   return ends;
 }
 
-// `\s+([^|;&]*\s)?X` right after a push: X at a word start before the command ends.
-function afterPush(line: string, end: number, x: RegExp): boolean {
-  const tail = line.slice(end);
-  if (!/^\s/.test(tail)) return false;
-  for (let p = 1; p <= tail.length; p++) {
-    if (/\s/.test(tail[p - 1]!)) {
-      x.lastIndex = p;
-      if (x.test(tail)) return true;
+// `\s+([^|;&]*\s)?X` right after any of these push ends: X at a word start before the command ends. An end inside a
+// stretch an earlier end already scanned adds no word start, so each character is scanned once (linear, not one
+// scan per end).
+function afterPush(line: string, ends: number[], x: RegExp): boolean {
+  let done = -1;
+  for (const end of [...ends].sort((a, b) => a - b)) {
+    if (end <= done || !/\s/.test(line[end] ?? '')) continue;
+    for (let p = end + 1; p <= line.length; p++) {
+      const c = line[p - 1]!;
+      if (/\s/.test(c)) {
+        x.lastIndex = p;
+        if (x.test(line)) return true;
+      }
+      done = p;
+      if ('|;&'.includes(c)) break;
     }
-    if ('|;&'.includes(tail[p - 1]!)) return false;
   }
   return false;
 }
@@ -225,15 +239,26 @@ const BOT_ARGS = /(?:\bpnpm\s+(?:run\s+)?bot|bot\/cli\.ts)\b[^|;&]*/;
 const BOT_PUSH = /(?:bot|cli\.ts)\s+push\b/;
 const TARGET = /[\s:/+"'](?:main|master|dev)(?:[^A-Za-z0-9_./-]|$)/;
 const BOT_FORCE = /\s(?:-f|--force|--force-with-lease)\b/;
-const PR_MERGE = /\bgh\s+pr\s+(?:merge|review)\b|\bgh\s+api\b.*pulls\/[0-9]+\/(?:merge|reviews)\b/;
+// `s` on every `.*`: grep's . crosses \r, U+2028 and U+2029 inside a line, JS's doesn't without it
+const PR_MERGE = /\bgh\s+pr\s+(?:merge|review)\b|\bgh\s+api\b.*pulls\/[0-9]+\/(?:merge|reviews)\b/s;
 const SECRETS = /(?:^|[^A-Za-z0-9_])\.secret/iu;
 const LS_ONLY = /^[ \t\n\r\f\v]*(?:ls|stat)[ \t\n\r\f\v][^;&|<>`$()\n]*$/;
 const FORCE = /(?:-f\b|--force\b|--force-with-lease\b|\+[^ \t\n\r\f\v])/y;
 const DELETE = /(?:--delete\b|-d\b|:[^ \t\n\r\f\v])/y;
 const ALL = /--(?:all|mirror|branches)\b/y;
-const GIT_DIR = /\bgit\s.*--(?:git-dir|work-tree)\b/;
+// `\bgit\s.*X` as one forward search from the first `git `: never a backtrack from every git word
+const GIT_SP = /\bgit\s/;
+const afterGit = (line: string, x: RegExp) => {
+  const g = GIT_SP.exec(line);
+  if (!g) return false;
+  x.lastIndex = g.index + 3;
+  return x.test(line);
+};
+const GIT_DIR = /--(?:git-dir|work-tree)\b/g;
+// gh-safety cds into a -C dir to read its branch, and denies when it can't: only `.` is sure to be enterable
+const DASH_C = /(?<=\s)-C\s+(?!\.(?:\s|$))/g;
 const GH_AUTH = /\bgh\s+auth\s+(?:login|refresh|token|setup-git)\b/;
-const RAW_API = /(?:curl|wget)\s.*api\.github\.com/;
+const RAW_API = /(?:curl|wget)\s.*api\.github\.com/s;
 
 // The class of a deny gh-safety-guard.sh gives on this command's text alone, else undefined.
 export function ghSafetyDeny(command: string): string | undefined {
@@ -251,20 +276,33 @@ export function ghSafetyDeny(command: string): string | undefined {
   }
   if (any(PR_MERGE)) return 'a PR merge or review';
   if (any(SECRETS) && !LS_ONLY.test(command)) return 'the secrets dir';
-  const pushes = lines.map((l) => [l, pushEnds(l)] as const).filter(([, e]) => e.length);
-  const tail = (x: RegExp) => pushes.some(([l, e]) => e.some((end) => afterPush(l, end, x)));
+  const pushes = lines.map((l) => [l, verbEnds(l, VERB.push)] as const).filter(([, e]) => e.length);
+  const tail = (x: RegExp) => pushes.some(([l, e]) => afterPush(l, e, x));
   if (tail(FORCE)) return 'a force push';
   if (tail(DELETE)) return 'a push delete';
   if (tail(ALL)) return 'an every-branch push';
   if (pushes.length) {
-    if (any(GIT_DIR)) return 'a push behind --git-dir or --work-tree';
+    if (lines.some((l) => afterGit(l, GIT_DIR))) return 'a push behind --git-dir or --work-tree';
     if (any(TARGET)) return 'a push to a deploy branch';
+    if (pushes.some(([l]) => afterGit(l, DASH_C))) return 'a push behind git -C';
   }
   if (any(GH_AUTH)) return 'a gh auth verb';
   if (any(RAW_API)) return 'raw HTTP to the GitHub API';
   return undefined;
 }
 
+// ---- precommit-guard.sh ----
+
+// Any command its gate admits (continuations joined, then per line): past the gate it denies on the branch, the
+// staged diff, identity words anywhere in the text (scripts/src/commit-identity.ts) and the message, so a search
+// carrying a git … commit shape is refused here whole rather than ported arm by arm.
+export function precommitDeny(command: string): string | undefined {
+  const flat = command.replaceAll('\\\n', ' ');
+  return flat.split('\n').some((l) => verbEnds(l, VERB.commit, GIT_ANY).length)
+    ? 'a git commit shape'
+    : undefined;
+}
+
 // The first registered guard, in settings order, that refuses this command on its text; undefined when none does.
 export const hookDeny = (command: string): string | undefined =>
-  coiDeny(command) ?? ghSafetyDeny(command);
+  coiDeny(command) ?? ghSafetyDeny(command) ?? precommitDeny(command);

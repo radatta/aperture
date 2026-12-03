@@ -221,6 +221,7 @@ describe('census', () => {
       ['a slash before curl or wget', ['', 'curl'].join('/'), "'[/]curl'"],
       ['kill shape', ['socket', 'socket'].join('.'), "'socket[.]socket'"],
       ['search load: pad', `'x.{0,${8 * 10}}'`, "'x.{0,19}'"],
+      ['a git commit shape', `'git ${['com', 'mit'].join('')}'`, "'git commi[t]'"],
     ];
 
     it.each(cases)('refuses %s, and passes its respelling', (cls, refused, respelt) => {
