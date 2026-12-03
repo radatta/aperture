@@ -260,7 +260,10 @@ export function fuelContract(h: FuelHarness) {
     await api.setNutritionTargets({ effectiveFrom: addDays(DAY, -5), cal: 2100 });
     expect((await api.getNutritionTargets()).live).toMatchObject({ cal: 2100, fluxDaysPerWeek: 4 });
     expect((await api.getBodySummary({ days: 7 })).flux.goal).toBe(4);
-    // On a version's own start day, a goal-only change still writes (the numbers alone would match).
+    // On a version's own start day, a goal-only change still writes (the numbers alone would match). A second
+    // on: a tie on the day goes to the later id, and the Lambda client mints each call's ULID afresh, so two in
+    // one frozen millisecond would order at random.
+    h.advance(1_000);
     const sameDay = await api.setNutritionTargets({
       effectiveFrom: addDays(DAY, -5),
       fluxDaysPerWeek: 5,
