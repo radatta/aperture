@@ -1,5 +1,11 @@
 import { useState } from 'react';
-import { AUTH_HEADER, chunkFuelImport, dryRunChunks, parseFuelImport } from '@aperture/shared';
+import {
+  AUTH_HEADER,
+  chunkFuelImport,
+  dryRunChunks,
+  FUEL_LIMITS,
+  parseFuelImport,
+} from '@aperture/shared';
 import type {
   FuelImportResult,
   FuelWarning,
@@ -62,7 +68,9 @@ const targetLine = (t: NutritionTargets) =>
     `${n(t.fatG)} g fat`,
     `${n(t.carbsG)} g carbs`,
     ...(t.steps != null ? [`${n(t.steps)} steps`] : []),
-    ...(t.fluxDaysPerWeek != null ? [`Flux ${t.fluxDaysPerWeek} days a week`] : []),
+    ...(t.fluxDaysPerWeek != null
+      ? [`Flux ${t.fluxDaysPerWeek} ${t.fluxDaysPerWeek === 1 ? 'day' : 'days'} a week`]
+      : []),
   ]
     .map((part) => part.replaceAll(' ', '\u00a0'))
     .join('\u00a0· ');
@@ -104,10 +112,11 @@ function TargetsCard() {
       const v = vals[k].trim();
       if (!v) continue;
       const x = Number(v);
+      const max = FUEL_LIMITS.fluxGoalMax;
+      if (k === 'fluxDaysPerWeek' && !(Number.isInteger(x) && x >= 0 && x <= max))
+        return setMsg({ ok: false, text: `${label} must be a whole number from 0 to ${max}.` });
       if (!Number.isFinite(x) || x < 0)
         return setMsg({ ok: false, text: `${label} must be a number, 0 or more.` });
-      if (k === 'fluxDaysPerWeek' && !(Number.isInteger(x) && x <= 7))
-        return setMsg({ ok: false, text: `${label} must be a whole number from 0 to 7.` });
       patch[k] = x;
     }
     if (Object.keys(patch).length === 0)

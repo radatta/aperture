@@ -50,9 +50,6 @@ export class MemoryFuelStore implements FuelStore {
   bodyRows(day: string) {
     return this.body.bodyRows(day);
   }
-  bodyRange(from: string, to: string) {
-    return this.body.bodyRange(from, to);
-  }
   async fluxSets(from: string, to: string) {
     return copy(this.fluxSetsOf().filter((f) => f.day >= from && f.day <= to));
   }
@@ -86,6 +83,9 @@ export class MemoryFuelStore implements FuelStore {
   }
   async dayWithBody(day: string) {
     return { rows: this.rows(day), body: await this.body.bodyRows(day) };
+  }
+  async rangeWithBody(from: string, to: string) {
+    return { rows: await this.rangeRows(from, to), body: await this.body.bodyRange(from, to) };
   }
   async rangeRows(from: string, to: string) {
     const t = this.t();

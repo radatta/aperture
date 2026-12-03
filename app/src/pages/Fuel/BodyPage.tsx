@@ -84,6 +84,7 @@ function CheckinCard({
           checkin={day.data?.checkin ?? null}
           disabled={!day.data}
           onPatch={onPatch}
+          titled
         />
       )}
       {[

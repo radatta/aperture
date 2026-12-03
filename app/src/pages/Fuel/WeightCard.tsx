@@ -7,7 +7,6 @@ import { Card } from '../../components/Card';
 import { DayChart } from '../../components/DayChart';
 import { Field } from '../../components/Field';
 import { Text } from '../../components/Text';
-import { dayLabel } from '../../modules/log/dayLabel';
 
 const fmtKg = (n: number) => `${n.toFixed(1)} kg`;
 const fmtRate = (r: number) =>
@@ -34,6 +33,10 @@ export function WeightCard({
   onSave: (day: string, input: WeighInInput | null) => Promise<unknown>;
 }) {
   const yesterday = addDays(today, -1);
+  // Today, Yesterday, then "Nov 28", as the latest line above the list reads.
+  const label = (d: string) =>
+    d === today ? 'Today' : d === yesterday ? 'Yesterday' : fmtMonthShortDay(d);
+  const said = (d: string) => (d === today || d === yesterday ? label(d).toLowerCase() : label(d));
   const [day, setDay] = useState(today);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -65,14 +68,14 @@ export function WeightCard({
   const save = async () => {
     const kg = parseKg(text);
     if (kg === null) return setError('Enter a weight in kg, like 72.5');
-    if (await run(day, { kg }, `Saved ${fmtKg(kg)} for ${dayLabel(day, today).toLowerCase()}.`)) {
+    if (await run(day, { kg }, `Saved ${fmtKg(kg)} for ${said(day)}.`)) {
       setText('');
       if (day !== today && day !== yesterday) setDay(today);
+      field.current?.focus(); // an emptied field disables Save: focus stays on the field, never the page
     }
   };
   const clear = async (d: string) => {
-    if (await run(d, null, `Cleared ${dayLabel(d, today).toLowerCase()}’s weigh-in.`))
-      list.current?.focus(); // the row's button is gone: focus goes back to the list, never to the page
+    if (await run(d, null, `Cleared ${said(d)}’s weigh-in.`)) list.current?.focus(); // the row's button is gone: focus goes back to the list, never to the page
   };
 
   const trendLine = weight.points.map((p) => ({ day: p.day, value: p.trend }));
@@ -83,7 +86,7 @@ export function WeightCard({
       <Text as="h2" size="lg" weight="semibold">
         Weight
       </Text>
-      {weight.latest ? (
+      {weight.latest && (
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
           <Text size="xl" weight="semibold" tabular>
             {fmtKg(weight.latest.kg)}
@@ -98,14 +101,10 @@ export function WeightCard({
           )}
           <Text size="sm" tone="muted" tabular>
             {weight.ratePerWeek === null
-              ? `Rate after ${RATE_MIN_POINTS} weigh-ins in ${RATE_WINDOW_DAYS} days`
+              ? `Rate needs ${RATE_MIN_POINTS} weigh-ins in ${RATE_WINDOW_DAYS} days`
               : fmtRate(weight.ratePerWeek)}
           </Text>
         </div>
-      ) : (
-        <Text size="sm" tone="muted">
-          No weigh-ins in this range. Log one below.
-        </Text>
       )}
       <DayChart
         from={weight.from}
@@ -113,10 +112,10 @@ export function WeightCard({
         points={weight.points.map((p) => ({ day: p.day, value: p.kg }))}
         line={trendLine}
         fmt={fmtKg}
-        empty="No weigh-ins in this range"
+        empty="No weigh-ins in this range. Log one below."
         label={
           weight.latest
-            ? `Weight, ${weight.points.length} weigh-ins since ${fmtMonthShortDay(weight.from)}; trend ${fmtKg(weight.trend!)}`
+            ? `Weight, ${weight.points.length} ${weight.points.length === 1 ? 'weigh-in' : 'weigh-ins'} since ${fmtMonthShortDay(weight.from)}; trend ${fmtKg(weight.trend!)}`
             : 'Weight: no weigh-ins'
         }
       />
@@ -195,14 +194,14 @@ export function WeightCard({
             {recent.map((p) => (
               <li key={p.day} className="flex items-center justify-between gap-2">
                 <Text size="sm" tabular>
-                  {dayLabel(p.day, today)} · {fmtKg(p.kg)}
+                  {label(p.day)} · {fmtKg(p.kg)}
                 </Text>
                 <span className="flex gap-1">
                   <Button
                     variant="quiet"
                     size="sm"
                     className="min-h-11"
-                    aria-label={`Update ${dayLabel(p.day, today)}`}
+                    aria-label={`Update ${label(p.day)}`}
                     onClick={() => {
                       onDay(p.day);
                       setText(String(p.kg));
@@ -215,7 +214,7 @@ export function WeightCard({
                     variant="quiet"
                     size="sm"
                     className="min-h-11"
-                    aria-label={`Clear ${dayLabel(p.day, today)}`}
+                    aria-label={`Clear ${label(p.day)}`}
                     disabled={busy}
                     onClick={() => void clear(p.day)}
                   >

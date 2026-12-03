@@ -26,8 +26,8 @@ point at `get_nutrition_profile`.
     macros to one decimal.
   - The targets live on a day are the last version with `effectiveFrom` ≤ the day, ties to the later id. A
     new version carries unset fields from the one live at its date; the first needs all four macros.
-    A version may also carry `fluxDaysPerWeek` (0–7, null: none), the Body page's Flux goal; a row from
-    before it reads null ([body](body.md) §7).
+    A version may also carry `fluxDaysPerWeek`, the Body page's Flux goal ([body](body.md) §6 for its range; a
+    row from before it reads null, §7).
   - Status is by calories against that day's target: `hit` at ≥ 97%, `close` at ≥ 85%, else `under`. No
     target: no status.
   - A day is **partial** when its flag is true, or the flag is unset and it has under 1,000 cal. An

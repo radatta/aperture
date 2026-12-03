@@ -11,9 +11,11 @@ const NECK_MIN_DAYS = 3;
 
 const fmtDeg = (n: number) => `${n}°`;
 
+// A goal of 0 (a week off) reads as no goal: "of 0" would count against nothing.
 function fluxLine(flux: BodySummary['flux']): string {
-  const days = flux.goal === null ? `${flux.weekDays}` : `${flux.weekDays} of ${flux.goal}`;
-  return `Flux · ${days} ${(flux.goal ?? flux.weekDays) === 1 ? 'day' : 'days'} this week`;
+  const goal = flux.goal || null;
+  const days = goal === null ? `${flux.weekDays}` : `${flux.weekDays} of ${goal}`;
+  return `Flux · ${days} ${(goal ?? flux.weekDays) === 1 ? 'day' : 'days'} this week`;
 }
 
 function sinceLine(flux: BodySummary['flux']): string {

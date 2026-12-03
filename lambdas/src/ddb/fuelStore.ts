@@ -135,15 +135,24 @@ export class DynamoFuelStore implements FuelStore {
       .filter((it) => /^fuel#d#\d{4}-\d{2}-\d{2}#w$/.test(it.SK))
       .map((it) => toEntity<WeighIn>(it));
   }
-  // The summary's check-ins and activities: one bounded Query over the days, tombstones included.
-  async bodyRange(from: string, to: string, consistent?: boolean): Promise<BodyRange> {
+  // The body summary's read: one bounded Query over the days, parsed for both (tombstones included).
+  async rangeWithBody(
+    from: string,
+    to: string,
+    consistent?: boolean,
+  ): Promise<{ rows: FuelDayRows[]; body: BodyRange }> {
     const items = await this.doc.query(this.p(), sk.fuelDaysPrefix(), {
       consistent,
       from: sk.fuelDay(from),
       to: `${sk.fuelDay(to)}${SK_END}`,
     });
+    const rows = new Map<string, FuelDayRows>();
+    dayOf(items, rows);
     const x = bodyExportOf(items);
-    return { checkins: x.bodyCheckins, activities: x.bodyActivities };
+    return {
+      rows: [...rows.values()].sort((a, b) => a.day.localeCompare(b.day)),
+      body: { checkins: x.bodyCheckins, activities: x.bodyActivities, weighIns: x.weighIns },
+    };
   }
   replaceCheckin(day: string, next: BodyCheckin, expectedUpdatedAt: number | null) {
     return won(() =>

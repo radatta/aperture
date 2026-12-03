@@ -84,14 +84,18 @@ function summaryOf(c: BodyCheckin): string {
 // The night check-in, inside the Fuel card: one tap per answer, each tap one write, nothing written on
 // mount. Complete when the card opens, it is one summary line with Edit. `disabled` while the day can't be
 // read: a form over an unknown row would overwrite what it can't see.
+// `titled`: a card that already heads it "Check-in" (the Body page) keeps the form's own heading for screen
+// readers only, so the words don't show twice.
 export function CheckinForm({
   checkin,
   onPatch,
   disabled = false,
+  titled = false,
 }: {
   checkin: BodyCheckin | null;
   onPatch: (p: CheckinPatch) => Promise<unknown>;
   disabled?: boolean;
+  titled?: boolean;
 }) {
   const { draft, failed, send, retry } = usePatchQueue(onPatch);
   const [collapsed, setCollapsed] = useState(() => isComplete(checkin));
@@ -129,7 +133,7 @@ export function CheckinForm({
     return (
       <div className="flex items-baseline justify-between gap-2">
         <Text size="sm" tone="muted" tabular>
-          Check-in · {summaryOf(checkin)}
+          {titled ? 'Today' : 'Check-in'} · {summaryOf(checkin)}
         </Text>
         <Button
           variant="quiet"
@@ -170,7 +174,7 @@ export function CheckinForm({
       aria-labelledby={headingId}
       className="flex flex-col gap-3 outline-none"
     >
-      <Text id={headingId} size="sm" weight="semibold">
+      <Text id={headingId} size="sm" weight="semibold" className={titled ? 'sr-only' : undefined}>
         Check-in
       </Text>
       <ScaleRow

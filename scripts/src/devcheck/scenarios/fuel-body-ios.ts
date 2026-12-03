@@ -5,10 +5,9 @@
 // iPhone lane's partition, ledgered and emptied at cleanup. `nav` has no Fuel tab, so Home's Fuel card is the way in;
 // Home is pinned to Morning, where that card sits second, and the closing relaunch drops the pin (it isn't kept).
 import type { IosOp } from '../../mailroom/sim';
-import { datesFor, type Scenario } from '../scenario';
+import type { Scenario } from '../scenario';
+import { appDay, shared } from './fuel-body';
 import { FUEL_BODY_IOS_PATHS } from './ios-paths';
-
-const daysBack = (n: number) => datesFor(new Date(Date.now() - n * 86_400_000)).today;
 
 const BODY_KG: IosOp[] = [
   { op: 'launch' },
@@ -57,7 +56,7 @@ export const fuelBodyIos: Scenario = {
       id: 'iphone-body-kg',
       entry: 'ios',
       kind: 'nominal',
-      what: 'The Body page in the iPhone PWA: tapping the kg field doesn’t zoom the page, the field stays above the keyboard, and the charts sit inside their cards',
+      what: 'The Body page in the iPhone PWA: tapping the kg field doesn’t zoom the page and the field stays above the keyboard; screenshots of the charts',
     },
   ],
   steps: [
@@ -67,12 +66,14 @@ export const fuelBodyIos: Scenario = {
       cost: 'slow',
       title: 'Three past weigh-ins, so the weight chart draws (API)',
       async run(ctx) {
+        // The app day by the shared helpers, as fuel-body's seeds are, so a DST change can't shift a seed.
+        const [today, S] = await Promise.all([appDay(ctx), shared()]);
         for (const [n, kg] of [
           [20, 74],
           [15, 73.5],
           [10, 73],
         ] as const)
-          await ctx.api.writes.setWeighIn(daysBack(n), { kg });
+          await ctx.api.writes.setWeighIn(S.addDays(today, -n), { kg });
       },
     },
     {

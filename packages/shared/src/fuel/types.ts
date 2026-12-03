@@ -353,6 +353,7 @@ export const FUEL_LIMITS = {
   amountText: 80,
   note: 500,
   stepsMax: 200_000,
+  fluxGoalMax: 7, // Flux days a week
   components: 12,
   allergens: 30,
   allergenTag: 40,

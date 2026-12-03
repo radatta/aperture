@@ -169,8 +169,8 @@ describe('DynamoFuelStore — body rows beside the food rows', () => {
   });
 
   // The summary's two range reads (T43): each one Query, bounded on both ends; tombstones come back (the
-  // summary drops them, as it does a cleared weigh-in).
-  it('the summary reads: body and Flux ranges hold their from and to, one Query each', async () => {
+  // summary drops them). The day range is read once, for its food rows and its body rows both.
+  it('the summary reads: the day and Flux ranges hold their from and to, one Query each', async () => {
     const doc = new InMemoryDoc();
     const s = new DynamoFuelStore(doc, liveWrites(doc, 'prod'), 'u1');
     const days = ['2026-01-04', '2026-01-05', '2026-01-06', '2026-01-07'];
@@ -185,11 +185,22 @@ describe('DynamoFuelStore — body rows beside the food rows', () => {
         deletedAt: i === 2 ? 5 : null,
       });
     }
-    await s.replaceWeighIn(days[1]!, W(days[1]!, 74, 1), null); // a weigh-in is not a check-in or activity
+    await s.replaceWeighIn(days[1]!, W(days[1]!, 74, 1), null);
+    await s.replaceWeighIn(days[2]!, W(days[2]!, 73, 1, 1), null); // a cleared day
+    await s.replaceMeta(
+      days[2]!,
+      { day: days[2]!, partial: true, note: '', hunger: null, updatedAt: 1 },
+      null,
+    );
     const before = doc.queries.length;
-    const r = await s.bodyRange(days[1]!, days[2]!);
-    expect(r.checkins.map((c) => c.day)).toEqual([days[1], days[2]]);
-    expect(r.activities.map((x) => x.id)).toEqual(['A1', 'A2']);
+    const r = await s.rangeWithBody(days[1]!, days[2]!);
+    expect(r.body.checkins.map((c) => c.day)).toEqual([days[1], days[2]]);
+    expect(r.body.activities.map((x) => x.id)).toEqual(['A1', 'A2']);
+    expect(r.body.weighIns.map((w) => [w.day, w.deletedAt])).toEqual([
+      [days[1], null],
+      [days[2], 1],
+    ]);
+    expect(r.rows.map((x) => [x.day, x.meta?.partial ?? null])).toEqual([[days[2], true]]);
     const f = await s.fluxSets(days[1]!, days[2]!);
     expect(f.map((x) => [x.id, x.deletedAt])).toEqual([
       ['F1', null],

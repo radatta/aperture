@@ -41,9 +41,10 @@ describe('fuel engine', () => {
   });
 
   it('a targets row from before the Flux goal reads it as null, everywhere it is read (T42)', async () => {
-    const { e, tables } = engine();
+    const { e, tables, tick } = engine();
+    // An id below any minted ULID, so the same-day tie goes to the new version on its id, not the fixture's.
     const old = {
-      id: 'T1',
+      id: '0000',
       userId: 'u',
       createdAt: 1,
       updatedAt: 1,
@@ -65,6 +66,12 @@ describe('fuel engine', () => {
     // A goal-only set over it writes a version, the numbers carried.
     const r = await e.setNutritionTargets({ effectiveFrom: '2026-01-01', fluxDaysPerWeek: 3 });
     expect(r).toMatchObject({ created: true, targets: { cal: 2000, fluxDaysPerWeek: 3 } });
+    expect((await e.getNutritionTargets()).live).toMatchObject({ fluxDaysPerWeek: 3 });
+    // The summary's goal is the one live on its `to`: a later version doesn't reach back.
+    tick(1_000);
+    await e.setNutritionTargets({ effectiveFrom: '2026-08-01', fluxDaysPerWeek: 5 });
+    expect((await e.getBodySummary({ days: 7 })).flux.goal).toBe(5);
+    expect((await e.getBodySummary({ days: 7, to: '2026-07-15' })).flux.goal).toBe(3);
   });
 
   it('the library holds at most its cap of live foods', async () => {
