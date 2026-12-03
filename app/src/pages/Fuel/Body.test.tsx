@@ -1,0 +1,394 @@
+import { describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { addDays, isUlid } from '@aperture/shared';
+import type { FluxSet } from '@aperture/shared';
+import { bodySummary } from '@aperture/shared/fuel-body';
+import type {
+  Activity,
+  BodyCheckin,
+  BodyDayView,
+  BodySummary,
+  WeighIn,
+} from '@aperture/shared/fuel-body';
+import { BodyView } from './BodyPage';
+import type { BodyActions, BodyRead } from './BodyPage';
+
+// The Body page against its local read and write interfaces, before the data hooks are wired. Every row is
+// synthetic and patterned.
+const TODAY = '2026-08-20'; // a Thursday
+const day = (n: number) => addDays(TODAY, n);
+
+const weighIn = (d: string, kg: number): WeighIn => ({
+  day: d,
+  kg,
+  measuredAt: null,
+  context: '',
+  note: '',
+  loggedBy: 'app',
+  updatedAt: 1,
+  deletedAt: null,
+});
+const checkin = (d: string, p: Partial<BodyCheckin>): BodyCheckin => ({
+  day: d,
+  sleepHours: null,
+  sleepQuality: null,
+  energy: null,
+  neckPain: null,
+  stomach: null,
+  mood: null,
+  note: '',
+  updatedAt: 1,
+  ...p,
+});
+const activity = (id: string, kind: Activity['kind'], minutes: number): Activity => ({
+  id,
+  userId: 'u',
+  createdAt: 1,
+  updatedAt: 1,
+  deletedAt: null,
+  day: TODAY,
+  kind,
+  minutes,
+  intensity: null,
+  steps: null,
+  neckOk: null,
+  startedAt: null,
+  note: '',
+  loggedBy: 'app',
+});
+const fluxSet = (d: string, exerciseId: string, avgPeakDeg: number | null): FluxSet =>
+  ({
+    id: `${exerciseId}-${d}`,
+    userId: 'u',
+    createdAt: 1,
+    updatedAt: 1,
+    deletedAt: null,
+    day: d,
+    exerciseId,
+    kind: avgPeakDeg === null ? 'holdAtTarget' : 'romReps',
+    side: null,
+    condition: null,
+    count: 5,
+    avgPeakDeg,
+    avgErrorDeg: null,
+    rom: { pitch: 0, yaw: 0, roll: 0 },
+    calibrated: true,
+    delegate: null,
+    durationSec: 60,
+    completedAt: 1,
+    repTaskId: null,
+    stoppedEarly: false,
+    planned: 5,
+  }) as FluxSet;
+
+function summary(over: Partial<Parameters<typeof bodySummary>[0]> = {}): BodySummary {
+  return bodySummary({
+    from: day(-91),
+    to: TODAY,
+    today: TODAY,
+    weighIns: [weighIn(day(-6), 72), weighIn(day(-3), 72.5), weighIn(day(-1), 73)],
+    checkins: [checkin(day(-1), { energy: 3, neckPain: 2, sleepHours: 7 })],
+    activities: [],
+    sets: [
+      // Rotation on 3 days draws a chip; lateral flexion on 2 days doesn't; chin tuck is a count kind.
+      fluxSet(day(-1), 'cervical-rotation', 40),
+      fluxSet(day(-2), 'cervical-rotation', 42),
+      fluxSet(day(-4), 'cervical-rotation', 44),
+      fluxSet(day(-1), 'cervical-lateral-flexion', 30),
+      fluxSet(day(-2), 'cervical-lateral-flexion', 32),
+      fluxSet(day(-1), 'chin-tuck', null),
+      fluxSet(day(-2), 'chin-tuck', null),
+      fluxSet(day(-4), 'chin-tuck', null),
+    ],
+    days: [],
+    goal: 5,
+    ...over,
+  });
+}
+
+const read = <T,>(data: T | undefined, p: Partial<BodyRead<T>> = {}): BodyRead<T> => ({
+  data,
+  isPending: false,
+  isError: false,
+  refetch: vi.fn(),
+  ...p,
+});
+
+function actions(over: Partial<BodyActions> = {}): BodyActions {
+  return {
+    setWeighIn: vi.fn(async () => {}),
+    setCheckin: vi.fn(async () => {}),
+    logActivity: vi.fn(async () => {}),
+    updateActivity: vi.fn(async () => {}),
+    deleteActivity: vi.fn(async () => {}),
+    ...over,
+  };
+}
+
+function page(
+  opts: {
+    s?: BodyRead<BodySummary>;
+    today?: BodyDayView;
+    note?: string;
+    a?: BodyActions;
+  } = {},
+) {
+  const a = opts.a ?? actions();
+  const todayBody = opts.today ?? { weighIn: null, checkin: null, activities: [] };
+  render(
+    <MemoryRouter initialEntries={['/fuel/body']}>
+      <BodyView
+        today={TODAY}
+        summary={opts.s ?? read(summary())}
+        day={read(todayBody)}
+        activityNote={opts.note ?? ''}
+        actions={a}
+      />
+    </MemoryRouter>,
+  );
+  return { a, user: userEvent.setup() };
+}
+
+const weightCard = () =>
+  screen.getByRole('heading', { name: 'Weight' }).closest('div.rounded-2xl') as HTMLElement;
+const kg = () => within(weightCard()).getByLabelText(/^kg/) as HTMLInputElement;
+
+describe('Body page — weight (T46)', () => {
+  it('untouched: latest, trend, the chart, an empty field on Today, and nothing written', () => {
+    const { a } = page();
+    const card = weightCard();
+    expect(within(card).getByText('73.0 kg')).toBeTruthy();
+    expect(within(card).getByRole('img', { name: /^Weight, 3 weigh-ins/ })).toBeTruthy();
+    expect(within(card).getByText('Rate after 4 weigh-ins in 3 weeks')).toBeTruthy();
+    expect(kg().value).toBe('');
+    expect(kg().getAttribute('inputmode')).toBe('decimal');
+    expect(within(card).getByRole('button', { name: 'Today' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+    expect(a.setWeighIn).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toMatch(/kcal/i);
+  });
+
+  it('"70,5" and "70.5" both save 70.5; Save keeps the form; Yesterday writes yesterday', async () => {
+    const { a, user } = page();
+    await user.type(kg(), '70,5');
+    await user.click(within(weightCard()).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(a.setWeighIn).toHaveBeenLastCalledWith(TODAY, { kg: 70.5 }));
+    expect(await within(weightCard()).findByText('Saved 70.5 kg for today.')).toBeTruthy();
+    expect(kg().value).toBe('');
+    await user.click(within(weightCard()).getByRole('button', { name: 'Yesterday' }));
+    await user.type(kg(), '70.5{Enter}');
+    await waitFor(() => expect(a.setWeighIn).toHaveBeenLastCalledWith(day(-1), { kg: 70.5 }));
+  });
+
+  it('a bad value shows inline and keeps the text; so does a refusal from the server', async () => {
+    const a = actions({
+      setWeighIn: vi.fn(async () => {
+        throw new Error('kg must be a number from 20 to 400');
+      }),
+    });
+    const { user } = page({ a });
+    await user.type(kg(), '7o{Enter}');
+    expect(within(weightCard()).getByRole('alert').textContent).toBe(
+      'Enter a weight in kg, like 72.5',
+    );
+    expect(kg().value).toBe('7o');
+    expect(a.setWeighIn).not.toHaveBeenCalled();
+    await user.clear(kg());
+    await user.type(kg(), '900{Enter}');
+    expect((await within(weightCard()).findByRole('alert')).textContent).toBe(
+      'kg must be a number from 20 to 400',
+    );
+    expect(kg().value).toBe('900');
+  });
+
+  it('Update fills the form for that day; Clear clears it and puts focus on the list', async () => {
+    const { a, user } = page();
+    const row = within(weightCard()).getAllByRole('listitem').at(-1)!; // the oldest of the three
+    await user.click(within(row).getByRole('button', { name: /^Update/ }));
+    expect(kg().value).toBe('72');
+    expect(kg()).toBe(document.activeElement);
+    expect(within(weightCard()).getByLabelText('kg for Aug 14')).toBeTruthy();
+    await user.clear(kg());
+    await user.type(kg(), '72.2{Enter}');
+    await waitFor(() => expect(a.setWeighIn).toHaveBeenLastCalledWith(day(-6), { kg: 72.2 }));
+    const first = within(weightCard()).getAllByRole('listitem')[0]!;
+    await user.click(within(first).getByRole('button', { name: /^Clear/ }));
+    await waitFor(() => expect(a.setWeighIn).toHaveBeenLastCalledWith(day(-1), null));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(weightCard()).getByText('Recent')),
+    );
+  });
+});
+
+const movement = () =>
+  screen.getByRole('heading', { name: 'Movement' }).closest('div.rounded-2xl') as HTMLElement;
+
+describe('Body page — movement (T47)', () => {
+  it('add sends a client id for today; the profile note shows above the form', async () => {
+    const { a, user } = page({ note: 'Fixture activity note' });
+    const card = movement();
+    expect(within(card).getByText('From your profile: Fixture activity note')).toBeTruthy();
+    expect(
+      within(card).getByText('Nothing logged today. Flux sets count on their own.'),
+    ).toBeTruthy();
+    await user.selectOptions(within(card).getByLabelText('Kind'), 'sport');
+    await user.type(within(card).getByLabelText('Minutes'), '30');
+    await user.click(within(card).getByRole('button', { name: 'Moderate' }));
+    await user.click(within(card).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(a.logActivity).toHaveBeenCalledTimes(1));
+    const sent = vi.mocked(a.logActivity).mock.calls[0]![0];
+    expect(sent).toMatchObject({ day: TODAY, kind: 'sport', minutes: 30, intensity: 'moderate' });
+    expect(isUlid(sent.id!)).toBe(true);
+  });
+
+  it('a failed add keeps the draft and its id, so the retry is the same write', async () => {
+    let fail = true;
+    const a = actions({
+      logActivity: vi.fn(async () => {
+        if (fail) throw new Error('Network unavailable');
+      }),
+    });
+    const { user } = page({ a });
+    const card = movement();
+    await user.type(within(card).getByLabelText('Minutes'), '20');
+    await user.click(within(card).getByRole('button', { name: 'Add' }));
+    expect((await within(card).findByRole('alert')).textContent).toBe('Network unavailable');
+    expect((within(card).getByLabelText('Minutes') as HTMLInputElement).value).toBe('20');
+    fail = false;
+    await user.click(within(card).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(a.logActivity).toHaveBeenCalledTimes(2));
+    const [one, two] = vi.mocked(a.logActivity).mock.calls.map((c) => c[0].id);
+    expect(two).toBe(one);
+  });
+
+  it('edit updates by id; delete puts focus back on the list', async () => {
+    const today: BodyDayView = {
+      weighIn: null,
+      checkin: null,
+      activities: [activity('01J0000000000000000000000A', 'walk', 30)],
+    };
+    const { a, user } = page({ today });
+    const card = movement();
+    await user.click(within(card).getByRole('button', { name: 'Edit Walk, 30 min' }));
+    const minutes = within(card).getByLabelText('Minutes') as HTMLInputElement;
+    expect(minutes.value).toBe('30');
+    await user.clear(minutes);
+    await user.type(minutes, '45');
+    await user.click(within(card).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() =>
+      expect(a.updateActivity).toHaveBeenCalledWith(TODAY, '01J0000000000000000000000A', {
+        kind: 'walk',
+        minutes: 45,
+        intensity: null,
+      }),
+    );
+    await user.click(within(card).getByRole('button', { name: 'Delete Walk, 30 min' }));
+    await waitFor(() =>
+      expect(a.deleteActivity).toHaveBeenCalledWith(TODAY, '01J0000000000000000000000A'),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(within(card).getByText('Today')));
+  });
+
+  it('weeks: this week first, minutes from Flux and activities', () => {
+    page({
+      s: read(summary({ activities: [{ ...activity('a', 'walk', 30), day: day(-1) }] })),
+    });
+    const weeks = within(movement()).getByRole('list', { name: 'Weeks' });
+    const first = within(weeks).getAllByRole('listitem')[0]!;
+    expect(first.textContent).toBe('This week36 min · 2 Flux days'); // a 30-minute walk + 6 sets of 60 s
+    expect(within(weeks).getAllByRole('listitem')).toHaveLength(9);
+  });
+});
+
+const neck = () =>
+  screen.getByRole('heading', { name: 'Neck' }).closest('div.rounded-2xl') as HTMLElement;
+
+describe('Body page — neck (T48)', () => {
+  it('chips only for angle exercises with 3 day-points; "2 of 5 days"; pain on the strip', () => {
+    page();
+    const card = neck();
+    expect(within(card).getByText('Flux · 2 of 5 days this week')).toBeTruthy();
+    expect(within(card).getByText('Last session 1 day ago')).toBeTruthy();
+    const chips = within(within(card).getByRole('group', { name: 'Exercise' })).getAllByRole(
+      'button',
+    );
+    expect(chips.map((c) => c.textContent)).toEqual(['Neck Rotation']);
+    const chart = within(card).getByRole('img', { name: /^Neck Rotation, avg peak by day/ });
+    expect(chart.getAttribute('aria-label')).toContain('against a 50° target');
+    expect(chart.querySelectorAll('[data-mark="cell"]')).toHaveLength(1);
+    expect(within(card).getByRole('link', { name: 'Open Flux' }).getAttribute('href')).toBe(
+      '/flux',
+    );
+  });
+
+  it('no goal, no "of"; nothing to chart says how to get one', () => {
+    page({ s: read(summary({ goal: null, sets: [] })) });
+    const card = neck();
+    expect(within(card).getByText('Flux · 0 days this week')).toBeTruthy();
+    expect(within(card).getByText('No Flux session in this range')).toBeTruthy();
+    expect(
+      within(card).getByText('An angle exercise on 3 days draws its chart here.'),
+    ).toBeTruthy();
+    expect(within(card).queryByRole('img')).toBeNull();
+  });
+});
+
+describe('Body page — patterns (T49)', () => {
+  const patterns = () =>
+    screen
+      .getByRole('heading', { name: 'What moves together' })
+      .closest('div.rounded-2xl') as HTMLElement;
+
+  it('under the gate, the count line; over it, the two means', () => {
+    page();
+    expect(
+      within(patterns()).getAllByText(/^Not enough data yet \(\d+ of 14 days\)$/),
+    ).toHaveLength(2);
+    // 16 days of energy, half on full days at target and half under.
+    const checkins = Array.from({ length: 16 }, (_, i) =>
+      checkin(day(-i - 1), { energy: i % 2 ? 2 : 4 }),
+    );
+    const days = checkins.map((c, i) => ({
+      day: c.day,
+      totals: { cal: 0, proteinG: 0, fatG: 0, carbsG: 0 },
+      target: null,
+      status: i % 2 ? ('under' as const) : ('hit' as const),
+      partial: { flag: null, auto: false, effective: false },
+      entryCount: 1,
+      steps: null,
+    }));
+    document.body.innerHTML = '';
+    page({ s: read(summary({ checkins, days })) });
+    expect(
+      within(patterns()).getByText(
+        'Energy averaged 4 on days at 85% of the cal target or more (8 days) and 2 on days under it (8 days).',
+      ),
+    ).toBeTruthy();
+    expect(patterns().textContent).not.toMatch(/kcal/i);
+  });
+});
+
+describe('Body page — reads and tabs (T50)', () => {
+  it('a failed summary read shows the error with Retry, never empty charts', async () => {
+    const s = read<BodySummary>(undefined, { isError: true });
+    const { user } = page({ s });
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Weight' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(s.refetch).toHaveBeenCalled();
+  });
+
+  it('the tabs mark Body current at /fuel/body', () => {
+    page();
+    const nav = screen.getByRole('navigation', { name: 'Fuel' });
+    expect(within(nav).getByRole('link', { name: 'Body' }).getAttribute('aria-current')).toBe(
+      'page',
+    );
+    expect(
+      within(nav).getByRole('link', { name: 'Today' }).getAttribute('aria-current'),
+    ).toBeNull();
+  });
+});
