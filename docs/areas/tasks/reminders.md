@@ -21,7 +21,7 @@ timed events.
 
 ## 2. Shape
 
-Five kinds, one rule per kind (`packages/shared/src/reminders.ts`), each with its own toggle in Settings ›
+Five kinds (plus Fuel's two nudges, below the table), one rule per kind (`packages/shared/src/reminders.ts`), each with its own toggle in Settings ›
 Notifications:
 
 | Kind            | When it pings                                 | Toggle          |
@@ -31,6 +31,10 @@ Notifications:
 | `planned`       | a task on a day's plan, at 09:00 that day     | `remindPlanned` |
 | `ritualMorning` | "Plan your day", 08:30 every day              | `nudgeMorning`  |
 | `ritualNight`   | "Close the day", 21:30 every day              | `nudgeNight`    |
+
+Fuel adds two evening nudges, `fuelLog` (19:00) and `fuelProtein` (20:30), with toggles `nudgeFuelLog` and
+`nudgeFuelProtein`; their rules are in [Fuel](../fuel/index.md) → _Nudges_. A nudge (a ritual or Fuel's) is
+about the day, not a task: never batched, never caught up, and its tap opens its own page.
 
 - Times are the user's zone (`userDueEpoch`), DST-safe. Only open tasks ping: not done, not cancelled, not
   tombstoned. Errands and parts ping like any task.
@@ -50,7 +54,8 @@ Notifications:
     due day: that deadline was set before it fires — or, with a series due time, at that minute (`timed`).
     A timed occurrence due after its day is planned on that day like an untimed task, so it also gets the
     `planned` ping there (`timeDecidesDay`, recurring.md D8); any other timed task never does.
-- There is no user-facing cap and no quiet hours (both rejected).
+- There is no user-facing cap and no quiet hours for task reminders or the rituals (both rejected). Fuel's
+  nudges alone never go between 23:00 and 09:00 (`NUDGE_QUIET_HOURS`).
 - **Ritual nudges** (`RITUAL_TIMES`, `push/rituals.ts`): counts only, never "missed" — morning "4 planned
   today" or "Nothing planned yet"; night "3 left open · 2 done" (either half alone) or "Nothing on today's
   plan". The counts are the day's plan as the app reads it (each plan's newest copy, its task not cancelled,

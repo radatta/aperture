@@ -1,0 +1,206 @@
+# Fuel: food, targets and steps
+
+`/fuel` logs what was eaten and sets each day against the targets live on it: calories, protein, fat and carbs,
+plus steps. Claude logs over MCP and the app logs by quick add, a usuals chip or an entry's sheet. Settings ›
+Fuel holds the targets versions, the food rules (allergen tags and notes), the importer and the steps
+Shortcut's health token. It was built on `fuel-core` in 2026-12. Phase 1 is this doc; the night check-in,
+weigh-ins and history charts are later lanes (_Room for later_).
+
+**Energy is "cal" in every label, never "kcal". Amounts are stored metric (g, ml).** A food day is the app day:
+`dayKeyInZone` with the `dayStartHour` setting, so an entry at 01:30 lands on the day before.
+
+**Nothing personal is tracked.** The user's profile, targets and food history reach prod only at run time,
+through the importer, on the user's say. Tests and fixtures use synthetic foods and the synthetic allergen
+tags of `packages/shared/src/fuel/fixtures.ts`. Tool descriptions name no allergen, body fact or food: they
+point at `get_nutrition_profile`.
+
+## 1. Shape
+
+- **One engine.** `FuelEngine` (`packages/shared/src/fuel/engine.ts`) holds every rule over a `FuelStore` port:
+  `MemoryFuelStore` in the stub, `lambdas/src/ddb/fuelStore.ts` in the Lambda. Both clients run the same
+  contract suite (`packages/shared/src/fuel/contract.ts`). Every write answers
+  `{view, created[], warnings[]}`: the day after the write, the ids it made, and anything worth saying.
+- **One calculation module** (`calc.ts`), used by the engine, MCP, the page and the Home card. Nothing stores
+  a total.
+  - Day totals sum each live entry's eaten values: the snapshot × `fractionEaten`. Cal is rounded whole,
+    macros to one decimal.
+  - The targets live on a day are the last version with `effectiveFrom` ≤ the day, ties to the later id. A
+    new version carries unset fields from the one live at its date; the first needs all four macros.
+  - Status is by calories against that day's target: `hit` at ≥ 97%, `close` at ≥ 85%, else `under`. No
+    target: no status.
+  - A day is **partial** when its flag is true, or the flag is unset and it has under 1,000 cal. An
+    explicit false beats the automatic rule.
+  - Remaining per macro is negative when over ("+X over"). The split is by 4, 9 and 4 cal a gram.
+  - The 7- and 30-day stats skip partial days: average cal and protein, days hit, close and under, and the
+    streak of hit-or-close days. For today the window ends yesterday.
+- **Entries snapshot their food.** An entry keeps its own macros (the full portion) and the food's allergen
+  tags at log time, so editing or deleting a food never rewrites history. A combo is up to 12 components,
+  one level deep; its macros are derived on read.
+- **The day view** (`getFuelDay`) is one call: entries, totals, target, status, partial
+  `{flag, auto, effective}`, remaining, split, note, steps `{count, target, updatedAt}`, and stats when asked.
+  On today it also carries `lastFluxDay` and `daysSinceFlux`, from a bounded Flux read (the last 7 days, then
+  days 8–60). `listFuelDays` gives per-day summaries without entries, at most 92 days.
+- **Limits** (`FUEL_LIMITS`): 25 items per log call, 100 live entries a day, 1,000 foods, 200 rows per import
+  call, steps 0–200,000.
+
+## 2. Storage
+
+The user's partition, no GSI:
+
+| Sort key                           | Row                                  |
+| ---------------------------------- | ------------------------------------ |
+| `fuel#d#<day>#e#<id>`              | a food entry                         |
+| `fuel#d#<day>#m`                   | the day's partial flag, note, hunger |
+| `fuel#d#<day>#s`                   | the day's steps                      |
+| `fuel#food#<id>`                   | a food or combo                      |
+| `fuel#target#<effectiveFrom>#<id>` | one targets version                  |
+| `fuel#profile`                     | the nutrition profile (food rules)   |
+
+- One prefix Query on `fuel#d#<day>#` returns everything a day view needs; a range is a BETWEEN Query.
+- Entries, foods and targets versions are soft-deleted (`deletedAt`). The meta, steps and profile rows are
+  singletons: an emptied one is deleted outright.
+- App-made entries carry client-minted ULIDs, written put-if-absent (as Flux sets are). Imported rows carry
+  deterministic ids (_Importer_).
+- Once a request writes, every later read in it is strongly consistent, so a compare-and-set retry and the
+  view it answers see the write.
+
+## 3. Food rules and allergens: warn, never refuse
+
+The profile holds free lowercase allergen tags, allergen notes and diet notes (Settings › Fuel › Food rules, or
+`set_nutrition_profile`). Tags are folded before matching: lowercase, non-alphanumerics to `_`, one trailing
+`s` dropped.
+
+- `logFood`, `upsertFood` and the importer **warn** when a food's tags (or a log item's own) meet the
+  profile's, and still write. The entry records what was eaten: a refusal loses a true log and teaches the
+  caller to retry without tags.
+- A food with `allergens: null` (not published) gives its own "not published" warning.
+- The import check lists the file's distinct tags and which ones match the profile, so a vocabulary mismatch
+  shows before anything is written.
+
+## 4. parse_food
+
+Deterministic, shared (`parse.ts`), and writes nothing. The in-app quick add calls the same method.
+
+- Splits on commas, semicolons, "and", plus signs and new lines. Each item takes an optional share eaten
+  (half, quarter, third, `n/m`, `n%`), "usual" (the food's default amount), a quantity and unit, then a name.
+  A fraction right before a unit is an amount ("1/2 cup"), not a share.
+- Units: g, kg, ml, l, oz, lb, cup, tbsp, tsp, fl oz, serving, piece, or a bare count, by the NIST factors
+  (`units.ts`).
+- Matching against the library: the exact normalised name is `high`; all the words inside one food's name is
+  `medium`; several candidates is `low`, with `candidates[]`; none is `unknown` with null macros, which the
+  caller supplies.
+- A mass against a volume serving (or the reverse) scales 1:1, is marked low, and says so in `assumptions`.
+- The quick add shows the assumption on a low item. An unknown food blocks with an inline error, keeps the
+  text and offers macro fields.
+
+## 5. MCP
+
+Fourteen tools (`lambdas/src/mcp/fuelTools.ts`): `get_fuel_day`, `list_fuel_days`, `parse_food`, `log_food`,
+`update_food_entry`, `delete_food_entry`, `set_food_day`, `search_foods`, `list_usuals`, `upsert_food`,
+`get_targets`, `set_targets`, `get_nutrition_profile`, `set_nutrition_profile`. `get_day` gains a `fuel`
+block.
+
+- The descriptions are static text: call `get_nutrition_profile` first, energy is "cal", amounts are metric,
+  the app day rolls over at the day start, and on an error read the day before retrying.
+- Entry tools take `(day, id)`: the key needs the day, and the caller has it from the view. There is no day
+  move: delete and log again.
+- The `aperture-dev` ledger hook covers task tools only, so no Claude session calls a Fuel write on
+  `aperture-dev`. Only the dev check's own MCP client does, as the dev test user.
+
+## 6. Steps
+
+An iPhone Shortcut posts HealthKit's day total to `POST /api/steps` with a **health token**
+(`aph_`, a second scope beside capture's: [tasks/capture](../tasks/capture.md) → _Scoped tokens_). The recipe
+is [steps-shortcut.md](steps-shortcut.md).
+
+- Body `{date, steps}`. `steps` may be a number or a numeric string. `date` is a day key from today − 7 to
+  today + 1 in the user's zone.
+- The answer ladder is 405 → 413 → 401 → 422 → 429 → 200 (409 when the token's counter is busy, 500 on an error), never 404 (CloudFront would turn a 404 into the
+  app's page). Every answer is JSON with a `text` the Shortcut can show (`STEPS_TEXT`). The log line carries
+  the outcome only, never the date, count, header or token.
+- Stored as the higher of what was there and what came, by compare-and-set. A late, repeated or
+  out-of-order post never lowers a day; a lower post answers 200 with the stored count.
+- 200 posts per token a UTC day (`reserveUse`, capture's counter).
+- `set_food_day {steps}` and the page's Steps field set the count exactly, or clear it: the manual entry
+  and the downward correction.
+- HealthKit counts by calendar day, and the app day starts at the day start. Steps walked between midnight
+  and the day start land on the calendar day. Accepted.
+
+## 7. Nudges
+
+Two push kinds on the existing poller (`lambdas/src/push/fuelNudges.ts`, the rules in
+`packages/shared/src/fuel/nudges.ts`), each with a Settings › Notifications toggle, on by default:
+
+| Kind          | When                                                                       | Toggle             |
+| ------------- | -------------------------------------------------------------------------- | ------------------ |
+| `fuelLog`     | 19:00, when nothing was eaten or logged since 14:00                        | `nudgeFuelLog`     |
+| `fuelProtein` | 20:30, when the day has an entry, isn't partial, and protein is 30 g short | `nudgeFuelProtein` |
+
+- Both need a live target on the day: without one, Fuel isn't in use.
+- Never caught up, sent once a day, and gated by the toggle and its arm stamp. A tap opens `/fuel`.
+- No nudge goes between 23:00 and 09:00 (`NUDGE_QUIET_HOURS`); [reminders](../tasks/reminders.md) has the
+  rule for every kind.
+- Reads stay near zero: a toggle off, a time outside the window or a nudge already sent reads nothing; then
+  the targets, then the day.
+
+## 8. Importer
+
+Settings › Fuel › Import takes a file or pasted text, in the app on the user's device. The shared parser
+(`import.ts`) detects the input and validates it. **Check** is a dry run per chunk: new, updated and unchanged
+foods, days, entries and targets, skipped rows with their reasons, and the allergen tag check. **Import** then
+sends the chunks to `importFuel`; a chunk that fails says where it stopped, and importing again is safe.
+
+- Inputs: a seed export (`days`, `usuals`, settings, an optional profile; weights are counted and skipped);
+  a food library array, bare or under `foods`; or a markdown file whose first `json` fenced block is one.
+- Library rows: `chain` or `brand_or_chain` becomes the brand, `item` the name. A row missing a macro is
+  skipped with its row number. Confidence reads by its leading word. A missing serving unit reads as g and is
+  counted in the check.
+- **Idempotent.** Foods dedupe on the normalised name plus brand. An entry's id is a hash of its day, name,
+  amount, cal and its occurrence within the day; a targets id derives from its start date. A second run of
+  the same file creates nothing.
+- Imported entries have no time, `loggedBy: import`, and the file's order.
+- There is no CLI or MCP importer: a CLI needs a prod credential the container lacks, and a model re-typing
+  numbers risks transcription errors.
+
+## 9. UI
+
+- **`/fuel`** (`?day=` for a past day): the nutrition label (heavy rules, the cal number large, a row and thin
+  meter per macro, the split), the quick add, the usuals chips, the entries table (tap a row for its sheet:
+  amount, share eaten, macros, delete), and the day's partial flag, note and steps. ← and →, the arrow keys
+  (outside a field) and **Today** move the day. The sheet's Save keeps it open.
+- **Usuals chips:** a tap logs the food at its default amount; a long press opens the amount sheet first
+  (`-webkit-touch-callout: none` stops iOS's callout). The logged row's sheet is the path with no gesture.
+- **Home:** a Fuel card in day and night modes (cal and protein against target, steps, days since Flux, a link
+  to `/fuel`), and one line in morning mode, which is at its card cap.
+- **Settings › Fuel:** targets versions (add, remove), food rules, the importer, the health token and the
+  Shortcut recipe. Fuel is not a dock tab.
+- Every field is 16px or more. A failed read shows the load error, never an empty day.
+
+## 10. Dev check
+
+`scripts/src/devcheck/scenarios/fuel.ts`: MCP logging on a past day (totals, remaining, the allergen
+warning, every read agreeing with the API), the synthetic seed imported twice, the steps route's refusals
+and its never-lower rule, and the page, Home and Settings in the browser. Its header says how each Fuel
+ledger kind is recorded and cleaned.
+
+## 11. Room for later
+
+- Night check-in: a `fuel#d#<day>#c` row in the same day collection; `hunger` already sits on the meta row.
+- Weigh-ins and activities: `fuel#d#<day>#w#<id>` and `fuel#d#<day>#a#<id>`; the health token serves more
+  Shortcut posts on sibling routes.
+- History charts: `listFuelDays` is their data; `/fuel` takes child routes.
+- Siri quick-log: a token route calling the same parse and log methods.
+- Bank-charge prompts: `transactionId` on the entry and `place` on the food are stored now.
+- A model parse (Haiku-class) behind `parseFood` for the quick add's unknown or low items. Not built: MCP
+  callers are already a model.
+
+## 12. Rejected
+
+- A dock tab: it shifts the Simulator's hard-coded tab points, and the user picked no tab.
+- Stored day totals: a counter races concurrent logs; a day is one cheap Query.
+- A GSI: every access is a prefix or range in the user's partition.
+- Refusing an allergen match: loses a true log.
+- Latest-wins steps: a retried or out-of-order post would lower the day.
+- The place token for steps: one per user, and it opens the errand read.
+- A nutrition database or a chart library: the dependency rule.
+- Reading every Flux set for "days since Flux": unbounded.
