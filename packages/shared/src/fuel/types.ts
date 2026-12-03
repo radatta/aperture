@@ -100,6 +100,9 @@ export type PostedSteps = StepsDay & { steps: number };
 export interface NutritionTargets extends BaseEntity, Macros {
   effectiveFrom: string;
   steps: number | null;
+  // Flux sessions a week the user aims for (0–7), versioned like steps; null = no goal. A row written before
+  // the field existed reads null.
+  fluxDaysPerWeek: number | null;
   note: string;
 }
 
@@ -275,6 +278,7 @@ export interface TargetsInput {
   fatG?: number;
   carbsG?: number;
   steps?: number | null;
+  fluxDaysPerWeek?: number | null; // a number sets it, null clears it
   note?: string;
 }
 

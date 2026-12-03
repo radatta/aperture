@@ -51,4 +51,6 @@ export const qk = {
   fuelFoods: (query: string) => ['fuel', 'foods', query] as const,
   fuelTargets: () => ['fuel', 'targets'] as const,
   fuelProfile: () => ['fuel', 'profile'] as const,
+  fuelBodySummary: (to: string) => ['fuel', 'body-summary', to] as const,
+  fuelWeights: (from: string, to: string) => ['fuel', 'weights', from, to] as const,
 };

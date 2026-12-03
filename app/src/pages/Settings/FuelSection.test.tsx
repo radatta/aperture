@@ -75,6 +75,37 @@ describe('Settings › Fuel: targets', () => {
     expect(versions.map((v) => v.proteinG).sort()).toEqual([150, 160]);
   });
 
+  it('the Flux days field saves through the targets set as the goal, never as steps (T53)', async () => {
+    const api = stub();
+    await api.setNutritionTargets({
+      effectiveFrom: '2026-01-01',
+      cal: 2000,
+      proteinG: 150,
+      fatG: 60,
+      carbsG: 200,
+      steps: 8000,
+    });
+    const set = vi.spyOn(api, 'setNutritionTargets');
+    const user = userEvent.setup();
+    renderWithProviders(<FuelSection />, { api });
+    await screen.findByText(/Today: 2,000 cal/);
+    const field = screen.getByLabelText<HTMLInputElement>('Flux days a week');
+    await user.type(field, '8');
+    await user.click(screen.getByRole('button', { name: 'Save targets' }));
+    expect(alerts()).toMatch(/Flux days a week must be a whole number from 0 to 7/);
+    expect(field.value).toBe('8');
+    expect(set).not.toHaveBeenCalled();
+
+    await user.clear(field);
+    await user.type(field, '3');
+    await user.click(screen.getByRole('button', { name: 'Save targets' }));
+    await screen.findByText(/Today: .*8,000 steps · Flux 3 days a week/);
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(set.mock.calls[0]![0]).toMatchObject({ fluxDaysPerWeek: 3 });
+    expect(set.mock.calls[0]![0]).not.toHaveProperty('steps');
+    expect((await api.getNutritionTargets()).live?.fluxDaysPerWeek).toBe(3);
+  });
+
   it('removes a version after a confirm', async () => {
     const api = stub();
     await api.setNutritionTargets({

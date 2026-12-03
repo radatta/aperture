@@ -113,6 +113,15 @@ describe('Fuel never shows a failed read as an empty day', () => {
     await screen.findByText(/Couldn.t load this\. Check your connection/);
     expect(screen.queryByText('No usuals yet.')).toBeNull();
   });
+
+  it('a failed body summary read says so with Retry on the Body page, never empty charts (T50)', async () => {
+    const api = failing(stub(), 'getBodySummary');
+    renderApp({ api, path: '/fuel/body' });
+    await screen.findByText(/Couldn.t load this\. Check your connection/);
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Weight' })).toBeNull();
+    expect(screen.queryByRole('img')).toBeNull();
+  });
 });
 
 describe('Tasks never shows a failed read as empty', () => {

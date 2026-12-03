@@ -128,6 +128,7 @@ import type {
   WeighInInput,
   WeighInWriteResult,
   WeightSeries,
+  BodySummary,
 } from './fuel/bodyTypes';
 
 export interface CreateTaskInput {
@@ -885,6 +886,8 @@ export interface ApiClient {
     input: WeighInInput | null,
   ): Promise<WeighInWriteResult>; // null clears
   listWeights(range: DateRange): Promise<WeightSeries>; // ≤ 92 days
+  // The Body page and body_summary: `days` (7–92, default 92) ending `to` (default today). Read-only.
+  getBodySummary(input?: { days?: number; to?: string }): Promise<BodySummary>;
   logActivity(input: ActivityInput): Promise<BodyWriteResult>; // put-if-absent on the id
   updateActivity(day: string, id: string, patch: ActivityPatch): Promise<BodyWriteResult>;
   deleteActivity(day: string, id: string): Promise<BodyWriteResult>; // soft; a second delete changes nothing

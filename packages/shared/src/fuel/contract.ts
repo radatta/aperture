@@ -232,6 +232,53 @@ export function fuelContract(h: FuelHarness) {
     await expect(api.setFoodDay(DAY, { steps: -1 })).rejects.toThrow('steps');
   });
 
+  it('fuel: the Flux goal (T42) — set, carried by a later version, a goal-only set is a version, null clears, 8 refused', async () => {
+    h.at(DAY);
+    const api = h.api();
+    const goalOn = async (d?: string) => (await api.getNutritionTargets(d)).live?.fluxDaysPerWeek;
+    await api.setNutritionTargets({
+      effectiveFrom: addDays(DAY, -30),
+      cal: 2000,
+      proteinG: 120,
+      fatG: 60,
+      carbsG: 220,
+    });
+    expect(await goalOn()).toBeNull();
+    expect((await api.getBodySummary({ days: 7 })).flux.goal).toBeNull();
+
+    const set = await api.setNutritionTargets({
+      effectiveFrom: addDays(DAY, -10),
+      fluxDaysPerWeek: 4,
+    });
+    expect(set.created).toBe(true); // a goal-only change is a change
+    expect(set.targets).toMatchObject({ cal: 2000, proteinG: 120, fluxDaysPerWeek: 4 });
+    const again = await api.setNutritionTargets({
+      effectiveFrom: addDays(DAY, -10),
+      fluxDaysPerWeek: 4,
+    });
+    expect(again.created).toBe(false);
+    await api.setNutritionTargets({ effectiveFrom: addDays(DAY, -5), cal: 2100 });
+    expect((await api.getNutritionTargets()).live).toMatchObject({ cal: 2100, fluxDaysPerWeek: 4 });
+    expect((await api.getBodySummary({ days: 7 })).flux.goal).toBe(4);
+    // On a version's own start day, a goal-only change still writes (the numbers alone would match).
+    const sameDay = await api.setNutritionTargets({
+      effectiveFrom: addDays(DAY, -5),
+      fluxDaysPerWeek: 5,
+    });
+    expect(sameDay.created).toBe(true);
+    expect(await goalOn()).toBe(5);
+
+    for (const g of [8, 2.5, -1])
+      await expect(
+        api.setNutritionTargets({ effectiveFrom: DAY, fluxDaysPerWeek: g }),
+      ).rejects.toThrow('fluxDaysPerWeek must be a whole number from 0 to 7');
+    await api.setNutritionTargets({ effectiveFrom: DAY, fluxDaysPerWeek: null });
+    expect(await goalOn()).toBeNull();
+    expect(await goalOn(addDays(DAY, -1))).toBe(5); // earlier days keep theirs
+    expect((await api.getBodySummary({ days: 7 })).flux.goal).toBeNull();
+    expect((await api.getNutritionTargets()).versions).toHaveLength(5);
+  });
+
   it('fuel: targets are append-only versions; a past day keeps its own; removing a version falls back', async () => {
     h.at(DAY);
     const api = h.api();

@@ -13,6 +13,7 @@ import { useFuelDay, useFuelToday, useSetFoodDay } from '../../data/hooks/useFue
 import { isTypingTarget } from '../../lib/keys';
 import { dayLabel } from '../../modules/log/dayLabel';
 import { EntrySheet } from './EntrySheet';
+import { FuelTabs } from './FuelTabs';
 import { EntryTable } from './EntryTable';
 import { fmtCal } from './fmt';
 import { IntakeLabel } from './IntakeLabel';
@@ -26,6 +27,8 @@ const ARROW = 'min-h-11 min-w-11 justify-center';
 // Fuel: one food day per page (`?day=` for a past one). The label on top, the itemized day under it, then
 // the ways in (usuals, quick add) and the day's own facts (partial, note, steps). Past days are editable:
 // a meal logged late still belongs to the day it was eaten.
+export { BodyPage } from './BodyPage';
+
 export function FuelPage() {
   const today = useFuelToday();
   const [params, setParams] = useSearchParams();
@@ -112,6 +115,7 @@ export function FuelPage() {
           </Button>
         </div>
       </header>
+      <FuelTabs />
 
       {!view ? (
         <EmptyState

@@ -202,6 +202,7 @@ const targetsInput = obj<TargetsInput & { id?: string }>('targets', {
   fatG: opt(num),
   carbsG: opt(num),
   steps: opt(nullable(num)),
+  fluxDaysPerWeek: opt(nullable(num)),
   note: opt(str(TEXT_MAX)),
 });
 const profileInput = obj<ProfileInput>('profile', {
@@ -913,6 +914,10 @@ export const RPC_ARGS = {
     ),
   ],
   listWeights: [range],
+  // The engine names a bad days or to (7–92 whole days; a date up to today).
+  getBodySummary: [
+    opt(obj<{ days?: number; to?: string }>('summary', { days: opt(num), to: opt(str(KEY_MAX)) })),
+  ],
   logActivity: [
     obj<ActivityInput>('activity', {
       ...activityFields,

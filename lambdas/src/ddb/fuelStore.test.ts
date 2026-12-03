@@ -168,6 +168,40 @@ describe('DynamoFuelStore — body rows beside the food rows', () => {
     expect(all.foodDays.map((m) => m.day)).toEqual([d1]);
   });
 
+  // The summary's two range reads (T43): each one Query, bounded on both ends; tombstones come back (the
+  // summary drops them, as it does a cleared weigh-in).
+  it('the summary reads: body and Flux ranges hold their from and to, one Query each', async () => {
+    const doc = new InMemoryDoc();
+    const s = new DynamoFuelStore(doc, liveWrites(doc, 'prod'), 'u1');
+    const days = ['2026-01-04', '2026-01-05', '2026-01-06', '2026-01-07'];
+    for (const [i, d] of days.entries()) {
+      await s.replaceCheckin(d, C(d, 1), null);
+      await s.putActivityIfAbsent(A(d, `A${i}`, 1));
+      await doc.put({
+        PK: pk('u1'),
+        SK: sk.flux(d, `F${i}`),
+        id: `F${i}`,
+        day: d,
+        deletedAt: i === 2 ? 5 : null,
+      });
+    }
+    await s.replaceWeighIn(days[1]!, W(days[1]!, 74, 1), null); // a weigh-in is not a check-in or activity
+    const before = doc.queries.length;
+    const r = await s.bodyRange(days[1]!, days[2]!);
+    expect(r.checkins.map((c) => c.day)).toEqual([days[1], days[2]]);
+    expect(r.activities.map((x) => x.id)).toEqual(['A1', 'A2']);
+    const f = await s.fluxSets(days[1]!, days[2]!);
+    expect(f.map((x) => [x.id, x.deletedAt])).toEqual([
+      ['F1', null],
+      ['F2', 5],
+    ]);
+    expect(f[0]).not.toHaveProperty('PK');
+    const qs = doc.queries.slice(before);
+    expect(qs.map((x) => x.prefix)).toEqual([sk.fuelDaysPrefix(), sk.fluxAllPrefix()]);
+    expect((await s.fluxSets(days[3]!, days[3]!)).map((x) => x.id)).toEqual(['F3']);
+    expect(await s.fluxSets('2026-02-01', '2026-02-09')).toEqual([]);
+  });
+
   it('a stale updatedAt loses each compare-and-set, and the row keeps the winner', async () => {
     const doc = new InMemoryDoc();
     const s = new DynamoFuelStore(doc, liveWrites(doc, 'prod'), 'u1');

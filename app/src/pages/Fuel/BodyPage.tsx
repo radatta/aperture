@@ -1,4 +1,4 @@
-import { addDays } from '@aperture/shared';
+import { addDays, bodyOf } from '@aperture/shared';
 import type {
   ActivityInput,
   ActivityPatch,
@@ -7,11 +7,20 @@ import type {
   CheckinPatch,
   CheckinPoint,
   WeighInInput,
-} from '@aperture/shared/fuel-body';
+} from '@aperture/shared';
 import { Card } from '../../components/Card';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadError } from '../../components/LoadError';
 import { Text } from '../../components/Text';
+import {
+  useBodySummary,
+  useDeleteActivity,
+  useLogActivity,
+  useSetCheckin,
+  useSetWeighIn,
+  useUpdateActivity,
+} from '../../data/hooks/useBody';
+import { useFuelDay, useFuelToday, useNutritionProfile } from '../../data/hooks/useFuel';
 import { CheckinForm } from '../../modules/fuel/CheckinForm';
 import { DayChart } from '../../components/DayChart';
 import type { DayValue } from '../../components/DayChart';
@@ -131,7 +140,7 @@ export function BodyView({
           pending={summary.isPending}
           error={summary.isError}
           onRetry={() => void summary.refetch()}
-          title={summary.isError ? 'Couldn’t load the body summary.' : ''}
+          title=""
         />
       ) : (
         <>
@@ -165,5 +174,44 @@ export function BodyView({
         </>
       )}
     </div>
+  );
+}
+
+// The route: keyed by the app day, so a page left open past the day rollover reads the new day fresh.
+export function BodyPage() {
+  const today = useFuelToday();
+  return <BodyRoute key={today} today={today} />;
+}
+
+function BodyRoute({ today }: { today: string }) {
+  const summary = useBodySummary(today);
+  const q = useFuelDay(today);
+  const profile = useNutritionProfile();
+  const weigh = useSetWeighIn();
+  const checkin = useSetCheckin(today);
+  const log = useLogActivity();
+  const update = useUpdateActivity();
+  const del = useDeleteActivity();
+  const day: BodyRead<BodyDayView> = {
+    data: q.data && bodyOf(q.data),
+    isPending: q.isPending,
+    isError: q.isError && !q.data,
+    refetch: q.refetch,
+  };
+  const actions: BodyActions = {
+    setWeighIn: (d, input) => weigh.mutateAsync({ day: d, input }),
+    setCheckin: (_d, patch) => checkin.mutateAsync(patch),
+    logActivity: (input) => log.mutateAsync(input),
+    updateActivity: (d, id, patch) => update.mutateAsync({ day: d, id, patch }),
+    deleteActivity: (d, id) => del.mutateAsync({ day: d, id }),
+  };
+  return (
+    <BodyView
+      today={today}
+      summary={summary}
+      day={day}
+      activityNote={profile.data?.activityNote ?? ''}
+      actions={actions}
+    />
   );
 }

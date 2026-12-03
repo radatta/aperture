@@ -65,6 +65,7 @@ const targetLine = (t: NutritionTargets) =>
     `${n(t.fatG)} g fat`,
     `${n(t.carbsG)} g carbs`,
     ...(t.steps != null ? [`${n(t.steps)} steps`] : []),
+    ...(t.fluxDaysPerWeek != null ? [`Flux ${t.fluxDaysPerWeek} days a week`] : []),
   ].join(' · ');
 
 const TARGET_FIELDS = [
@@ -73,7 +74,16 @@ const TARGET_FIELDS = [
   ['fatG', 'Fat g'],
   ['carbsG', 'Carbs g'],
   ['steps', 'Steps'],
+  ['fluxDaysPerWeek', 'Flux days a week'],
 ] as const;
+const BLANK: Record<TargetKey, string> = {
+  cal: '',
+  proteinG: '',
+  fatG: '',
+  carbsG: '',
+  steps: '',
+  fluxDaysPerWeek: '',
+};
 type TargetKey = (typeof TARGET_FIELDS)[number][0];
 
 function TargetsCard() {
@@ -81,13 +91,7 @@ function TargetsCard() {
   const today = useFuelToday();
   const set = useSetTargets();
   const [from, setFrom] = useState('');
-  const [vals, setVals] = useState<Record<TargetKey, string>>({
-    cal: '',
-    proteinG: '',
-    fatG: '',
-    carbsG: '',
-    steps: '',
-  });
+  const [vals, setVals] = useState<Record<TargetKey, string>>(BLANK);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const versions = [...(q.data?.versions ?? [])].sort((a, b) =>
     b.effectiveFrom.localeCompare(a.effectiveFrom),
@@ -103,6 +107,8 @@ function TargetsCard() {
       const x = Number(v);
       if (!Number.isFinite(x) || x < 0)
         return setMsg({ ok: false, text: `${label} must be a number, 0 or more.` });
+      if (k === 'fluxDaysPerWeek' && !(Number.isInteger(x) && x <= 7))
+        return setMsg({ ok: false, text: `${label} must be a whole number from 0 to 7.` });
       patch[k] = x;
     }
     if (Object.keys(patch).length === 0)
@@ -110,7 +116,7 @@ function TargetsCard() {
     setMsg(null);
     try {
       await set.mutateAsync({ effectiveFrom: from || today, ...patch });
-      setVals({ cal: '', proteinG: '', fatG: '', carbsG: '', steps: '' });
+      setVals(BLANK);
       setMsg({ ok: true, text: 'Saved' });
     } catch (e) {
       setMsg({ ok: false, text: errText(e) }); // the typed numbers stay
@@ -157,14 +163,14 @@ function TargetsCard() {
           value={from || today}
           onChange={(e) => setFrom(e.target.value)}
         />
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {TARGET_FIELDS.map(([k, label]) => (
             <Field
               key={k}
               label={label}
               inputMode="numeric"
               value={vals[k]}
-              placeholder={live ? String(k === 'steps' ? (live.steps ?? '') : live[k]) : ''}
+              placeholder={live ? String(live[k] ?? '') : ''}
               onChange={(e) => setVals((v) => ({ ...v, [k]: e.target.value }))}
             />
           ))}

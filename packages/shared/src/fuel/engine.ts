@@ -34,12 +34,14 @@ import {
   searchFoodList,
 } from './foods';
 import { matchFood, parseFoodText } from './parse';
+import type { FluxSet } from '../types';
 import { BodyEngine, liveBody } from './bodyEngine';
 import type { BodyRows, BodyStore } from './bodyEngine';
 import type {
   ActivityInput,
   ActivityPatch,
   BodyExport,
+  BodySummary,
   BodyWriteResult,
   CheckinPatch,
   WeighInInput,
@@ -94,6 +96,8 @@ export interface FuelStore extends BodyStore {
   profile(consistent?: boolean): Promise<NutritionProfile | null>;
   // The latest day at or before `onOrBefore`, back to `earliest`, with a live Flux set; null if none.
   lastFluxDay(onOrBefore: string, earliest: string): Promise<string | null>;
+  // The Flux sets on the days from..to, tombstones included: one bounded read (the body summary's join).
+  fluxSets(from: string, to: string, consistent?: boolean): Promise<FluxSet[]>;
   putEntryIfAbsent(e: FoodEntry): Promise<boolean>;
   replaceEntry(e: FoodEntry, expectedUpdatedAt: number): Promise<boolean>;
   replaceMeta(day: string, next: FoodDay, expectedUpdatedAt: number | null): Promise<boolean>;
@@ -248,6 +252,8 @@ function planTargets(all: NutritionTargets[], input: TargetsInput) {
   const cur = targetsOn(all, input.effectiveFrom ?? '');
   const m = checkTargetsInput(input, cur);
   const steps = input.steps !== undefined ? input.steps : (cur?.steps ?? null);
+  const goal =
+    input.fluxDaysPerWeek !== undefined ? input.fluxDaysPerWeek : (cur?.fluxDaysPerWeek ?? null);
   const same =
     !!cur &&
     cur.effectiveFrom === input.effectiveFrom &&
@@ -255,9 +261,16 @@ function planTargets(all: NutritionTargets[], input: TargetsInput) {
     cur.proteinG === m.proteinG &&
     cur.fatG === m.fatG &&
     cur.carbsG === m.carbsG &&
-    cur.steps === steps;
-  return { cur, m, steps, same };
+    cur.steps === steps &&
+    cur.fluxDaysPerWeek === goal;
+  return { cur, m, steps, goal, same };
 }
+
+// A targets row written before the goal existed reads it as null.
+const withGoal = (t: NutritionTargets): NutritionTargets => ({
+  ...t,
+  fluxDaysPerWeek: t.fluxDaysPerWeek ?? null,
+});
 
 // A meta row with something in it; a cleared one (all empty) reads as none.
 const metaSet = (m: FoodDay | null): boolean =>
@@ -286,7 +299,15 @@ export class FuelEngine {
       },
       view: (day) => this.getFuelDay({ day }),
       activityNote: async () => (await this.getNutritionProfile()).activityNote,
+      fuelDays: (from, to) => this.listFuelDays({ from, to }),
+      fluxSets: (from, to) => store.fluxSets(from, to, this.strong),
+      fluxGoal: async () =>
+        targetsOn(await this.targets(), await this.today())?.fluxDaysPerWeek ?? null,
     });
+  }
+
+  private async targets(): Promise<NutritionTargets[]> {
+    return (await this.store.targets(this.strong)).map(withGoal);
   }
 
   private async today(): Promise<string> {
@@ -309,7 +330,7 @@ export class FuelEngine {
     checkDay(day);
     const [{ rows, body }, targets] = await Promise.all([
       this.store.dayWithBody(day, this.strong),
-      this.store.targets(this.strong),
+      this.targets(),
     ]);
     return this.compose(rows, body, targets, today, !!input.stats);
   }
@@ -371,7 +392,7 @@ export class FuelEngine {
       throw new Error(`At most ${FUEL_LIMITS.rangeDays} days per call`);
     const [rows, targets] = await Promise.all([
       this.store.rangeRows(range.from, range.to, this.strong),
-      this.store.targets(this.strong),
+      this.targets(),
     ]);
     return rows
       .filter((r) => live(r.entries).length || metaSet(r.meta) || r.steps?.steps != null)
@@ -398,7 +419,7 @@ export class FuelEngine {
   ): Promise<{ live: NutritionTargets | null; versions: NutritionTargets[] }> {
     const d = day ?? (await this.today());
     checkDay(d);
-    const all = await this.store.targets(this.strong);
+    const all = await this.targets();
     return {
       live: targetsOn(all, d),
       versions: live(all).sort(
@@ -419,7 +440,7 @@ export class FuelEngine {
       foodEntries: live(x.foodEntries),
       foodDays: x.foodDays.filter(metaSet),
       stepsDays: x.stepsDays.filter((s) => s.steps !== null),
-      nutritionTargets: live(x.nutritionTargets),
+      nutritionTargets: live(x.nutritionTargets).map(withGoal),
       nutritionProfile: x.nutritionProfile,
     };
   }
@@ -446,6 +467,9 @@ export class FuelEngine {
   }
   deleteActivity(day: string, id: string): Promise<BodyWriteResult> {
     return this.body.deleteActivity(day, id);
+  }
+  getBodySummary(input?: { days?: unknown; to?: unknown }): Promise<BodySummary> {
+    return this.body.getBodySummary(input);
   }
 
   // --- entry writes --------------------------------------------------------
@@ -889,12 +913,12 @@ export class FuelEngine {
     input: TargetsInput & { id?: string },
   ): Promise<{ targets: NutritionTargets; created: boolean }> {
     this.strong = true;
-    const all = await this.store.targets(this.strong);
+    const all = await this.targets();
     if (input.id) {
       const same = all.find((t) => t.id === input.id);
       if (same) return { targets: same, created: false };
     }
-    const { cur, m, steps, same } = planTargets(all, input);
+    const { cur, m, steps, goal, same } = planTargets(all, input);
     const note = input.note ?? '';
     if (same) return { targets: cur!, created: false };
     const now = this.ctx.now();
@@ -907,6 +931,7 @@ export class FuelEngine {
       effectiveFrom: input.effectiveFrom,
       ...m,
       steps,
+      fluxDaysPerWeek: goal,
       note,
     };
     const created = await this.store.putTargetsIfAbsent(t);
@@ -916,7 +941,7 @@ export class FuelEngine {
   async deleteNutritionTargets(id: string): Promise<void> {
     this.strong = true;
     await cas(async () => {
-      const cur = (await this.store.targets(this.strong)).find((t) => t.id === id);
+      const cur = (await this.targets()).find((t) => t.id === id);
       if (!cur || cur.deletedAt != null) return true;
       const t = Math.max(this.ctx.now(), cur.updatedAt + 1);
       return this.store.replaceTargets({ ...cur, deletedAt: t, updatedAt: t }, cur.updatedAt);
@@ -994,7 +1019,7 @@ export class FuelEngine {
       res.warnings.push(...r.warnings);
     }
     if (chunk.targets?.length) {
-      const all = await this.store.targets(this.strong);
+      const all = await this.targets();
       const known = new Set(all.map((x) => x.id));
       for (const t of chunk.targets) {
         // A version already live (same day, same numbers) writes nothing: unchanged, in the check too.

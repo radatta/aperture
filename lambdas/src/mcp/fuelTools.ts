@@ -418,7 +418,7 @@ export const FUEL_TOOLS: Tool[] = [
   {
     name: 'get_targets',
     description:
-      'The daily targets: the version live on a day (default today) and every version (each starts on its effectiveFrom day and runs until the next). cal, proteinG, fatG, carbsG, steps.',
+      'The daily targets: the version live on a day (default today) and every version (each starts on its effectiveFrom day and runs until the next). cal, proteinG, fatG, carbsG, steps, fluxDaysPerWeek (the Flux days-a-week goal; null = none).',
     annotations: READ,
     inputSchema: {
       type: 'object',
@@ -433,7 +433,7 @@ export const FUEL_TOOLS: Tool[] = [
   {
     name: 'set_targets',
     description:
-      'Adds a targets version starting on effectiveFrom (earlier days keep theirs). Omitted numbers carry over from the version live then. Writes to their targets: only on their explicit ask, and say the numbers back first.',
+      'Adds a targets version starting on effectiveFrom (earlier days keep theirs). Omitted numbers carry over from the version live then; null clears steps or fluxDaysPerWeek (Flux days a week, 0 to 7). Writes to their targets: only on their explicit ask, and say the numbers back first.',
     annotations: WRITES,
     inputSchema: {
       type: 'object',
@@ -441,6 +441,7 @@ export const FUEL_TOOLS: Tool[] = [
         effectiveFrom: DAY,
         ...MACRO_PROPS,
         steps: { type: ['number', 'null'] },
+        fluxDaysPerWeek: { type: ['integer', 'null'], minimum: 0, maximum: 7 },
         note: { type: 'string' },
       },
       required: ['effectiveFrom'],
@@ -449,7 +450,7 @@ export const FUEL_TOOLS: Tool[] = [
     async run(args, ctx) {
       const input = pick(
         args,
-        ['effectiveFrom', 'cal', 'proteinG', 'fatG', 'carbsG', 'steps', 'note'],
+        ['effectiveFrom', 'cal', 'proteinG', 'fatG', 'carbsG', 'steps', 'fluxDaysPerWeek', 'note'],
         'set_targets',
       );
       reqString(input, 'effectiveFrom');

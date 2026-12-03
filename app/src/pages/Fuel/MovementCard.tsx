@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { fmtMonthShortDay, ulid } from '@aperture/shared';
-import { ACTIVITY_KINDS } from '@aperture/shared/fuel-body';
+import { ACTIVITY_KINDS } from '@aperture/shared';
 import type {
   Activity,
   ActivityInput,
@@ -8,7 +8,7 @@ import type {
   ActivityKind,
   ActivityPatch,
   MovementWeek,
-} from '@aperture/shared/fuel-body';
+} from '@aperture/shared';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Field } from '../../components/Field';

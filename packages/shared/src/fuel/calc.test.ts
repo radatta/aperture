@@ -59,6 +59,7 @@ const tv = (
   fatG: 60,
   carbsG: 250,
   steps: null,
+  fluxDaysPerWeek: null,
   note: '',
 });
 

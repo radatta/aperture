@@ -1,22 +1,18 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { addDays, isUlid } from '@aperture/shared';
 import type { FluxSet } from '@aperture/shared';
-import { bodySummary } from '@aperture/shared/fuel-body';
-import type {
-  Activity,
-  BodyCheckin,
-  BodyDayView,
-  BodySummary,
-  WeighIn,
-} from '@aperture/shared/fuel-body';
+import { bodySummary } from '@aperture/shared';
+import type { Activity, BodyCheckin, BodyDayView, BodySummary, WeighIn } from '@aperture/shared';
+import { createStubClient } from '../../data/stubClient';
+import { renderApp, timersAdopted } from '../../test/utils';
 import { BodyView } from './BodyPage';
 import type { BodyActions, BodyRead } from './BodyPage';
 
-// The Body page against its local read and write interfaces, before the data hooks are wired. Every row is
-// synthetic and patterned.
+// The Body page against its local read and write interfaces; the last block drives the real route over the
+// stub. Every row is synthetic and patterned.
 const TODAY = '2026-08-20'; // a Thursday
 const day = (n: number) => addDays(TODAY, n);
 
@@ -475,5 +471,36 @@ describe('Body page — reads and tabs (T50)', () => {
     expect(
       within(nav).getByRole('link', { name: 'Today' }).getAttribute('aria-current'),
     ).toBeNull();
+  });
+});
+
+// The route over the stub: the hooks, the lazy chunk, the tabs both ways and a write landing in the summary.
+describe('Body page — the route (T50)', () => {
+  beforeEach(() => globalThis.localStorage?.clear());
+
+  it('renders at /fuel/body, the tabs go both ways, and a weigh-in shows up in the summary', async () => {
+    const api = createStubClient({ seed: true, storageKey: `body-route-${Math.random()}` });
+    const summary = vi.spyOn(api, 'getBodySummary');
+    const { router } = renderApp({ api, path: '/fuel/body' });
+    await timersAdopted();
+    await screen.findByRole('heading', { name: 'Fuel · Body' });
+    await screen.findByRole('heading', { name: 'Weight' });
+    expect(summary).toHaveBeenCalledWith({ to: (await api.getFuelDay()).day });
+    const user = userEvent.setup();
+    await user.type(kg(), '72.5');
+    await user.click(within(weightCard()).getByRole('button', { name: 'Save' }));
+    await within(weightCard()).findByText('Saved 72.5 kg for today.');
+    await waitFor(() => expect(summary).toHaveBeenCalledTimes(2)); // the write marks the summary stale
+    expect((await summary.mock.results[1]!.value).weight.latest?.kg).toBe(72.5);
+
+    const nav = screen.getByRole('navigation', { name: 'Fuel' });
+    await user.click(within(nav).getByRole('link', { name: 'Today' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/fuel'));
+    await screen.findByRole('region', { name: 'Day totals' });
+    await user.click(
+      within(screen.getByRole('navigation', { name: 'Fuel' })).getByRole('link', { name: 'Body' }),
+    );
+    await waitFor(() => expect(router.state.location.pathname).toBe('/fuel/body'));
+    await screen.findByRole('heading', { name: 'Weight' });
   });
 });
