@@ -79,8 +79,9 @@ status needs no extra message (`docs/ops/FEATURE-WORKFLOW.md` → _Lane status a
 
 A lane whose change touches `.github/` leads its `[kickoff]` with that, before the what:
 `[kickoff] <branch> — .github change, the user's steps: <what, one line>. Touches: …`. The hub lines up those steps
-— the `dev` admission, and for `.github/workflows/`, which the bot can't push, the pushes — with times the user is
-around (`docs/ops/FEATURE-WORKFLOW.md` → phase 2).
+— the `dev` admission and its removal at Cleanup, and for `.github/workflows/`, which the bot can't push, the pushes
+— with times the user is around, and hands each over only when the lane asks (`docs/ops/FEATURE-WORKFLOW.md` →
+phase 2).
 
 **No phone pings, no asking in the pane.** A lane never sends a push notification and never asks the user in its
 own pane, in either mode (the user, 2026-11-16): the hub is the user's one inbox, and whether to ping the phone is
@@ -375,14 +376,15 @@ from a file. What each exit asks:
 **Soft and hard stop** (the user's rule, 2026-11-17). Soft: no new lane starts, and running lanes park at a clean
 checkpoint (committed, status file written), never mid-step. Hard: every lane stops after its current command and
 releases any dev lock. A stop at a time (`/hs <HH:MM>`, `pnpm board stop`, or any `[hold]` that names a deadline)
-means work until a minute before it, then stop clean — never "stop now"; a time already past is a hard stop, now.
-Clean means done before the time: the work committed, the lane status file written, the lane's own heavy runs and any
-waiting `pnpm bot deploy-dev` killed by PID, then any dev lock released, with a `[lock]` released to the hub. A lane
-frozen on a pending agent-rule patch (_Agent-rule edits_ step 2) commits nothing at either stop; its status file says
-the work is uncommitted. A step that can't finish by then stops at its last clean point near the time, not when the
-`[hold]` arrives. The hub's `[hold]`
-for such a stop names the time and never asks for an immediate one: a hold worded that way idled every lane for
-about seven minutes (2026-11-18).
+means work until a minute before it, then stop clean — never "stop now", unless the time has already passed (a late
+exit 12): then it is the hard stop. Clean means done before the time: the work committed, the lane status file
+written, the lane's own heavy runs and any background `pnpm bot lock wait` killed by PID, any dev lock released with
+a `[lock]` to the hub. A `pnpm bot deploy-dev` counts as the current command: never started when it can't finish by
+then, and one already running finishes first, since its lock outlives the deploy (`docs/ops/CI-BOT.md` → _Dev
+deploys_). A lane frozen on a pending agent-rule patch (_Agent-rule edits_ step 2) commits nothing at either stop;
+its status file says the work is uncommitted. A step that can't finish by then stops at its last clean point near the
+time, not when the `[hold]` arrives. The hub's `[hold]` for such a stop names the time and asks for an immediate stop
+only when the time has passed: a hold worded "stop now" idled every lane for about seven minutes (2026-11-18).
 
 `autoStart` entries in `queue.json` (`SESSION-BOARD.md` → _Control tower_ → `queue.json`) are lanes the user has
 already approved to start; exit 6 only finds capacity for one, it never adds approval.

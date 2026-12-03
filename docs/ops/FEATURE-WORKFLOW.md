@@ -110,10 +110,11 @@ hub message (the checkpoints stay).
    the plan's numbers: `pnpm usage estimate --lane <branch> --lines <n> [--ui] --lenses <a,b,…>` (lines: source,
    tests and docs together; `--ui` when it touches `app/` or `extension/`, as the fit counts it; the lenses phase 6
    will run; `docs/ops/USAGE-METER.md` → _Ledger and score_). A re-plan records it again. A change under `.github/`
-   is planned for here, never found at PR time: its user steps (phase 8) — the `dev` admission before the first
-   deploy, and for `.github/workflows/`, which the bot can't push, every push, each on the lane's ask and again after
-   each fix commit or rebase — go in the plan's _Operator steps_ at times the user is around, and the `[kickoff]`
-   leads with it (`docs/ops/HUB.md` → _Checkpoints_). **→ hub:** `[kickoff]` — what, areas
+   is planned for here, never found at PR time: its user steps — the `dev` admission, once, before the first deploy
+   (phase 8), and its removal at Cleanup (phase 11); for `.github/workflows/`, which the bot can't push, every push,
+   again after each fix commit or rebase (phase 8) — each sent only on the lane's ask, go in the plan's _Operator
+   steps_ at times the user is around, and the `[kickoff]` leads with it (`docs/ops/HUB.md` → _Checkpoints_).
+   **→ hub:** `[kickoff]` — what, areas
    touched, open questions, the Unknowns, mode, the step plan, the usage estimate (its inputs, point and range).
 3. **Questions** — collaborative: `[ask-maintainer]` with each question's options and a pick. Autonomous: answer and
    log them.
@@ -128,8 +129,9 @@ hub message (the checkpoints stay).
    the test needs the branch's own code — in a line that starts `Fail-to-pass:`. Where no such test can exist
    (behaviour only a real device shows, config or infra with no unit), that line says why and names what proves the
    fix instead: a dev-check or _Needs you_ row, the deploy run phase 8 names, or a plan matrix row run by hand. The
-   tests lens holds round 1's diff to it, `review-fixes` each later fix (`.claude/agents/review-tests.md`,
-   `.claude/agents/review-fixes.md` → _Its test_).
+   tests lens holds round 1's diff to it, `review-fixes` each later fix it rechecks (`.claude/agents/review-tests.md`,
+   `.claude/agents/review-fixes.md` → _Its test_); a dev fix that `docs/ops/REVIEW.md` → _After a dev fix or a
+   rebase_ lets skip `review-fixes` has no lens on its test, so its `Fail-to-pass:` line is the lane's own record.
 5. **Gate** — `pnpm gate:fast` (`docs/ops/GATE.md`): full typecheck and lint, then the tests the branch's diff can
    reach, each step under `heavy.sh` by itself; it runs a package's whole suite, or all of them, when its rules say so,
    and prints why. Its exit code is real (`pipefail` if piped). The full suite runs on GitHub on every push (phase 8);
