@@ -58,6 +58,7 @@ import { PlaceTokenStore } from './ddb/placeTokens';
 import { ScopedTokenStore } from './ddb/scopedTokens';
 import { BackendClient } from './backend';
 import { DynamoFuelStore } from './ddb/fuelStore';
+import { CasBusyError } from './ddb/casRetry';
 import { CaptureBusyError } from './auth/scopedToken';
 import { hashPlaceToken } from './auth/placeToken';
 import { pk, placeTokenPk, PLACE_TOKEN_SK, sk } from './ddb/keys';
@@ -1084,12 +1085,15 @@ describe('handler steps route', () => {
     expect(await repo.getSettingsRow()).toBeNull();
   });
 
-  it('409s a steps row that kept changing under the write: nothing saved, a text that says so', async () => {
+  it('409s a steps row or token counter that kept changing under the write: nothing saved, a text that says so', async () => {
     const token = await mint();
-    vi.spyOn(DynamoFuelStore.prototype, 'raiseSteps').mockRejectedValueOnce(new CaptureBusyError());
-    const res = await post(bearer(token), { date: today(), steps: 10 });
-    expect(res.statusCode).toBe(409);
-    expect(JSON.parse(res.body)).toEqual({ error: 'Steps token busy', text: STEPS_TEXT.busy });
+    // The steps row's own busy, then the token counter's (capture's error, a CasBusyError too).
+    for (const err of [new CasBusyError(), new CaptureBusyError()]) {
+      vi.spyOn(DynamoFuelStore.prototype, 'raiseSteps').mockRejectedValueOnce(err);
+      const res = await post(bearer(token), { date: today(), steps: 10 });
+      expect(res.statusCode).toBe(409);
+      expect(JSON.parse(res.body)).toEqual({ error: 'Steps busy', text: STEPS_TEXT.busy });
+    }
     expect(await stored(today())).toBeNull();
   });
 

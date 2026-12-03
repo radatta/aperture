@@ -56,6 +56,7 @@ import { liveWrites } from './ddb/writes';
 import { PlaceTokenStore } from './ddb/placeTokens';
 import { PlaceReadCapError, resolvePlaceRead } from './auth/placeToken';
 import { ScopedTokenStore } from './ddb/scopedTokens';
+import { CasBusyError } from './ddb/casRetry';
 import {
   CaptureBusyError,
   CaptureCapError,
@@ -542,8 +543,8 @@ async function steps(event: HttpEvent, path: string, d: BffDeps): Promise<HttpRe
       return refuse(422, 'invalid', message, `${STEPS_TEXT.body} (${message})`);
     if (err instanceof TokenCapError)
       return refuse(429, 'cap', 'Daily steps cap reached', STEPS_TEXT.cap);
-    if (err instanceof CaptureBusyError)
-      return refuse(409, 'busy', 'Steps token busy', STEPS_TEXT.busy);
+    // The token's counter (CaptureBusyError) or the steps row lost every try: nothing was saved.
+    if (err instanceof CasBusyError) return refuse(409, 'busy', 'Steps busy', STEPS_TEXT.busy);
     if (message.startsWith('Unauthorized'))
       return refuse(401, unauthorizedReason(message), 'Unauthorized', STEPS_TEXT.unauthorized);
     const name = err instanceof Error ? err.name : 'unknown';

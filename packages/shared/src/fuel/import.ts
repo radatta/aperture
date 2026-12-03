@@ -14,7 +14,7 @@ import type {
   ServingUnit,
   TargetsInput,
 } from './types';
-import { FUEL_LIMITS } from './types';
+import { FOOD_SOURCES, FUEL_LIMITS } from './types';
 import { foldTag, normText } from './foods';
 
 const ENCODING = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -79,7 +79,7 @@ export function normConfidence(v: unknown): FuelConfidence {
 }
 
 const BASES: readonly FoodBasis[] = ['per_serving', 'per_100g', 'per_100ml'];
-const SOURCES: readonly FoodSource[] = ['label', 'restaurant', 'usda', 'estimate', 'import'];
+const SOURCES: readonly FoodSource[] = FOOD_SOURCES;
 
 function basisOf(v: unknown): FoodBasis | null {
   const s = typeof v === 'string' ? v.trim().toLowerCase() : '';

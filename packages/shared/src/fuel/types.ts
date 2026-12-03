@@ -3,13 +3,20 @@
 import type { BaseEntity } from '../types';
 
 export type FoodBasis = 'per_serving' | 'per_100g' | 'per_100ml';
-export type FoodKind = 'packaged' | 'restaurant' | 'homemade' | 'generic' | 'combo';
-export type FoodSource = 'label' | 'restaurant' | 'usda' | 'estimate' | 'import';
+// The enums a caller sends are value lists first, so the type and the runtime check (checkEnum) are one list.
+export const FOOD_KINDS = ['packaged', 'restaurant', 'homemade', 'generic', 'combo'] as const;
+export type FoodKind = (typeof FOOD_KINDS)[number];
+export const FOOD_SOURCES = ['label', 'restaurant', 'usda', 'estimate', 'import'] as const;
+export type FoodSource = (typeof FOOD_SOURCES)[number];
 export type FuelConfidence = 'high' | 'medium' | 'low';
-export type FoodUnit = 'g' | 'ml' | 'serving' | 'piece';
-export type ServingUnit = 'g' | 'ml';
-export type FuelMeal = 'morning' | 'midday' | 'evening' | 'night';
-export type FuelLoggedBy = 'app' | 'mcp' | 'import';
+export const FOOD_UNITS = ['g', 'ml', 'serving', 'piece'] as const;
+export type FoodUnit = (typeof FOOD_UNITS)[number];
+export const SERVING_UNITS = ['g', 'ml'] as const;
+export type ServingUnit = (typeof SERVING_UNITS)[number];
+export const FUEL_MEALS = ['morning', 'midday', 'evening', 'night'] as const;
+export type FuelMeal = (typeof FUEL_MEALS)[number];
+export const FUEL_LOGGED_BY = ['app', 'mcp', 'import'] as const;
+export type FuelLoggedBy = (typeof FUEL_LOGGED_BY)[number];
 export type FuelStatus = 'hit' | 'close' | 'under' | 'partial';
 
 // The four macros, per basis on a food, per portion on an entry.

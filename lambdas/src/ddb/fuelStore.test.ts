@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CaptureBusyError } from '../auth/scopedToken';
+import { CasBusyError } from './casRetry';
 import { ConditionFailedError, InMemoryDoc } from './DocClient';
 import { DynamoFuelStore } from './fuelStore';
 import { liveWrites } from './writes';
@@ -49,7 +49,7 @@ describe('DynamoFuelStore — steps under a race', () => {
       },
     };
     const s = new DynamoFuelStore(doc, writes, 'u1');
-    await expect(s.raiseSteps('2026-01-05', 5000, 10)).rejects.toBeInstanceOf(CaptureBusyError);
+    await expect(s.raiseSteps('2026-01-05', 5000, 10)).rejects.toBeInstanceOf(CasBusyError);
     expect(tries).toBe(4);
     expect((await s.dayRows('2026-01-05')).steps).toBeNull();
   });
