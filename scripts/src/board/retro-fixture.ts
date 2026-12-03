@@ -92,10 +92,12 @@ export const EVENTS = [
     actual: { pace: 'over-pace', capResult: 'over-cap' },
   },
   { v: 1, t: iso(h(8)), kind: 'budget', scope: 'job', actual: { pace: 'ok' } }, // a job's: not a lane start
-  // dev: lane-a holds [2, 3] after waiting [1.5, 2]; lane-b holds [2.5, 3.5] (overlap: busy is their union, 1.5 h).
-  // devb: lane-c holds from 10 with no release row and no later take → to the window's end, [10, 24], after waiting
-  // [9, 10]. lane-b starts a wait at 20 and never takes a slot: open for one OPEN_WAIT_MS past its last row, [20, 21].
-  // Waits [1.5, 2] + [9, 10] + [20, 21] = 2.5 lane-h over 3. Active (local/dev phases) [1, 3] + [9, 24].
+  // dev: lane-a holds [2, 3] after waiting [1.5, 2] (waitSec, no waitFrom); lane-b holds [2.5, 3.5] (overlap: busy
+  // is their union, 1.5 h). devb: lane-c holds from 10 with no release row and no later take: busy one lock TTL
+  // [10, 10.75], then unreleased [10.75, 24]. Its wait is a chain the writer keeps whole: wait-start 8:48, a lock wait
+  // from 8:55 ending 9:50 (waitedSec 3300, 62 min after the start), the take at 10 with waitFrom 8:48 → one wait
+  // [8.8, 10], 1.2 h. lane-b starts a wait at 20 and never takes a slot: open one OPEN_WAIT_MS past its row, [20, 21].
+  // Waits 0.5 + 1.2 + 1.0 = 2.7 lane-h over 3. Active (local/dev phases) [1, 3] + [9, 24].
   lock(h(2), {
     action: 'acquired',
     branch: 'lane-a',
@@ -126,12 +128,29 @@ export const EVENTS = [
     heldSec: 3600,
     by: 'release',
   }),
+  lock(h(8.8), {
+    action: 'wait-start',
+    branch: 'lane-c',
+    slots: ['dev', 'devb'],
+    behind: [],
+    main: [],
+    via: 'refused',
+  }),
+  lock(h(9 + 50 / 60), {
+    action: 'wait-end',
+    branch: 'lane-c',
+    outcome: 'timeout',
+    slot: 'devb',
+    slots: ['dev', 'devb'],
+    waitedSec: 3300,
+  }),
   lock(h(10), {
     action: 'acquired',
     branch: 'lane-c',
     slot: 'devb',
     takenAt: iso(h(10)),
-    waitSec: 3600,
+    waitSec: 4320,
+    waitFrom: iso(h(8.8)),
   }),
   lock(h(20), {
     action: 'wait-start',
@@ -281,6 +300,11 @@ export const REPORT_A = [
   '| Gate | 10 | 10 | |',
   '| Review round 1 | – | 30 | |',
   '| Dev test | 20–30 | n/a | |',
+  '| Review fixes | 15–25 | about 20 min (two passes) | |',
+  '| Local check | 1–2 h | 2 h 30 min | |',
+  '| Dev runs | 2 planned | 12 | |',
+  '| PR | 10 | 3 min each | |',
+  '| Total | 135–215 | 290 | |',
   '',
 ].join('\n');
 export const REPORTS: Inputs['reports'] = [
@@ -342,6 +366,7 @@ export function fixtureInputs(): Inputs {
     ctx: CTX,
     paceLimits: PACE_LIMITS,
     openWaitMs: 3600e3,
+    lockTtlMs: 45 * 60e3,
     hardPct: 60,
     phases: parsePhaseLog(jsonl(PHASES)),
     asks: ASKS.map((a) => ({
@@ -372,10 +397,14 @@ export const EXPECT = {
   heavy: ['3', '1 / 1 / 1', '1.5 lane-h (p90 3600 s)'],
   pace: ['2 h of 4 h read', '1 h', '1 h', '1 h', '20 h', 'ok 1 · over-pace 1', 'ok 1 · over-cap 1'],
   dev: [
-    'busy 1.5 h · idle, a lane waiting 2.5 h · idle, a lane in local/dev 13.5 h · idle, none 6.5 h',
-    'busy 14 h · idle, a lane waiting 1.5 h · idle, a lane in local/dev 1.5 h · idle, none 7 h',
-    "1 (each counted to the next take of its slot, else the window's end)",
-    '2.5 lane-h over 3 waits (1 with no take)',
+    // dev: busy [2, 3.5]; waiting [1.5, 2] [8.8, 10] [20, 21]; local/dev [1, 1.5] [10, 20] [21, 24]; none [0, 1]
+    // [3.5, 8.8]
+    'busy 1.5 h · unreleased 0 h · idle, a lane waiting 2.7 h · idle, a lane in local/dev 13.5 h · idle, none 6.3 h',
+    // devb: busy [10, 10.75] 0.75 → 0.8; unreleased [10.75, 24] 13.25 → 13.3; waiting [1.5, 2] [8.8, 10]; local/dev
+    // [1, 1.5] [2, 3]; none [0, 1] [3, 8.8]. 0.75 + 13.25 + 1.7 + 1.5 + 6.8 = 24
+    'busy 0.8 h · unreleased 13.3 h · idle, a lane waiting 1.7 h · idle, a lane in local/dev 1.5 h · idle, none 6.8 h',
+    "1 (busy for one lock TTL, 45 min, then unreleased to the slot's next take, else the window's end)",
+    '2.7 lane-h over 3 waits (1 with no take)',
   ],
   you: [
     '3 lane-h over 2 PRs · median 60 min · max 240 min',
@@ -389,11 +418,16 @@ export const EXPECT = {
     '1 step · actual ÷ estimate 1.67 · 0% inside the range · 10 min over',
     '1 step · actual ÷ estimate 0.93 · 100% inside the range · 0 min over',
     '1 step · actual ÷ estimate 1 · 100% inside the range · 0 min over',
-    'actual not a number 1 · estimate not a number or range 1 · no estimate table 1 · no report 1',
+    // Review fixes 15–25 against 20: review, ratio 20/20 = 1, inside
+    '1 step · actual ÷ estimate 1 · 100% inside the range · 0 min over',
+    // Local check 1–2 h = 60–120 against 2 h 30 min = 150: ratio 150/90 = 1.67, 30 over
+    '1 step · actual ÷ estimate 1.67 · 0% inside the range · 30 min over',
+    // ten body rows: five read (Plan, Build, Gate, Review fixes, Local check), five skipped
+    'a total row 1 · actual: no number 1 · actual: per-unit 1 · estimate: no number 1 · estimate: not minutes or hours 1 · no estimate table 1 · no report 1',
   ],
   usage: ['10% of a week', '10%/day against an even 14.3%/day', '3 h', '2.5% over 2 lanes'],
   ctx: ['2'],
-  // you 3.0 and usage 3.0 tie: fixed order puts you first; then dev 2.5 over heavy 1.5
+  // you 3.0 and usage 3.0 tie: fixed order puts you first; then dev 2.7 over heavy 1.5
   top: ['you', 'usage', 'dev'],
 };
 
