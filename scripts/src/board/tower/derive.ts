@@ -21,7 +21,7 @@ import { CTX_STALE_MS, ctxOf, ctxView, type CtxFile, type CtxView } from './ctx.
 import { mergedFromLog, mergedNumbers, REUSE_MS, type MainMerge } from './mergelog.ts';
 import { nextAsk, planSoon, planTable, type Ask, type PlanRow } from './plan.ts';
 import type { Pr } from './prs.ts';
-import { firedFollowups, sinceTime, staleFollowups, type Lane } from './queue.ts';
+import { RETRO_BAD, firedFollowups, sinceTime, staleFollowups, type Lane } from './queue.ts';
 import { queuedView, type QueuedItem } from './queued.ts';
 import { openAsks } from './asks.ts';
 import type { Ask as QueueAsk } from './queue.ts';
@@ -176,6 +176,8 @@ export type View = {
   ctx: CtxView | null; // sessions over 40 % and 50 % context (ctx.ts); null with no ctx.json
   queued: QueuedItem[]; // QUEUED: autoStart lanes not started yet, in start order (queued.ts)
   asks: QueueAsk[] | null; // null: no queue.json to read; dispatch's open asks of the maintainer, oldest first (asks.ts): NEEDS YOU's first group
+  // when `pnpm board retro` is next due (queue.json retroDueAt); bad: the field is there but not an ISO time. null: no queue.json
+  retro: { dueAt: number | null; bad: boolean } | null;
 };
 
 export type Inputs = {
@@ -1069,6 +1071,7 @@ export function derive(i: Inputs): View {
       new Set([...files.keys(), ...prs.filter((p) => p.state === 'OPEN').map((p) => p.branch)]),
     ),
     asks,
+    retro: q ? { dueAt: q.retroDueAt ?? null, bad: t.queue.problems.includes(RETRO_BAD) } : null,
     heads,
     done,
     health: {

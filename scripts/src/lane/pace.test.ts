@@ -8,6 +8,7 @@ import {
   calmBlock,
   lastStartText,
   paceLimits,
+  paceLimitsOf,
   paceReasons,
   parseWait,
   waitForPace,
@@ -136,6 +137,17 @@ describe('paceLimits', () => {
     expect(paceLimits(t.d)).toEqual({ ...PACE_DEFAULTS, psiMemFullMax: 0 }); // 0 only where it means something
     writeFileSync(join(w.main, 'scripts/board/limits.json'), '{oops');
     expect(paceLimits(t.d)).toEqual(PACE_DEFAULTS);
+  });
+  it('paceLimitsOf: the same rule on parsed JSON, for a replay that reads no file', () => {
+    expect(paceLimitsOf(null)).toEqual(PACE_DEFAULTS);
+    expect(paceLimitsOf({ pace: { coresBelow: 6, psiCpuBelow: -1 } })).toEqual({
+      ...PACE_DEFAULTS,
+      coresBelow: 6,
+    });
+    expect(paceLimitsOf({ pace: { psiMemFullMax: 0, minSamples: 0 } })).toEqual({
+      ...PACE_DEFAULTS,
+      psiMemFullMax: 0,
+    });
   });
 
   it('the tracked limits.json pace block is the defaults', async () => {

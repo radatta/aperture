@@ -124,6 +124,15 @@ describe('openAsks and the printed lines', () => {
 });
 
 describe('the writes', () => {
+  it('every asks write keeps a top-level key it does not own (retroDueAt)', () => {
+    const raw = { ...base(), retroDueAt: '2026-11-20T06:00:00Z' };
+    const { raw: added, id } = addAsk(raw, { text: 't', options: ['x', 'y'] }, NOW);
+    expect(added.retroDueAt).toBe('2026-11-20T06:00:00Z');
+    const open = parsed(added).asks!;
+    expect(answerAsks(added, open, id, 'a', NOW).raw.retroDueAt).toBe('2026-11-20T06:00:00Z');
+    expect(closeAsk(added, open, id, NOW).retroDueAt).toBe('2026-11-20T06:00:00Z');
+    expect(pruneAsks({ ...raw, asks: [] }, NOW + 9e9).retroDueAt).toBe('2026-11-20T06:00:00Z');
+  });
   it('prune keeps askSeq at the highest id it drops, so a hand-kept file never reuses one', () => {
     const raw = {
       v: 1,

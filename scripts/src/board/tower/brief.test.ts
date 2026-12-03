@@ -3,7 +3,14 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { BRIEF_FILE, BRIEF_STALE_MS, briefOut, briefText, type BriefView } from './brief.ts';
+import {
+  BRIEF_FILE,
+  BRIEF_STALE_MS,
+  briefOut,
+  briefText,
+  retroLine,
+  type BriefView,
+} from './brief.ts';
 import { budgetLine, parseBudget } from '../budget.ts';
 import { briefBudget, build, parseArgs, writeBrief } from './web/main.ts';
 import { PRS_FILE } from '../lookup.ts';
@@ -26,6 +33,7 @@ const HEADS = [
   'VM',
   'BUDGET',
   'CTX',
+  'RETRO',
 ];
 const heads = (text: string) =>
   text
@@ -231,6 +239,40 @@ describe('briefText on an empty board', () => {
     const b = briefText({ ...empty(), active: [r] }, utc);
     expect(ctl(b)).toBe(false);
     expect(b.split('\n').find((l) => l.startsWith('  x'))!.length).toBeLessThan(90);
+  });
+});
+
+describe('the RETRO line (queue.json retroDueAt)', () => {
+  const now = Date.parse('2026-11-08T06:10:00Z');
+  it('the fixture board, a day past its due time, says due with the command', () => {
+    expect(briefText(fx, utc)).toMatch(/^RETRO due 24h ago · pnpm board retro$/m);
+  });
+  it.each([
+    [now - 5 * 3600e3, 'RETRO due 5h ago · pnpm board retro'],
+    [now, 'RETRO due 0m ago · pnpm board retro'], // exactly due is due
+    [now + 30 * 60e3, 'RETRO in 30m'],
+    [now + 2 * 86400e3, 'RETRO in 2d'],
+  ])('due at %s → %s', (dueAt, line) => {
+    expect(retroLine({ dueAt, bad: false }, now)).toBe(line);
+  });
+  it('not set, bad and no queue.json each say so, never "due" or "in"', () => {
+    expect(retroLine({ dueAt: null, bad: false }, now)).toBe(
+      'RETRO not set (queue.json retroDueAt)',
+    );
+    expect(retroLine({ dueAt: null, bad: true }, now)).toBe(
+      'RETRO unknown (queue.json retroDueAt is not an ISO time)',
+    );
+    expect(retroLine(null, now)).toBe('RETRO unknown (queue.json unreadable)');
+    expect(retroLine(null, now, 'missing')).toBe('RETRO unknown (queue.json missing)');
+    const missing = fx.sources.map((x) =>
+      x.name === 'queue.json' ? { ...x, state: 'missing' as const } : x,
+    );
+    expect(briefText({ ...fx, retro: null, sources: missing }, utc)).toMatch(
+      /^RETRO unknown \(queue.json missing\)$/m,
+    );
+  });
+  it('RETRO is the last heading', () => {
+    expect(heads(briefText(fx, utc)).at(-1)).toBe('RETRO');
   });
 });
 

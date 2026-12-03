@@ -48,10 +48,12 @@ const parse = (s: string | null): unknown => {
   }
 };
 
-export function paceLimits(d: Deps): PaceLimits {
-  const l = parse(d.fs.read(`${d.env.mainRoot}/scripts/board/limits.json`)) as {
-    pace?: Partial<Record<keyof PaceLimits, unknown>>;
-  } | null;
+export const paceLimits = (d: Deps): PaceLimits =>
+  paceLimitsOf(parse(d.fs.read(`${d.env.mainRoot}/scripts/board/limits.json`)));
+
+// limits.json's parsed text → the limits, each `pace` field over its default (pure: `pnpm board retro` replays with it)
+export function paceLimitsOf(json: unknown): PaceLimits {
+  const l = json as { pace?: Partial<Record<keyof PaceLimits, unknown>> } | null;
   const p = l && typeof l === 'object' && l.pace && typeof l.pace === 'object' ? l.pace : {};
   const out = { ...PACE_DEFAULTS };
   for (const k of Object.keys(out) as (keyof PaceLimits)[]) {

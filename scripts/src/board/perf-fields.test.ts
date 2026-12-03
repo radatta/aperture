@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -607,6 +608,49 @@ describe('heavy.sh perf fields', () => {
       dir,
     );
     expect(readFileSync(join(tmp, 'in.txt'), 'utf8').trim()).toBe('none');
+  });
+
+  it('cwd and workers: the directory it ran in and the worker cap the child saw, null when unknown', () => {
+    const sub = join(tmp, 'pkg');
+    mkdirSync(sub);
+    const seen = join(tmp, 'seen');
+    const cmd = `printf %s "$VITEST_MAX_WORKERS" >${seen}`;
+    // gate-test: a class heavy.sh never tunes, so the caller's value is what the child gets, on any host
+    const run = (w: string | undefined, extra: NodeJS.ProcessEnv = {}) => {
+      rmSync(seen, { force: true });
+      const r = heavy(
+        cmd,
+        { HEAVY_CLASS: 'gate-test', ...(w === undefined ? {} : { VITEST_MAX_WORKERS: w }), ...extra },
+        sub,
+      );
+      expect(r.code).toBe(0);
+      return { ev: r.ev, child: readFileSync(seen, 'utf8') };
+    };
+    const set = run('3');
+    expect(set.ev).toMatchObject({ cwd: sub, workers: 3 });
+    expect(set.child).toBe('3');
+    expect(run(undefined).ev).toMatchObject({ cwd: sub, workers: null }); // unset is unknown, never 0
+    expect(run('50%').ev.workers).toBeNull(); // vitest takes a percentage; the event logs only a count
+    expect(run('04').ev.workers).toBe(4);
+    // core fields: kept when HEAVY_DETAIL=0 drops the perf ones
+    const off = run('2', { HEAVY_DETAIL: '0' }).ev;
+    expect(off).toMatchObject({ cwd: sub, workers: 2 });
+    expect(off).not.toHaveProperty('vitest');
+  });
+
+  it('workers for class test in a coi container is the limits.json cap heavy.sh hands down', () => {
+    const bin = join(tmp, 'bin'); // sb_in_container reads `hostname`
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'hostname'), '#!/bin/sh\necho coi-test\n', { mode: 0o755 });
+    const shipped = JSON.parse(readFileSync(join(tmp, 'limits.json'), 'utf8')).tuning.test
+      .maxWorkers;
+    const ev = heavy('true', {
+      HEAVY_CLASS: 'test',
+      VITEST_MAX_WORKERS: '1',
+      PATH: `${bin}:${env.PATH}`,
+    }).ev;
+    expect(ev.workers).toBe(shipped);
+    expect(ev.workers).not.toBe(1);
   });
 
   it('HEAVY_DETAIL=0 drops every perf field and sets no detail dir', () => {
