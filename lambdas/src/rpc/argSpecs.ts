@@ -50,6 +50,14 @@ import type {
   FoodSearch,
   FuelImportChunk,
   LogFoodInput,
+  ActivityInput,
+  ActivityIntensity,
+  ActivityKind,
+  ActivityPatch,
+  CheckinPatch,
+  FuelLoggedBy,
+  StomachFeel,
+  WeighInInput,
   LogFoodItem,
   ProfileInput,
   TargetsInput,
@@ -114,6 +122,14 @@ const day = named('day', str(KEY_MAX));
 const text = named('text', str(TEXT_MAX));
 const captured = named('text', str(CAPTURE_MAX));
 const range = obj<DateRange>('range', { from: str(KEY_MAX), to: str(KEY_MAX) });
+// The optional fields an activity's create and patch share (fuel/body.ts checks each).
+const activityFields = {
+  intensity: opt(nullable(strOf<ActivityIntensity>(KEY_MAX))),
+  steps: opt(nullable(num)),
+  neckOk: opt(nullable(bool)),
+  startedAt: opt(nullable(num)),
+  note: opt(str(TEXT_MAX)),
+};
 const calendarRef = obj<CalendarRef>('calendar', {
   accountSub: str(ID_MAX),
   calendarId: str(CALENDAR_ID_MAX),
@@ -865,6 +881,58 @@ export const RPC_ARGS = {
       dryRun: opt(bool),
     }),
   ],
+  // Fuel's body rows — the shapes; the shared engine (fuel/body.ts) owns ranges and rules. A day is
+  // optional on the two day-row writes and may arrive as null (an undefined first argument on the wire).
+  setCheckin: [
+    opt(nullable(day)),
+    obj<CheckinPatch>(
+      'check-in',
+      {
+        sleepHours: opt(nullable(num)),
+        sleepQuality: opt(nullable(num)),
+        energy: opt(nullable(num)),
+        neckPain: opt(nullable(num)),
+        stomach: opt(nullable(strOf<StomachFeel>(KEY_MAX))),
+        mood: opt(nullable(num)),
+        note: opt(nullable(str(TEXT_MAX))),
+      },
+      // The engine refuses an unknown field by name (checkCheckinPatch), on both clients alike.
+      { notObject: 'check-in patch must be an object', extraKeys: 'allow' },
+    ),
+  ],
+  setWeighIn: [
+    opt(nullable(day)),
+    nullable(
+      obj<WeighInInput>('weigh-in', {
+        kg: num,
+        measuredAt: opt(nullable(num)),
+        context: opt(str(NAME_MAX)),
+        note: opt(str(TEXT_MAX)),
+        loggedBy: opt(strOf<FuelLoggedBy>(KEY_MAX)),
+      }),
+    ),
+  ],
+  listWeights: [range],
+  logActivity: [
+    obj<ActivityInput>('activity', {
+      ...activityFields,
+      id: opt(str(ID_MAX)),
+      day: opt(str(KEY_MAX)),
+      kind: strOf<ActivityKind>(KEY_MAX),
+      minutes: num,
+      loggedBy: opt(strOf<FuelLoggedBy>(KEY_MAX)),
+    }),
+  ],
+  updateActivity: [
+    day,
+    id,
+    obj<ActivityPatch>(
+      'activity',
+      { ...activityFields, kind: opt(strOf<ActivityKind>(KEY_MAX)), minutes: opt(num) },
+      { notObject: 'activity patch must be an object' },
+    ),
+  ],
+  deleteActivity: [day, id],
 
   exportData: [],
 } as const satisfies ArgSpecs;

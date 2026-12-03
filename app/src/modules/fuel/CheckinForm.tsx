@@ -1,16 +1,6 @@
 import { useId, useRef, useState } from 'react';
-import {
-  BODY_LIMITS,
-  CHECKIN_FIELDS,
-  SLEEP_CHIPS,
-  STOMACH_FEELS,
-} from '@aperture/shared/fuel-body';
-import type {
-  BodyCheckin,
-  CheckinField,
-  CheckinPatch,
-  StomachFeel,
-} from '@aperture/shared/fuel-body';
+import { BODY_LIMITS, CHECKIN_FIELDS, SLEEP_CHIPS, STOMACH_FEELS } from '@aperture/shared';
+import type { BodyCheckin, CheckinField, CheckinPatch, StomachFeel } from '@aperture/shared';
 import { Button } from '../../components/Button';
 import { LoadError } from '../../components/LoadError';
 import { Text } from '../../components/Text';
