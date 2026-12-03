@@ -23,18 +23,33 @@ export function createHttpClient(
   const doFetch: FetchLike = fetchImpl ?? ((url, init) => fetch(url, init));
 
   async function rpc(method: string, args: unknown[]): Promise<unknown> {
-    const headers: Record<string, string> = { 'content-type': 'application/json' };
-    const token = getToken(); // read per request — it refreshes under us
-    if (token) headers[AUTH_HEADER] = `Bearer ${token}`; // custom header — survives CloudFront OAC signing
-    const send = () =>
-      doFetch(`${base}/api/${method}`, { method: 'POST', headers, body: JSON.stringify({ args }) });
+    const body = JSON.stringify({ args });
+    let sent: string | null = null; // the token the latest send carried
+    // The token is read per send, not per call: a renew or a sign-out can land between a send and its retry.
+    const send = () => {
+      sent = getToken();
+      const headers: Record<string, string> = { 'content-type': 'application/json' };
+      if (sent) headers[AUTH_HEADER] = `Bearer ${sent}`; // custom header — survives CloudFront OAC signing
+      return doFetch(`${base}/api/${method}`, { method: 'POST', headers, body });
+    };
     let res = await send();
-    // A 429 never ran (retry.ts → isThrottle), so every method retries it, writes included.
+    const signedIn = sent !== null;
+    // A 429 never ran (retry.ts → isThrottle), so every method retries it, writes included — but never
+    // token-less for a call that began signed in: that session has ended, so it keeps the 429 it has.
     for (let i = 0; res.status === 429 && i < MAX_RETRIES; i++) {
       await sleep(retryDelayMs(i));
+      if (signedIn && !getToken()) break;
       res = await send();
     }
-    if (res.status === 401) onUnauthorized(); // session is gone server-side — re-auth, don't just fail
+    if (res.status === 401) {
+      // A 401 on the token still current is the session gone server-side: re-auth, don't just fail. One for
+      // a token a renew has since replaced is old news — a second renew and refetch burst would follow — so
+      // it goes once more with the new one (a 401 is refused before any handler runs, so nothing ran twice).
+      // A session that ended meanwhile has nothing to renew.
+      const now = getToken();
+      if (now !== sent && now) res = await send();
+      if (res.status === 401 && getToken() === sent) onUnauthorized();
+    }
     if (!res.ok)
       throw new ApiError((await refusal(res)) ?? `${method} failed (${res.status})`, res.status);
     const text = await res.text();

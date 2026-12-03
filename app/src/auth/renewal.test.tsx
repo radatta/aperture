@@ -6,6 +6,8 @@ import { ErrorResponse } from 'oidc-client-ts';
 import type { UserManager } from 'oidc-client-ts';
 import { AuthProvider as OidcProvider } from 'react-oidc-context';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AUTH_HEADER } from '@aperture/shared';
+import { createHttpClient } from '../data/httpClient';
 import { queryClient } from '../data/queryClient';
 import { OidcBridge } from './OidcBridge';
 import { RequireAuth } from './RequireAuth';
@@ -239,6 +241,27 @@ describe('renewal — relaunch', () => {
 
     expect(atEvent).toBe('t3');
     expect(invalidateSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('renewal — sign-out clears the token store', () => {
+  // userUnloaded is the session ending (invalid_grant teardown, sign-out). The store has to be empty at the
+  // event, not a render later, so nothing in between leaves with the dead session's token (F278).
+  it('clears the token store at userUnloaded, and no render writes the old token back', async () => {
+    const fake = createFakeManager(makeUser({ expired: false }));
+    renderBridge(fake);
+    await settle();
+    expect(getAuthToken()).toBe('t1');
+
+    let atEvent: string | null = 'unset';
+    await act(async () => {
+      await fake.calls.removeUser();
+      atEvent = getAuthToken(); // before act flushes the re-render
+    });
+    await settle();
+
+    expect(atEvent).toBeNull();
+    expect(getAuthToken()).toBeNull();
   });
 });
 
@@ -591,6 +614,41 @@ describe('renewal — the 401 bridge', () => {
     await settle();
 
     expect(fake.calls.signinSilent.mock.calls.length).toBeGreaterThan(capped + 1);
+  });
+
+  // A call sent with t1 that is refused only after the renewal published t2 (F278). Before, that late 401
+  // asked for a second renew and a second refetch burst; now the client re-sends it once with t2.
+  it('an old-token 401 that lands after the renewal starts no second one', async () => {
+    const fake = createFakeManager(makeUser({ expired: false }));
+    fake.renewSucceeds();
+    let refuse: () => void = () => {};
+    const sentWith: (string | undefined)[] = [];
+    const api = createHttpClient('', (_url, init) => {
+      sentWith.push(init.headers[AUTH_HEADER]);
+      if (sentWith.length > 1)
+        return Promise.resolve({ ok: true, status: 200, text: async () => '[]' });
+      return new Promise((res) => {
+        refuse = () => res({ ok: false, status: 401, text: async () => '' });
+      });
+    });
+    renderBridge(fake);
+    await settle();
+
+    let slow: Promise<unknown> = Promise.resolve();
+    await act(async () => void (slow = api.listTasks())); // goes out with t1 and hangs
+    await act(async () => notifyUnauthorized()); // another call's 401 renews: t2 is published
+    await settle();
+    expect(getAuthToken()).toBe('t2');
+
+    await act(async () => {
+      refuse(); // the slow call's refusal of t1 arrives late
+      await expect(slow).resolves.toEqual([]);
+    });
+    await settle();
+
+    expect(sentWith).toEqual(['Bearer t1', 'Bearer t2']);
+    expect(fake.calls.signinSilent).toHaveBeenCalledTimes(1);
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the app mounted through a 401 and its renewal', async () => {

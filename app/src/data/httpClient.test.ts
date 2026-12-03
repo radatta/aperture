@@ -193,4 +193,78 @@ describe('createHttpClient (RPC transport)', () => {
       expect(sent).toBe(1);
     });
   });
+
+  // A renew (or a sign-out) can land while a call is in flight. The refusal of the token it replaced is
+  // old news: asking for re-auth again would start a second renew and a second refetch burst (F278).
+  describe('the token a call was sent with', () => {
+    // `token` is the store; each reply may move it first, as a renew or sign-out landing mid-call would.
+    const harness = (
+      token: string | null,
+      ...replies: { status: number; then?: string | null }[]
+    ) => {
+      const store = { token };
+      const sentWith: (string | undefined)[] = [];
+      let reauths = 0;
+      const api = createHttpClient(
+        '',
+        async (_url, init) => {
+          sentWith.push(init.headers[AUTH_HEADER]);
+          const r = replies.shift() ?? { status: 200 };
+          if (r.then !== undefined) store.token = r.then;
+          return { ok: r.status < 400, status: r.status, text: async () => 'null' };
+        },
+        () => store.token,
+        () => void reauths++,
+        async () => {},
+      );
+      return { api, sentWith, reauths: () => reauths };
+    };
+
+    it('does not ask for re-auth when the refused token was replaced in flight, and re-sends once with the new one', async () => {
+      const h = harness('t1', { status: 401, then: 't2' }, { status: 200 });
+      await expect(h.api.listTasks()).resolves.toBeNull();
+      expect(h.sentWith).toEqual(['Bearer t1', 'Bearer t2']);
+      expect(h.reauths()).toBe(0);
+    });
+
+    it('a 429 retry carries the token current at the retry', async () => {
+      const h = harness('t1', { status: 429, then: 't2' }, { status: 200 });
+      await h.api.listTasks();
+      expect(h.sentWith).toEqual(['Bearer t1', 'Bearer t2']);
+    });
+
+    it('does not ask or re-send once the session ended in flight', async () => {
+      const refused = harness('t1', { status: 401, then: null });
+      await expect(refused.api.listTasks()).rejects.toThrow(/\(401\)/);
+      expect(refused.sentWith).toEqual(['Bearer t1']);
+      expect(refused.reauths()).toBe(0);
+
+      // a throttled call never goes out again token-less: it throws the 429 it has
+      const throttled = harness('t1', { status: 429, then: null }, { status: 200 });
+      const err = await throttled.api.listTasks().catch((e: unknown) => e);
+      expect((err as ApiError).status).toBe(429);
+      expect(throttled.sentWith).toEqual(['Bearer t1']);
+      expect(throttled.reauths()).toBe(0);
+    });
+
+    it('asks once when the re-send is refused too, and never loops', async () => {
+      const h = harness('t1', { status: 401, then: 't2' }, { status: 401 }, { status: 200 });
+      await expect(h.api.listTasks()).rejects.toThrow(/\(401\)/);
+      expect(h.sentWith).toEqual(['Bearer t1', 'Bearer t2']);
+      expect(h.reauths()).toBe(1);
+    });
+
+    // Regression rows, green on main too: a 401 on the token still current is the session itself.
+    it('asks for re-auth on a 401 for the current token, or a token-less call with still no token', async () => {
+      const current = harness('t1', { status: 401 });
+      await expect(current.api.listTasks()).rejects.toThrow(/\(401\)/);
+      expect(current.sentWith).toEqual(['Bearer t1']);
+      expect(current.reauths()).toBe(1);
+
+      const tokenless = harness(null, { status: 401 });
+      await expect(tokenless.api.listTasks()).rejects.toThrow(/\(401\)/);
+      expect(tokenless.sentWith).toEqual([undefined]);
+      expect(tokenless.reauths()).toBe(1);
+    });
+  });
 });
