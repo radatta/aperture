@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { addDays, fmtMonthShortDay } from '@aperture/shared';
+import { RATE_MIN_POINTS, RATE_WINDOW_DAYS } from '@aperture/shared/fuel-body';
 import type { WeighInInput, WeightSeries } from '@aperture/shared/fuel-body';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
@@ -97,7 +98,7 @@ export function WeightCard({
           )}
           <Text size="sm" tone="muted" tabular>
             {weight.ratePerWeek === null
-              ? 'Rate after 4 weigh-ins in 3 weeks'
+              ? `Rate after ${RATE_MIN_POINTS} weigh-ins in ${RATE_WINDOW_DAYS} days`
               : fmtRate(weight.ratePerWeek)}
           </Text>
         </div>
@@ -139,7 +140,16 @@ export function WeightCard({
             />
           </div>
           {picked ? (
-            <Button type="button" variant="quiet" className="min-h-11" onClick={() => onDay(today)}>
+            <Button
+              type="button"
+              variant="quiet"
+              className="min-h-11"
+              onClick={() => {
+                onDay(today);
+                setText('');
+                field.current?.focus(); // the Cancel button goes away: focus stays on the field
+              }}
+            >
               Cancel
             </Button>
           ) : (
@@ -175,11 +185,16 @@ export function WeightCard({
           </Text>
         )}
       </form>
-      {recent.length > 0 && (
-        <div className="flex flex-col gap-1">
-          <Text as="h3" size="sm" tone="muted" ref={list} tabIndex={-1}>
-            Recent
+      {/* Always there, so a Clear of the last weigh-in still has somewhere to put focus. */}
+      <div className="flex flex-col gap-1">
+        <Text as="h3" size="sm" tone="muted" ref={list} tabIndex={-1}>
+          Recent
+        </Text>
+        {recent.length === 0 ? (
+          <Text size="sm" tone="muted">
+            None in this range.
           </Text>
+        ) : (
           <ul className="flex flex-col">
             {recent.map((p) => (
               <li key={p.day} className="flex items-center justify-between gap-2">
@@ -214,8 +229,8 @@ export function WeightCard({
               </li>
             ))}
           </ul>
-        </div>
-      )}
+        )}
+      </div>
     </Card>
   );
 }

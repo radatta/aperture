@@ -176,6 +176,9 @@ export const RATE_MIN_POINTS = 4;
 // The sleep chips on the check-in; Other opens a half-hour stepper.
 export const SLEEP_CHIPS = [5, 6, 6.5, 7, 7.5, 8, 9] as const;
 
+// Neck pain runs 0 to this.
+export const NECK_PAIN_MAX = 10;
+
 // --- the summary (the Body page and body_summary) -------------------------
 
 // A Monday week (Flux's week): Flux days and minutes, other movement by kind, and the average logged steps.

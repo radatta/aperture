@@ -1,5 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { BODY_LIMITS, CHECKIN_FIELDS, SLEEP_CHIPS, STOMACH_FEELS } from '@aperture/shared';
+import {
+  BODY_LIMITS,
+  CHECKIN_FIELDS,
+  NECK_PAIN_MAX,
+  SLEEP_CHIPS,
+  STOMACH_FEELS,
+} from '@aperture/shared';
 import type { BodyCheckin, CheckinField, CheckinPatch, StomachFeel } from '@aperture/shared';
 import { Button } from '../../components/Button';
 import { LoadError } from '../../components/LoadError';
@@ -11,7 +17,7 @@ import type { ScaleOption } from './ScaleRow';
 const scale = (lo: number, hi: number): ScaleOption<number>[] =>
   Array.from({ length: hi - lo + 1 }, (_, i) => ({ value: lo + i, label: String(lo + i) }));
 const ONE_TO_FIVE = scale(1, 5);
-const ZERO_TO_TEN = scale(0, 10);
+const NECK = scale(0, NECK_PAIN_MAX);
 const STOMACH_LABEL: Record<StomachFeel, string> = { ok: 'OK', off: 'Off' };
 const STOMACH: ScaleOption<StomachFeel>[] = STOMACH_FEELS.map((v) => ({
   value: v,
@@ -221,8 +227,8 @@ export function CheckinForm({
         unsaved={unsaved('energy')}
       />
       <ScaleRow
-        label="Neck pain (0–10)"
-        options={ZERO_TO_TEN}
+        label={`Neck pain (0–${NECK_PAIN_MAX})`}
+        options={NECK}
         value={val('neckPain')}
         onChange={(v) => send({ neckPain: v })}
         disabled={disabled}

@@ -322,5 +322,12 @@ export function bodyContract(h: BodyHarness) {
         'days must be a whole number from 7 to 92',
       );
     await expect(api.getBodySummary({ to: addDays(DAY, 2) })).rejects.toThrow('in the future');
+    // A range far back keeps its own weigh-ins, and the prompt still reads today's last two weeks.
+    const old = await api.getBodySummary({ days: 7, to: addDays(DAY, -60) });
+    expect(old.weight.points).toEqual([]);
+    expect(old.weighInDue).toBe(false);
+    await api.setWeighIn(addDays(DAY, -62), { kg: 71 });
+    const back = await api.getBodySummary({ days: 7, to: addDays(DAY, -60) });
+    expect(back.weight.points.map((p) => p.kg)).toEqual([71]);
   });
 }

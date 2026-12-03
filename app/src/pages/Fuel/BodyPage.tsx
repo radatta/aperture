@@ -1,4 +1,4 @@
-import { addDays, fmtMonthShortDay } from '@aperture/shared';
+import { addDays } from '@aperture/shared';
 import type {
   ActivityInput,
   ActivityPatch,
@@ -13,8 +13,8 @@ import { EmptyState } from '../../components/EmptyState';
 import { LoadError } from '../../components/LoadError';
 import { Text } from '../../components/Text';
 import { CheckinForm } from '../../modules/fuel/CheckinForm';
-import { Sparkline } from '../../modules/flux/Sparkline';
-import type { SparkPoint } from '../../modules/flux/Sparkline';
+import { DayChart } from '../../components/DayChart';
+import type { DayValue } from '../../components/DayChart';
 import { FuelTabs } from './FuelTabs';
 import { MovementCard } from './MovementCard';
 import { NeckCard } from './NeckCard';
@@ -40,18 +40,11 @@ export interface BodyActions {
 
 const SPARK_DAYS = 30;
 
-function spark(
-  points: readonly CheckinPoint[],
-  from: string,
-  k: 'sleepHours' | 'energy',
-  unit: string,
-): SparkPoint[] {
-  return points
-    .filter((p) => p.day >= from && p[k] !== null)
-    .map((p) => ({ value: p[k]!, label: `${fmtMonthShortDay(p.day)} · ${p[k]}${unit}` }));
-}
+const series = (points: readonly CheckinPoint[], from: string, k: 'sleepHours' | 'energy') =>
+  points.flatMap((p) => (p.day >= from && p[k] !== null ? [{ day: p.day, value: p[k]! }] : []));
 
-// The check-in card: today's form (the night card's), plus sleep and energy over the last 30 days.
+// The check-in card: today's form (the night card's), plus sleep and energy over the last 30 days, on a date
+// axis so a gap between check-ins shows as one.
 function CheckinCard({
   today,
   summary,
@@ -64,9 +57,9 @@ function CheckinCard({
   onPatch: (p: CheckinPatch) => Promise<unknown>;
 }) {
   const from = addDays(today, -(SPARK_DAYS - 1));
-  const sleep = spark(summary.checkins, from, 'sleepHours', ' h');
-  const energy = spark(summary.checkins, from, 'energy', '');
-  const avg = (s: SparkPoint[]) =>
+  const sleep = series(summary.checkins, from, 'sleepHours');
+  const energy = series(summary.checkins, from, 'energy');
+  const avg = (s: DayValue[]) =>
     s.length ? Math.round((s.reduce((n, p) => n + p.value, 0) / s.length) * 10) / 10 : null;
   return (
     <Card className="flex flex-col gap-3">
@@ -90,13 +83,18 @@ function CheckinCard({
       ].map(({ name, unit, pts }) => (
         <div key={name} className="flex flex-col gap-1">
           <Text size="sm" tone="muted" tabular>
-            {pts.length < 2
-              ? `${name}: a line after 2 check-ins in ${SPARK_DAYS} days`
+            {pts.length === 0
+              ? `${name} · ${SPARK_DAYS} days`
               : `${name} · ${SPARK_DAYS} days · average ${avg(pts)}${unit}`}
           </Text>
-          <Sparkline
+          <DayChart
+            from={from}
+            to={today}
             points={pts}
-            label={`${name} over ${SPARK_DAYS} days, ${pts.length} check-ins, average ${avg(pts)}${unit}`}
+            line={pts}
+            fmt={(v) => `${v}${unit}`}
+            empty={`No ${name.toLowerCase()} answers in ${SPARK_DAYS} days`}
+            label={`${name} over ${SPARK_DAYS} days, ${pts.length} check-ins${pts.length ? `, average ${avg(pts)}${unit}` : ''}`}
           />
         </div>
       ))}
@@ -150,6 +148,7 @@ export function BodyView({
               today={today}
               weeks={s.weeks}
               activities={day.data?.activities ?? []}
+              pending={!day.data}
               activityNote={activityNote}
               onLog={actions.logActivity}
               onUpdate={actions.updateActivity}

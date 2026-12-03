@@ -161,7 +161,7 @@ describe('Body page — weight (T46)', () => {
     const card = weightCard();
     expect(within(card).getByText('73.0 kg')).toBeTruthy();
     expect(within(card).getByRole('img', { name: /^Weight, 3 weigh-ins/ })).toBeTruthy();
-    expect(within(card).getByText('Rate after 4 weigh-ins in 3 weeks')).toBeTruthy();
+    expect(within(card).getByText('Rate after 4 weigh-ins in 21 days')).toBeTruthy();
     expect(kg().value).toBe('');
     expect(kg().getAttribute('inputmode')).toBe('decimal');
     expect(within(card).getByRole('button', { name: 'Today' }).getAttribute('aria-pressed')).toBe(
@@ -221,6 +221,12 @@ describe('Body page — weight (T46)', () => {
       expect(document.activeElement).toBe(within(weightCard()).getByText('Recent')),
     );
   });
+
+  it('with no weigh-ins the Recent heading stays, so a Clear of the last one keeps focus there', () => {
+    page({ s: read(summary({ weighIns: [] })) });
+    expect(within(weightCard()).getByText('Recent')).toBeTruthy();
+    expect(within(weightCard()).getByText('None in this range.')).toBeTruthy();
+  });
 });
 
 const movement = () =>
@@ -262,6 +268,44 @@ describe('Body page — movement (T47)', () => {
     await waitFor(() => expect(a.logActivity).toHaveBeenCalledTimes(2));
     const [one, two] = vi.mocked(a.logActivity).mock.calls.map((c) => c[0].id);
     expect(two).toBe(one);
+  });
+
+  it('a failed add, then a changed draft: the retry is a new write with a new id', async () => {
+    const a = actions({
+      logActivity: vi.fn(async () => {
+        throw new Error('Network unavailable');
+      }),
+    });
+    const { user } = page({ a });
+    const card = movement();
+    const minutes = within(card).getByLabelText('Minutes');
+    await user.type(minutes, '20');
+    await user.click(within(card).getByRole('button', { name: 'Add' }));
+    await within(card).findByRole('alert');
+    await user.type(minutes, '5');
+    vi.mocked(a.logActivity).mockResolvedValue(undefined);
+    await user.click(within(card).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(a.logActivity).toHaveBeenCalledTimes(2));
+    const [one, two] = vi.mocked(a.logActivity).mock.calls.map((c) => c[0]);
+    expect(two!.minutes).toBe(205);
+    expect(two!.id).not.toBe(one!.id);
+  });
+
+  it("while today's read is pending, the list says Loading, never “Nothing logged”", () => {
+    render(
+      <MemoryRouter>
+        <BodyView
+          today={TODAY}
+          summary={read(summary())}
+          day={read<BodyDayView>(undefined, { isPending: true })}
+          activityNote=""
+          actions={actions()}
+        />
+      </MemoryRouter>,
+    );
+    const card = movement();
+    expect(within(card).getByText('Loading…')).toBeTruthy();
+    expect(within(card).queryByText(/Nothing logged today/)).toBeNull();
   });
 
   it('edit updates by id; delete puts focus back on the list', async () => {

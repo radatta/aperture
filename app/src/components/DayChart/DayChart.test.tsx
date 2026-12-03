@@ -91,7 +91,14 @@ describe('DayChart (T45)', () => {
           { day: addDays(FROM, 10), value: 40 },
         ]}
         target={50}
-        strip={{ label: 'Neck pain', max: 10, cells: [{ day: addDays(FROM, 10), value: 5 }] }}
+        strip={{
+          label: 'Neck pain',
+          max: 10,
+          cells: [
+            { day: addDays(FROM, 10), value: 5 },
+            { day: addDays(FROM, 11), value: 0 },
+          ],
+        }}
         label="Rotation"
       />,
     );
@@ -101,14 +108,19 @@ describe('DayChart (T45)', () => {
     expect(target.textContent).toBe('Target 50');
     const dot = svg.querySelector('[data-mark="point"] circle[r="4"]')!;
     // The strip cell sits under its day's point, below the plot.
-    const cell = svg.querySelector('[data-mark="cell"]')!;
+    const [cell, zero] = [...svg.querySelectorAll('[data-mark="cell"]')] as [Element, Element];
     const cellMid = Number(cell.getAttribute('x')) + Number(cell.getAttribute('width')) / 2;
     expect(cellMid).toBeCloseTo(Number(dot.getAttribute('cx')));
     expect(Number(cell.getAttribute('y'))).toBeGreaterThan(Number(target.getAttribute('y1')));
     expect(Number(cell.getAttribute('y')) + 10).toBe(128);
     expect(cell.textContent).toBe('Jul 11 · Neck pain 5');
-    // A pain 0 day is still drawn, faint, never left out.
     expect(Number(cell.getAttribute('fill-opacity'))).toBeCloseTo(0.575);
+    // A pain 0 day is still drawn, faint, never left out.
+    expect(Number(zero.getAttribute('fill-opacity'))).toBeCloseTo(0.15);
+    // Cells keep a 2px gap to the next day's: 10 px a day here.
+    expect(Number(zero.getAttribute('x')) - Number(cell.getAttribute('x'))).toBeCloseTo(
+      Number(cell.getAttribute('width')) + 2,
+    );
   });
 
   it('one point draws a dot and no line; none says so instead of an empty frame', () => {
