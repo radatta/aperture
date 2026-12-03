@@ -29,6 +29,7 @@ import {
   isoWeekKey,
   todayKey,
   weekdayOf,
+  dayOfMonth,
 } from './dates';
 
 // Build a local-time epoch, so these assertions are timezone-independent (we create and read
@@ -58,6 +59,11 @@ describe('date arithmetic', () => {
   });
   it('daysBetween counts calendar days', () => {
     expect(daysBetween('2026-06-01', '2026-06-08')).toBe(7);
+  });
+  it('dayOfMonth reads the day of a day key', () => {
+    expect(dayOfMonth('2026-06-07')).toBe(7);
+    expect(dayOfMonth('2028-02-29')).toBe(29);
+    expect(dayOfMonth('2026-12-31')).toBe(31);
   });
   it('weekdayOf (0=Sun): 2026-06-07 is a Sunday', () => {
     expect(weekdayOf('2026-06-07')).toBe(0);

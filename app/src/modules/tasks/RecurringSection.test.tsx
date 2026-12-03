@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { addDays, todayKey } from '@aperture/shared';
+import { SERIES_MONTH_DAY_ERROR, addDays, todayKey } from '@aperture/shared';
 import { createStubClient } from '../../data/stubClient';
 import { renderApp } from '../../test/utils';
 
@@ -136,5 +136,84 @@ describe('RecurringSection — cadences', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/before your day starts/);
     expect((screen.getByLabelText('Due time') as HTMLInputElement).value).toBe('02:00');
     expect(await api.listSeries()).toHaveLength(0);
+  });
+});
+
+describe('RecurringSection — monthly (D9)', () => {
+  const nextLine = () => screen.getByText(/^(Next:|No occurrence)/).textContent;
+
+  it('a monthly series defaults to today’s day, previews its next days and saves', async () => {
+    pinClock(new Date(2026, 11, 2, 12));
+    const { api, user } = await openForm();
+    expect(screen.queryByLabelText('Day of month')).toBeNull();
+    await user.selectOptions(screen.getByLabelText('Repeats'), 'monthly');
+    // the untouched state: today's day, before any pick
+    expect((screen.getByLabelText('Day of month') as HTMLSelectElement).value).toBe('2');
+    expect(nextLine()).toBe('Next: Dec 2, Jan 2, Feb 2');
+    expect(screen.queryByLabelText('N')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Mon' })).toBeNull();
+    await user.selectOptions(screen.getByLabelText('Day of month'), '20');
+    expect(nextLine()).toBe('Next: Dec 20, Jan 20, Feb 20');
+    await user.type(screen.getByLabelText('Title'), 'A bill on the 20th');
+    await user.click(screen.getByRole('button', { name: 'Add series' }));
+    await waitFor(async () => expect(await api.listSeries()).toHaveLength(1));
+    expect((await api.listSeries())[0]).toMatchObject({
+      rule: { kind: 'monthly', day: 20 },
+      anchorDate: '2026-12-02',
+    });
+    await screen.findByText('Monthly on day 20 · next Dec 20');
+  });
+
+  it.each([
+    ['a common year', new Date(2027, 0, 30, 12), 'Next: Jan 31, Feb 28, Mar 31'],
+    ['a leap year', new Date(2028, 0, 30, 12), 'Next: Jan 31, Feb 29, Mar 31'],
+  ])('day 31 lands on February’s last day in %s', async (_, now, text) => {
+    pinClock(now);
+    const { user } = await openForm();
+    await user.selectOptions(screen.getByLabelText('Repeats'), 'monthly');
+    await user.selectOptions(screen.getByLabelText('Day of month'), '31');
+    expect(nextLine()).toBe(`${text} · Shorter months use their last day.`);
+  });
+
+  it('day 31 previews each month’s last day, leap year included', async () => {
+    pinClock(new Date(2027, 0, 10, 12));
+    const { user } = await openForm();
+    await user.selectOptions(screen.getByLabelText('Repeats'), 'monthly');
+    expect(nextLine()).toBe('Next: Jan 10, Feb 10, Mar 10'); // no hint under 29
+    await user.selectOptions(screen.getByLabelText('Day of month'), '31');
+    expect(screen.getByRole('option', { name: '31 (last day)' })).toBeTruthy();
+    expect(nextLine()).toBe('Next: Jan 31, Feb 28, Mar 31 · Shorter months use their last day.');
+    await user.selectOptions(screen.getByLabelText('Day of month'), '28');
+    expect(nextLine()).toBe('Next: Jan 28, Feb 28, Mar 28');
+    await user.selectOptions(screen.getByLabelText('Day of month'), '29');
+    expect(nextLine()).toBe('Next: Jan 29, Feb 28, Mar 29 · Shorter months use their last day.');
+    // an until before the next day cuts the list
+    await user.type(screen.getByLabelText('Until'), '2027-01-20');
+    expect(nextLine()).toBe(
+      'No occurrence on or before Jan 20 · Shorter months use their last day.',
+    );
+  });
+
+  it('cancel keeps the monthly pick; a refused monthly save keeps the draft', async () => {
+    pinClock(new Date(2026, 11, 2, 12));
+    const api = stub();
+    const { user } = await openForm(api);
+    await user.selectOptions(screen.getByLabelText('Repeats'), 'monthly');
+    await user.selectOptions(screen.getByLabelText('Day of month'), '15');
+    await user.type(screen.getByLabelText('Title'), 'Rent on the 15th');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await api.listSeries()).toHaveLength(0);
+    await user.click(await screen.findByRole('button', { name: 'New recurring task' }));
+    expect((screen.getByLabelText('Repeats') as HTMLSelectElement).value).toBe('monthly');
+    expect((screen.getByLabelText('Day of month') as HTMLSelectElement).value).toBe('15');
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('');
+
+    vi.spyOn(api, 'upsertSeries').mockRejectedValue(new Error(SERIES_MONTH_DAY_ERROR));
+    await user.type(screen.getByLabelText('Title'), 'Rent on the 15th');
+    await user.click(screen.getByRole('button', { name: 'Add series' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(SERIES_MONTH_DAY_ERROR);
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Rent on the 15th');
+    expect((screen.getByLabelText('Repeats') as HTMLSelectElement).value).toBe('monthly');
+    expect((screen.getByLabelText('Day of month') as HTMLSelectElement).value).toBe('15');
   });
 });

@@ -1,5 +1,11 @@
 import { useState } from 'react';
-import { timeKeyOfInput, todayKey } from '@aperture/shared';
+import {
+  dayOfMonth,
+  fmtMonthShortDay,
+  nextSeriesDays,
+  timeKeyOfInput,
+  todayKey,
+} from '@aperture/shared';
 import type { RecurrenceRule, TaskSeries } from '@aperture/shared';
 import { Button } from '../../components/Button';
 import { LoadError } from '../../components/LoadError';
@@ -25,6 +31,11 @@ const DUE_OPTIONS = [
   { value: '1', label: 'Next day' },
   ...[2, 3, 4, 5, 6].map((n) => ({ value: String(n), label: `In ${n} days` })),
 ];
+// A monthly rule's day (recurring.md D9): 31 is each month's last day, as is any day a month is too short for.
+const MONTH_DAY_OPTIONS = Array.from({ length: 31 }, (_, i) => ({
+  value: String(i + 1),
+  label: i === 30 ? '31 (last day)' : String(i + 1),
+}));
 
 // Recurring tasks: each occurrence is a real task (its own estimate/actual → its own calibration
 // point), materialized lazily when its day loads. This tab creates/lists the templates.
@@ -95,6 +106,7 @@ function SeriesForm() {
   const [kind, setKind] = useState<Kind>('weekdays');
   const [interval, setInterval] = useState('2');
   const [days, setDays] = useState<number[]>([1, 3, 5]);
+  const [monthDay, setMonthDay] = useState(''); // '' = today's day of month
   const [estimate, setEstimate] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [dueOffset, setDueOffset] = useState('');
@@ -102,12 +114,29 @@ function SeriesForm() {
   const [until, setUntil] = useState('');
   const [error, setError] = useState<string | null>(null);
 
+  const today = todayKey(settings?.dayStartHour ?? 4);
+  const monthDayValue = monthDay || String(dayOfMonth(today));
+
   function buildRule(): RecurrenceRule {
-    if (kind === 'daily') return { kind: 'daily' };
-    if (kind === 'weekdays') return { kind: 'weekdays' };
-    if (kind === 'weekly') return { kind: 'weekly', daysOfWeek: days };
-    return { kind: 'everyN', interval: Math.max(1, Number(interval) || 1) };
+    switch (kind) {
+      case 'daily':
+        return { kind: 'daily' };
+      case 'weekdays':
+        return { kind: 'weekdays' };
+      case 'weekly':
+        return { kind: 'weekly', daysOfWeek: days };
+      case 'everyN':
+        return { kind: 'everyN', interval: Math.max(1, Number(interval) || 1) };
+      case 'monthly':
+        return { kind: 'monthly', day: Number(monthDayValue) };
+    }
   }
+
+  // The monthly preview: the next three days the draft would spawn, from the same rule the spawn uses (D9).
+  const nextDays =
+    kind === 'monthly'
+      ? nextSeriesDays({ rule: buildRule(), anchorDate: today, until: until || null }, today, 3)
+      : [];
 
   async function create() {
     // `title` only clears after the await, so an unguarded second Enter would create two series.
@@ -119,7 +148,7 @@ function SeriesForm() {
         categoryId: categoryId || null,
         defaultEstimateMin: estimate === '' ? null : Number(estimate),
         rule: buildRule(),
-        anchorDate: todayKey(settings?.dayStartHour ?? 4),
+        anchorDate: today,
         dueOffsetDays: dueOffset === '' ? null : Number(dueOffset),
         dueTime: dueOffset === '' ? null : dueTime || null,
         until: until || null,
@@ -179,9 +208,19 @@ function SeriesForm() {
               { value: 'weekdays', label: 'Weekdays' },
               { value: 'weekly', label: 'Weekly (pick days)' },
               { value: 'everyN', label: 'Every N days' },
+              { value: 'monthly', label: 'Monthly (pick a day)' },
             ]}
             className="w-44"
           />
+          {kind === 'monthly' && (
+            <Select
+              label="Day of month"
+              value={monthDayValue}
+              onChange={(e) => setMonthDay(e.target.value)}
+              options={MONTH_DAY_OPTIONS}
+              className="w-36"
+            />
+          )}
           {kind === 'everyN' && (
             <Field
               label="N"
@@ -244,6 +283,14 @@ function SeriesForm() {
             className="w-40"
           />
         </div>
+        {kind === 'monthly' && (
+          <Text size="xs" tone="muted">
+            {nextDays.length
+              ? `Next: ${nextDays.map(fmtMonthShortDay).join(', ')}`
+              : `No occurrence on or before ${fmtMonthShortDay(until)}`}
+            {Number(monthDayValue) >= 29 && ' · Shorter months use their last day.'}
+          </Text>
+        )}
         {kind === 'weekly' && (
           <div className="flex flex-wrap gap-1.5">
             {DOW.map((d, i) => {

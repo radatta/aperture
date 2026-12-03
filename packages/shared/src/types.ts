@@ -119,7 +119,8 @@ export type RecurrenceRule =
   | { kind: 'daily' }
   | { kind: 'weekdays' } // Mon–Fri
   | { kind: 'weekly'; daysOfWeek: number[] } // 0=Sun … 6=Sat
-  | { kind: 'everyN'; interval: number }; // every N days from the anchor
+  | { kind: 'everyN'; interval: number } // every N days from the anchor
+  | { kind: 'monthly'; day: number }; // day 1–31 of each month; a shorter month uses its last day
 
 // Recurrence template. Each occurrence is a real Task with seriesId → its own calibration point.
 export interface TaskSeries extends BaseEntity {

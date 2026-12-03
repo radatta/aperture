@@ -191,6 +191,9 @@ export function weekdayOf(key: string): number {
   return keyToNoon(key).getDay();
 }
 
+// 1 … 31, the day of the month of a day key (monthly recurrence rules).
+export const dayOfMonth = (key: string): number => Number(key.slice(8, 10));
+
 // ISO-8601 week: Monday-based, the week containing the year's first Thursday.
 export function isoWeek(key: string): { year: number; week: number } {
   const d = keyToNoon(key);

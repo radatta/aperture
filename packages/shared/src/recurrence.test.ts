@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  SERIES_MONTH_DAY_ERROR,
   SERIES_OFFSET_ERROR,
   SERIES_TIME_ERROR,
   SERIES_TIME_NEEDS_DUE_ERROR,
@@ -11,6 +12,7 @@ import {
   seriesCadence,
   seriesDueOn,
   seriesHasOccurrence,
+  nextSeriesDays,
 } from './recurrence';
 import type { Task, TaskPlan, TaskSeries } from './types';
 import { addDays } from './dates';
@@ -195,5 +197,125 @@ describe('seriesCadence', () => {
     expect(seriesCadence({ dueOffsetDays: 0, dueTime: '04:00' }, 4).dueTime).toBe('04:00');
     expect(seriesCadence({ dueOffsetDays: 1, dueTime: '02:00' }, 4).dueTime).toBe('02:00');
     expect(seriesCadence({ dueOffsetDays: 0, dueTime: '02:00' }, 0).dueTime).toBe('02:00');
+  });
+});
+
+describe('seriesDueOn: monthly', () => {
+  const monthly = (day: number, over: Partial<TaskSeries> = {}) =>
+    series({ rule: { kind: 'monthly', day }, anchorDate: '2026-01-01', ...over });
+  // Month lengths as literals (never from a date helper), 2026–2029; 2028 is the leap year.
+  const LENGTHS: Record<number, number[]> = {
+    2026: [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31],
+    2027: [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31],
+    2028: [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31],
+    2029: [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31],
+  };
+  const key = (y: number, m: number, d: number) =>
+    `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+
+  it('monthly: one due day in every month, the rule day or the month end when shorter', () => {
+    for (let day = 1; day <= 31; day++) {
+      const s = monthly(day);
+      for (const [y, lengths] of Object.entries(LENGTHS)) {
+        lengths.forEach((len, i) => {
+          const dueDays: number[] = [];
+          for (let d = 1; d <= len; d++)
+            if (seriesDueOn(s, key(Number(y), i + 1, d))) dueDays.push(d);
+          expect(dueDays, `day ${day} in ${y}-${i + 1}`).toEqual([Math.min(day, len)]);
+        });
+      }
+    }
+  });
+
+  it('monthly day 31 lands on Feb 28 in 2027 and Feb 29 in 2028, and on the 30th of a 30-day month', () => {
+    const s = monthly(31);
+    expect(seriesDueOn(s, '2027-02-28')).toBe(true);
+    expect(seriesDueOn(s, '2028-02-28')).toBe(false);
+    expect(seriesDueOn(s, '2028-02-29')).toBe(true);
+    expect(seriesDueOn(s, '2027-04-30')).toBe(true);
+    expect(seriesDueOn(s, '2027-04-29')).toBe(false);
+    expect(seriesDueOn(s, '2027-05-30')).toBe(false);
+    expect(seriesDueOn(s, '2027-05-31')).toBe(true);
+  });
+
+  it('monthly day 29 and 30 in February: the last day, leap or not', () => {
+    for (const day of [29, 30]) {
+      expect(seriesDueOn(monthly(day), '2027-02-28')).toBe(true);
+      expect(seriesDueOn(monthly(day), '2028-02-28')).toBe(false);
+      expect(seriesDueOn(monthly(day), '2028-02-29')).toBe(true);
+    }
+    expect(seriesDueOn(monthly(29), '2027-03-29')).toBe(true);
+    expect(seriesDueOn(monthly(28), '2028-02-29')).toBe(false);
+  });
+
+  it('monthly starts at the anchor and stops after until', () => {
+    const s = monthly(20, { anchorDate: '2026-12-21', until: '2027-03-19' });
+    expect(seriesDueOn(s, '2026-12-20')).toBe(false);
+    expect(seriesDueOn(s, '2027-01-20')).toBe(true);
+    expect(seriesDueOn(s, '2027-02-20')).toBe(true);
+    expect(seriesDueOn(s, '2027-03-20')).toBe(false);
+    expect(seriesDueOn(monthly(20, { until: '2027-03-20' }), '2027-03-20')).toBe(true);
+  });
+
+  it('a stored monthly day that is not 1 to 31 is never due; an unknown kind is never due', () => {
+    for (const day of [0, 32, 1.5, '31', null]) {
+      const s = series({ rule: { kind: 'monthly', day } as unknown as TaskSeries['rule'] });
+      for (const d of ['2027-01-31', '2027-02-28', '2027-04-30', '2027-01-01'])
+        expect(seriesDueOn(s, d), `day ${String(day)} on ${d}`).toBe(false);
+    }
+    const yearly = series({ rule: { kind: 'yearly' } as unknown as TaskSeries['rule'] });
+    expect(() => seriesDueOn(yearly, '2027-01-01')).not.toThrow();
+    expect(seriesDueOn(yearly, '2027-01-01')).toBe(false);
+  });
+});
+
+describe('seriesCadence: the monthly day', () => {
+  it('seriesCadence refuses a monthly day outside 1 to 31 and leaves other rules alone', () => {
+    for (const day of [0, 32, 1.5, -1, '20', undefined]) {
+      const rule = { kind: 'monthly', day } as unknown as TaskSeries['rule'];
+      expect(() => seriesCadence({ rule }, 4), `day ${String(day)}`).toThrow(
+        SERIES_MONTH_DAY_ERROR,
+      );
+    }
+    for (const day of [1, 20, 31])
+      expect(seriesCadence({ rule: { kind: 'monthly', day } }, 4)).toEqual({
+        dueOffsetDays: null,
+        until: null,
+        dueTime: null,
+      });
+    expect(() => seriesCadence({ rule: { kind: 'everyN', interval: 3 } }, 4)).not.toThrow();
+    expect(() => seriesCadence({ rule: { kind: 'weekly', daysOfWeek: [1] } }, 4)).not.toThrow();
+    expect(() => seriesCadence({}, 4)).not.toThrow();
+  });
+});
+
+describe('nextSeriesDays', () => {
+  const rule = (day: number): TaskSeries['rule'] => ({ kind: 'monthly', day });
+  it('nextSeriesDays lists the next due days inside the anchor and until, and stops at its horizon', () => {
+    const s = { rule: rule(20), anchorDate: '2026-12-02', until: null };
+    expect(nextSeriesDays(s, '2026-12-02', 3)).toEqual(['2026-12-20', '2027-01-20', '2027-02-20']);
+    expect(nextSeriesDays(s, '2026-12-20', 2)).toEqual(['2026-12-20', '2027-01-20']);
+    expect(nextSeriesDays(s, '2026-11-01', 1)).toEqual(['2026-12-20']);
+    const last = { rule: rule(31), anchorDate: '2027-01-01', until: null };
+    expect(nextSeriesDays(last, '2027-01-30', 3)).toEqual([
+      '2027-01-31',
+      '2027-02-28',
+      '2027-03-31',
+    ]);
+    expect(nextSeriesDays({ ...last, anchorDate: '2028-01-01' }, '2028-01-30', 2)).toEqual([
+      '2028-01-31',
+      '2028-02-29',
+    ]);
+    expect(nextSeriesDays({ ...s, until: '2027-01-20' }, '2026-12-02', 3)).toEqual([
+      '2026-12-20',
+      '2027-01-20',
+    ]);
+    expect(nextSeriesDays({ ...s, until: '2026-12-10' }, '2026-12-02', 3)).toEqual([]);
+    const sparse = {
+      rule: { kind: 'everyN', interval: 400 } as const,
+      anchorDate: '2026-01-01',
+      until: null,
+    };
+    expect(nextSeriesDays(sparse, '2026-01-02', 1)).toEqual([]);
   });
 });

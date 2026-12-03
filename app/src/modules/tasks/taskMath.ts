@@ -1,4 +1,4 @@
-import { fmtClock12, fmtMonthShortDay } from '@aperture/shared';
+import { fmtClock12, fmtMonthShortDay, nextSeriesDays } from '@aperture/shared';
 import type { RecurrenceRule, Task, TaskSeries, TaskStatus } from '@aperture/shared';
 
 // Human label for a status. "Dropped" for cancelled — the product word for abandoning a task (the
@@ -112,14 +112,30 @@ export function ruleSummary(rule: RecurrenceRule): string {
         : 'Weekly';
     case 'everyN':
       return rule.interval === 1 ? 'Every day' : `Every ${rule.interval} days`;
+    case 'monthly':
+      return rule.day === 31 ? 'Monthly on the last day' : `Monthly on day ${rule.day}`;
+    default: {
+      const unknown: never = rule; // a kind a newer build stored: name it generically, never blank
+      void unknown;
+      return 'Custom';
+    }
   }
 }
 
+// A day for a row's text: "Dec 20", with the year when it isn't today's.
+const shortDay = (key: string, today: string): string =>
+  `${fmtMonthShortDay(key)}${key.slice(0, 4) === today.slice(0, 4) ? '' : `, ${key.slice(0, 4)}`}`;
+
 // The series row's one line: the rule, then the cadence's due offset (and time, D8) and end when set
 // (recurring.md D6) — "Mon, Wed · due next day 2pm · until Nov 30", "ended Nov 30" once `today` is past
-// it. A year other than today's is spelled out.
+// it. A year other than today's is spelled out. A monthly row also names its next day (D9), so a series
+// made elsewhere (MCP) is checkable here: "Monthly on day 20 · next Dec 20".
 export function seriesSummary(series: TaskSeries, today: string): string {
   const parts = [ruleSummary(series.rule)];
+  if (series.rule.kind === 'monthly') {
+    const next = nextSeriesDays(series, today, 1)[0];
+    if (next) parts.push(`next ${shortDay(next, today)}`);
+  }
   const offset = series.dueOffsetDays ?? null;
   if (offset !== null) {
     const due =
@@ -128,8 +144,7 @@ export function seriesSummary(series: TaskSeries, today: string): string {
   }
   const until = series.until ?? null;
   if (until !== null) {
-    const year = until.slice(0, 4) === today.slice(0, 4) ? '' : `, ${until.slice(0, 4)}`;
-    parts.push(`${until < today ? 'ended' : 'until'} ${fmtMonthShortDay(until)}${year}`);
+    parts.push(`${until < today ? 'ended' : 'until'} ${shortDay(until, today)}`);
   }
   return parts.join(' · ');
 }

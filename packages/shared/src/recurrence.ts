@@ -1,5 +1,13 @@
-import type { BaseEntity, Task, TaskPlan, TaskSeries } from './types';
-import { addDays, beforeDayStart, daysBetween, isDayKey, isTimeKey, weekdayOf } from './dates';
+import type { BaseEntity, RecurrenceRule, Task, TaskPlan, TaskSeries } from './types';
+import {
+  addDays,
+  beforeDayStart,
+  dayOfMonth,
+  daysBetween,
+  isDayKey,
+  isTimeKey,
+  weekdayOf,
+} from './dates';
 
 // Shared so the stub and the Lambda materialize IDENTICAL occurrences on getDay() (lazy recurrence).
 // Model and decisions: docs/areas/tasks/recurring.md.
@@ -8,15 +16,28 @@ export const SERIES_OFFSET_ERROR = 'Due offset must be a whole number of days, 0
 export const SERIES_UNTIL_ERROR = 'Until must be a date (YYYY-MM-DD)';
 export const SERIES_TIME_ERROR = 'Due time must be a clock time (HH:MM)';
 export const SERIES_TIME_NEEDS_DUE_ERROR = 'A due time needs a due day — pick when it is due first';
+export const SERIES_MONTH_DAY_ERROR = 'Day of month must be a whole number from 1 to 31';
 export const SERIES_TIME_SMALL_HOURS_ERROR =
   'Due the same day at a time before your day starts would spawn already past due — pick Next day';
 
+// A monthly rule's day: a whole number 1–31 (a stored row outside it is never due).
+const validMonthDay = (d: unknown): boolean =>
+  Number.isInteger(d) && (d as number) >= 1 && (d as number) <= 31;
+
 // The cadence half of an upsert, validated and normalized (omitted → null). Throws before any write.
-// `dayStartHour` judges a same-day time before the day start, which would spawn past due (D8).
+// `dayStartHour` judges a same-day time before the day start, which would spawn past due (D8). A monthly
+// rule's day is checked here too, so the stub and the Lambda refuse it with one message (D9).
 export function seriesCadence(
-  input: { dueOffsetDays?: number | null; until?: string | null; dueTime?: string | null },
+  input: {
+    rule?: RecurrenceRule;
+    dueOffsetDays?: number | null;
+    until?: string | null;
+    dueTime?: string | null;
+  },
   dayStartHour: number,
 ): { dueOffsetDays: number | null; until: string | null; dueTime: string | null } {
+  if (input.rule?.kind === 'monthly' && !validMonthDay(input.rule.day))
+    throw new Error(SERIES_MONTH_DAY_ERROR);
   const dueOffsetDays = input.dueOffsetDays ?? null;
   if (dueOffsetDays !== null && (!Number.isInteger(dueOffsetDays) || dueOffsetDays < 0))
     throw new Error(SERIES_OFFSET_ERROR);
@@ -33,8 +54,11 @@ export function seriesCadence(
 }
 
 // Whether a recurring series has an occurrence on a given day (string compare works: YYYY-MM-DD) — within
-// [anchorDate, until] and on the rule.
-export function seriesDueOn(series: TaskSeries, day: string): boolean {
+// [anchorDate, until] and on the rule. A kind this build doesn't know is never due (D9).
+export function seriesDueOn(
+  series: Pick<TaskSeries, 'rule' | 'anchorDate' | 'until'>,
+  day: string,
+): boolean {
   if (day < series.anchorDate) return false;
   if (series.until != null && day > series.until) return false;
   switch (series.rule.kind) {
@@ -50,7 +74,35 @@ export function seriesDueOn(series: TaskSeries, day: string): boolean {
       const n = daysBetween(series.anchorDate, day);
       return n >= 0 && series.rule.interval > 0 && n % series.rule.interval === 0;
     }
+    case 'monthly': {
+      const d = series.rule.day;
+      if (!validMonthDay(d)) return false;
+      const dom = dayOfMonth(day);
+      // the rule's day, or the month's last day when the month is shorter (tomorrow is the 1st)
+      return dom === d || (d > dom && dayOfMonth(addDays(day, 1)) === 1);
+    }
+    default: {
+      const unknown: never = series.rule;
+      void unknown;
+      return false;
+    }
   }
+}
+
+// The next `count` days the series is due, from `from` (inclusive, or the anchor when later) through its
+// until — a bounded scan (one year) over seriesDueOn, so a preview never disagrees with the spawn.
+export function nextSeriesDays(
+  series: Pick<TaskSeries, 'rule' | 'anchorDate' | 'until'>,
+  from: string,
+  count: number,
+): string[] {
+  const out: string[] = [];
+  const start = from < series.anchorDate ? series.anchorDate : from;
+  for (let i = 0, d = start; i < 366 && out.length < count; i++, d = addDays(d, 1)) {
+    if (series.until != null && d > series.until) break;
+    if (seriesDueOn(series, d)) out.push(d);
+  }
+  return out;
 }
 
 // The day the occurrence spawned on `day` is due: `day` + the offset, or none (D1).
