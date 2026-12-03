@@ -109,24 +109,27 @@ hub message (the checkpoints stay).
    lane writes the step plan and its ranges to its lane status file (below), then records its **usage estimate** on
    the plan's numbers: `pnpm usage estimate --lane <branch> --lines <n> [--ui] --lenses <a,b,…>` (lines: source,
    tests and docs together; `--ui` when it touches `app/` or `extension/`, as the fit counts it; the lenses phase 6
-   will run; `docs/ops/USAGE-METER.md` → _Ledger and score_). A re-plan records it again. A change that touches
-   `.github/workflows/` is planned for here, never found at PR time: the bot can't push such a branch (phase 8), so
-   the plan's _Operator steps_ carry the user's push at a time the user is around, and the `[kickoff]` leads with it
-   (`docs/ops/HUB.md` → _Checkpoints_). **→ hub:** `[kickoff]` — what, areas
+   will run; `docs/ops/USAGE-METER.md` → _Ledger and score_). A re-plan records it again. A change under `.github/`
+   is planned for here, never found at PR time: its user steps (phase 8) — the `dev` admission before the first
+   deploy, and for `.github/workflows/`, which the bot can't push, every push, each on the lane's ask and again after
+   each fix commit or rebase — go in the plan's _Operator steps_ at times the user is around, and the `[kickoff]`
+   leads with it (`docs/ops/HUB.md` → _Checkpoints_). **→ hub:** `[kickoff]` — what, areas
    touched, open questions, the Unknowns, mode, the step plan, the usage estimate (its inputs, point and range).
 3. **Questions** — collaborative: `[ask-maintainer]` with each question's options and a pick. Autonomous: answer and
    log them.
 4. **Build** — only on the user's "execute". When asking for it, give a rough estimate of how many files the change
    will touch — a gauge of size, not a commitment — and the lenses the review will run. While building, after each
    section run the touched files' tests (`vitest run <file>`) and a typecheck.
-   **A bug fix carries a fail-to-pass test**: one that fails on `origin/main` for the bug's own reason and passes on
-   the branch. A bug fix is any change meant to correct behaviour already on `main`: a whole lane, or one fix inside
-   it (a defect a dev test turns up included: phase 9). Run it red first, before the fix is written or with the fix
-   reverted. The PR body (`localNotes/pr-<branch>.md`, started now: the review reads it) names the test and the
-   `origin/main` sha it failed on, in a line that starts `Fail-to-pass:`. Where no such test can exist (behaviour
-   only a real device shows, config or infra with no unit), that line says why and names the dev-check row or
-   _Needs you_ row that proves the fix instead. The tests lens holds the diff to it
-   (`.claude/agents/review-tests.md`).
+   **A bug fix carries a fail-to-pass test**: one that fails for the bug's own reason on the code before the fix and
+   passes on the branch. A bug fix is any change meant to correct behaviour already on `main`: a whole lane, or one
+   fix inside it (a defect a dev test turns up included: phase 9). Run it red before the fix is written (or with the
+   fix's lines undone by hand, never through the shared stash). The PR body (`localNotes/pr-<branch>.md`, started
+   now: the review reads it) names the test and the commit it went red on — `origin/main`'s sha, or the branch's when
+   the test needs the branch's own code — in a line that starts `Fail-to-pass:`. Where no such test can exist
+   (behaviour only a real device shows, config or infra with no unit), that line says why and names what proves the
+   fix instead: a dev-check or _Needs you_ row, the deploy run phase 8 names, or a plan matrix row run by hand. The
+   tests lens holds round 1's diff to it, `review-fixes` each later fix (`.claude/agents/review-tests.md`,
+   `.claude/agents/review-fixes.md` → _Its test_).
 5. **Gate** — `pnpm gate:fast` (`docs/ops/GATE.md`): full typecheck and lint, then the tests the branch's diff can
    reach, each step under `heavy.sh` by itself; it runs a package's whole suite, or all of them, when its rules say so,
    and prints why. Its exit code is real (`pipefail` if piped). The full suite runs on GitHub on every push (phase 8);
