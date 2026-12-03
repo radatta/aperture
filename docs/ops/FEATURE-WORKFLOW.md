@@ -111,9 +111,10 @@ hub message (the checkpoints stay).
    tests and docs together; `--ui` when it touches `app/` or `extension/`, as the fit counts it; the lenses phase 6
    will run; `docs/ops/USAGE-METER.md` → _Ledger and score_). A re-plan records it again. A change under `.github/`
    is planned for here, never found at PR time: its user steps — the `dev` admission, once, before the first deploy
-   (phase 8), and its removal at Cleanup (phase 11); for `.github/workflows/`, which the bot can't push, every push,
-   again after each fix commit or rebase (phase 8) — each sent only on the lane's ask, go in the plan's _Operator
-   steps_ at times the user is around, and the `[kickoff]` leads with it (`docs/ops/HUB.md` → _Checkpoints_).
+   (phase 8), and for `.github/workflows/`, which the bot can't push, every push, again after each fix commit or
+   rebase (phases 8 and 10), each sent only on the lane's ask; and the admission's removal, sent when
+   `pnpm lanes end` prints it, whoever ran it (phase 11) — go in the plan's _Operator steps_ at times the user is
+   around, and the `[kickoff]` leads with it (`docs/ops/HUB.md` → _Checkpoints_).
    **→ hub:** `[kickoff]` — what, areas
    touched, open questions, the Unknowns, mode, the step plan, the usage estimate (its inputs, point and range).
 3. **Questions** — collaborative: `[ask-maintainer]` with each question's options and a pick. Autonomous: answer and

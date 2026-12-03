@@ -79,9 +79,9 @@ status needs no extra message (`docs/ops/FEATURE-WORKFLOW.md` → _Lane status a
 
 A lane whose change touches `.github/` leads its `[kickoff]` with that, before the what:
 `[kickoff] <branch> — .github change, the user's steps: <what, one line>. Touches: …`. The hub lines up those steps
-— the `dev` admission and its removal at Cleanup, and for `.github/workflows/`, which the bot can't push, the pushes
-— with times the user is around, and hands each over only when the lane asks (`docs/ops/FEATURE-WORKFLOW.md` →
-phase 2).
+— the `dev` admission and, for `.github/workflows/`, which the bot can't push, the pushes, each handed over only when
+the lane asks; and the admission's removal, handed over when `pnpm lanes end` prints it, whoever ran it — with times
+the user is around (`docs/ops/FEATURE-WORKFLOW.md` → phase 2).
 
 **No phone pings, no asking in the pane.** A lane never sends a push notification and never asks the user in its
 own pane, in either mode (the user, 2026-11-16): the hub is the user's one inbox, and whether to ping the phone is
@@ -374,14 +374,17 @@ from a file. What each exit asks:
 | other | any            | 2 (a bad argument or override), 74 (merge: a state file unwritable, after its lines; any watcher: stderr names its `.lock` or `.pid` file, nothing on stdout), 1, 126 …: read stderr and the log, fix it — never restart blind                                                                                                                                            |
 
 **Soft and hard stop** (the user's rule, 2026-11-17). Soft: no new lane starts, and running lanes park at a clean
-checkpoint (committed, status file written), never mid-step. Hard: every lane stops after its current command and
-releases any dev lock. A stop at a time (`/hs <HH:MM>`, `pnpm board stop`, or any `[hold]` that names a deadline)
-means work until a minute before it, then stop clean — never "stop now", unless the time has already passed (a late
-exit 12): then it is the hard stop. Clean means done before the time: the work committed, the lane status file
-written, the lane's own heavy runs and any background `pnpm bot lock wait` killed by PID, any dev lock released with
-a `[lock]` to the hub. A `pnpm bot deploy-dev` counts as the current command: never started when it can't finish by
-then, and one already running finishes first, since its lock outlives the deploy (`docs/ops/CI-BOT.md` → _Dev
-deploys_). A lane frozen on a pending agent-rule patch (_Agent-rule edits_ step 2) commits nothing at either stop;
+checkpoint (committed, status file written), never mid-step. Hard: every lane stops after its current command, stops
+its background waiters and releases any dev lock. A stop at a time (`/hs <HH:MM>`, `pnpm board stop`, or any `[hold]`
+that names a deadline) means work until a minute before it, then stop clean — never "stop now", unless the time has
+already passed (a late exit 12): then it is the hard stop. Clean means done before the time: the work committed, the
+lane status file written, the lane's own heavy runs killed by the PID `heavy.sh` printed, its background waiters
+(`pnpm bot lock wait`, `pnpm gate:ci --wait`) ended with the background task's own stop, never by pattern, and any
+dev lock released with a `[lock]` to the hub. At either stop a `pnpm bot deploy-dev` counts as the current command:
+never started when it can't finish by the time, and one already running finishes first — killing it doesn't stop the
+GitHub run, so releasing its lock then would free the slot mid-deploy — with the lane's reply to the `[hold]` saying
+when it should end. A lock `deploy-dev` left to expire (a timeout or an API error) stays, and the `[lock]` says so
+(`docs/ops/CI-BOT.md` → _Dev deploys_). A lane frozen on a pending agent-rule patch (_Agent-rule edits_ step 2) commits nothing at either stop;
 its status file says the work is uncommitted. A step that can't finish by then stops at its last clean point near the
 time, not when the `[hold]` arrives. The hub's `[hold]` for such a stop names the time and asks for an immediate stop
 only when the time has passed: a hold worded "stop now" idled every lane for about seven minutes (2026-11-18).
