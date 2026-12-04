@@ -309,7 +309,7 @@ session before launch`.
 
 Home's cold load is 15 `/api` calls, at most 12 on the wire at once (measured on devb 2026-11-13, no cap; the Fuel
 card added one, and `fuel`'s `ui-home` step logs the count every run — 13, at most 11, in the morning mode on devb
-2026-12-03), under
+2026-12-03; 11, at most 8, in the day mode on dev that evening; the Body weigh-in read adds one to the morning mode, unmeasured), under
 the BFF's reserved concurrency on dev, 18 ([CI-BOT.md](CI-BOT.md) → _Dev deploy blast radius_ → Compute), with room
 for the harness's own calls. The app has had no client-side cap since
 2026-11: the cap of 8 (`inflight-cap`) patched the account quota of 10, and the quota is 1,000 now. (Before the cap, a
