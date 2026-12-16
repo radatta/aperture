@@ -44,7 +44,7 @@ describe('Fuel page — the label (T30)', () => {
     await timersAdopted();
     const whole = (t: string) => t.replaceAll('_', '\u00a0');
     expect((await screen.findByText(/^7 days:/)).textContent).toBe(
-      whole('7_days:_2,010_cal,_120_g_protein_a_day_· 4_on_target_· 3-day_streak'),
+      whole('7_days:_2,010_cal,_120_g_protein_a_day_· 4_on_target_· 3_days_in_a_row'),
     );
     expect(screen.getByText(/^30 days:/).textContent).toBe(
       whole('30_days:_2,010_cal,_120_g_protein_a_day_· 4_on_target'),

@@ -29,7 +29,7 @@ const weekMinutes = (w: MovementWeek) =>
   w.fluxMinutes + ACTIVITY_KINDS.reduce((n, k) => n + w.activityMinutes[k], 0);
 
 function weekText(w: MovementWeek): string {
-  const parts = [`${weekMinutes(w)} min`];
+  const parts = [`${fmtCal(weekMinutes(w))} min`];
   if (w.fluxDays) parts.push(`${w.fluxDays} Flux ${w.fluxDays === 1 ? 'day' : 'days'}`);
   if (w.avgSteps !== null) parts.push(`${fmtCal(w.avgSteps)} steps a day`);
   return dotLine(parts);
@@ -144,10 +144,14 @@ export function MovementCard({
         {shown.map((w, i) => (
           <li key={w.weekStart} className="flex flex-col gap-0.5">
             <div className="flex justify-between gap-2">
-              <Text size="sm" tone={i === 0 ? 'ink' : 'muted'}>
+              <Text
+                size="sm"
+                tone={i === 0 ? 'ink' : 'muted'}
+                className="shrink-0 whitespace-nowrap"
+              >
                 {i === 0 ? 'This week' : `Week of ${fmtMonthShortDay(w.weekStart)}`}
               </Text>
-              <Text size="sm" tone="muted" tabular>
+              <Text size="sm" tone="muted" tabular className="text-right">
                 {weekText(w)}
               </Text>
             </div>

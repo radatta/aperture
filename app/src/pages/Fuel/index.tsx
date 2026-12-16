@@ -274,7 +274,7 @@ const statText = (s: FuelStats) =>
     : dotLine([
         `${s.window} days: ${fmtCal(s.avgCal ?? 0)} cal, ${Math.round(s.avgProteinG ?? 0)} g protein a day`,
         `${s.hit} on target`,
-        s.streak > 1 && `${s.streak}-day streak`,
+        s.streak > 1 && `${s.streak} days in a row`,
       ]);
 
 function StatsLine({ d7, d30 }: { d7: FuelStats; d30: FuelStats }) {
