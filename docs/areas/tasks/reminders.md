@@ -137,8 +137,12 @@ hours**, so doing the thing resets it.
 - **State:** one row per user, `pq#n`, inside the poller's one range read (`pq#` … `ptest#`), so a quiet tick
   reads nothing more. It caches each kind's due time; the activity reads (one Log or Flux range query) and the
   Google read run only when a cached due time has come. Written with a condition on its `updatedAt`.
-- Settings › Notifications: two toggles and four selects; an invalid pair of hours stays on screen with its
-  reason and isn't saved. The BFF refuses the same, by name, on the merged settings.
+- **Settings › Notifications:** the task reminders keep their card; the "Nudges" card holds the two rituals (their own
+  times), the nudge hours, then Fuel, Log and Flux, the four the hours bound. A muted line under a Fuel toggle says
+  when its time is outside the hours, and one under the hours says when a start before the day start really begins.
+  Each choice saves at once, in order, as its own key. One that isn't saved — hours that end before they start, a
+  refused save — stays on screen with its reason and the header's "Not saved". The BFF refuses the same hours, by
+  name, on the merged settings.
 
 ## 3. Delivery
 

@@ -31,6 +31,8 @@ import { droppedForKeys, pushKeys } from './timed-reminders';
 
 // NUDGE_HOURS_ERROR, packages/shared/src/nudges.ts (scripts doesn't depend on shared).
 const HOURS_ERROR = 'Nudge hours must start before they end';
+// NotificationsSection.tsx's note under a Fuel toggle whose time is outside the nudge hours.
+const FUEL_OUTSIDE = 'Outside your nudge hours, so it won’t go.';
 const TICK_MS = 60_000;
 // A tick's due time to its send landing on the health line: two ticks and the poller's own time.
 const TICK_WAIT_MS = 150_000;
@@ -251,6 +253,12 @@ export const habitNudges: Scenario = {
       what: 'Hours that don’t start before they end: said inline, the choice kept on screen, nothing saved',
     },
     {
+      id: 'ui-fuel-outside',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'Nudge hours ending at 7pm: “Log food at 7pm” and “Protein at 8:30pm” say they’re outside the hours and won’t go; back inside, no note',
+    },
+    {
       id: 'api-invalid',
       entry: 'api',
       kind: 'edge',
@@ -368,7 +376,7 @@ export const habitNudges: Scenario = {
       async run(ctx) {
         // The run switched them off (pipeline.ts); on again for these steps, as a user's are.
         await ctx.api.writes.setReminderSettings({ nudgeJournal: true, nudgeFlux: true });
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('notifications');
         for (const name of [TOGGLE_LOG, TOGGLE_FLUX]) {
           await toggle(ctx, name).waitFor({ state: 'visible', timeout: 15_000 });
           if (!(await toggle(ctx, name).isChecked())) throw new Error(`${name} reads off`);
@@ -411,7 +419,7 @@ export const habitNudges: Scenario = {
           'nudgeFuelProtein',
         ] as const)
           if (off[k] !== before[k]) throw new Error(`${k} moved with the Log nudge: ${off[k]}`);
-        await ctx.page.reload({ waitUntil: 'domcontentloaded' });
+        await ctx.ui.openSettings('notifications'); // a full load
         await toggle(ctx, TOGGLE_LOG).waitFor({ state: 'visible', timeout: 15_000 });
         await until(
           'the reload',
@@ -454,7 +462,7 @@ export const habitNudges: Scenario = {
             s.nudgeJournalGapHours === 2 &&
             s.nudgeFluxTarget === 3,
         );
-        await ctx.page.reload({ waitUntil: 'domcontentloaded' });
+        await ctx.ui.openSettings('notifications'); // a full load
         await pick(ctx, PICKS[0]).waitFor({ state: 'visible', timeout: 15_000 });
         const want = { [PICKS[0]]: '9', [PICKS[1]]: '22', [PICKS[2]]: '2', [PICKS[3]]: '3' };
         for (const [name, v] of Object.entries(want)) {
@@ -487,6 +495,34 @@ export const habitNudges: Scenario = {
         await sleep(2_000);
         const s = await ctx.api.reads.getSettings();
         if (s.nudgeStartHour !== 9) throw new Error(`saved anyway: from ${s.nudgeStartHour}`);
+      },
+    },
+    {
+      id: 'fuel-outside-ui',
+      entry: 'ui',
+      proves: ['ui-fuel-outside'],
+      title: 'From 9am until 7pm: both Fuel toggles say they won’t go; until 10pm, neither does',
+      async run(ctx) {
+        const notes = ctx.page.getByText(FUEL_OUTSIDE, { exact: true });
+        const savedUntil = async (option: string, hour: number, count: number) => {
+          await pick(ctx, PICKS[1]).selectOption({ label: option });
+          await until(
+            `hours ending at ${option}`,
+            () => ctx.api.reads.getSettings(),
+            (s) => s.nudgeStartHour === 9 && s.nudgeEndHour === hour,
+          );
+          await until(
+            `${count} Fuel notes`,
+            () => notes.count(),
+            (n) => n === count,
+            10_000,
+          );
+        };
+        // The step before left 10pm on screen, refused: 9am is the saved start.
+        await pick(ctx, PICKS[0]).selectOption({ label: '9am' });
+        await savedUntil('7pm', 19, 2);
+        await ctx.shot('fuel-outside');
+        await savedUntil('10pm', 22, 0);
       },
     },
     {

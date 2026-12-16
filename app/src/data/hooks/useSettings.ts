@@ -8,10 +8,12 @@ export function useSettings() {
   return useQuery({ queryKey: qk.settings(), queryFn: () => api.getSettings() });
 }
 
-export function useUpdateSettings() {
+// Saves that share a `scope` run one at a time, in the order they were made.
+export function useUpdateSettings(scope?: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    ...(scope ? { scope: { id: scope } } : {}),
     mutationFn: (patch: SettingsPatch) => api.updateSettings(patch),
     onSuccess: (next, patch) => {
       qc.setQueryData(qk.settings(), next);
