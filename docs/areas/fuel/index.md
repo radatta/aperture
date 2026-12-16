@@ -186,7 +186,8 @@ sends the chunks to `importFuel`; a chunk that fails says where it stopped, and 
 - Library rows: `chain` or `brand_or_chain` becomes the brand, `item` the name. A row missing a macro is
   skipped with its row number. Confidence reads by its leading word. A missing serving unit reads as g and is
   counted in the check.
-- **Leaves the user's edits alone, except the profile's.** A food the user deleted is counted `deletedEarlier`, never recreated. A
+- **Leaves the user's edits alone, except the profile's.** A food the user deleted is counted `deletedEarlier`, never recreated. A column
+  the file lacks (allergens, serving, notes, source) is left as it is on a food already there. A
   day's partial flag and note are written only while the day has none. The profile sends only the fields the
   file carries, and those overwrite any later edit to the same field. A usual with a default amount keeps its basis and serving (the default is counted in them) and
   the check says so. The usual flags never move.

@@ -827,7 +827,11 @@ export class FuelEngine {
       if (!cur) {
         if (liveFoods.length >= FUEL_LIMITS.foods)
           throw new Error(`The library holds at most ${FUEL_LIMITS.foods} foods`);
-        const food = newFoodRow(input, { id: this.ctx.newId(), userId: this.ctx.userId, now });
+        // What an import's file doesn't say about a new food: where it came from, and how sure it is.
+        const row = fromImport
+          ? { ...input, source: input.source ?? 'import', confidence: input.confidence ?? 'low' }
+          : input;
+        const food = newFoodRow(row, { id: this.ctx.newId(), userId: this.ctx.userId, now });
         out = {
           food: resolveFood(food, byId),
           created: true,

@@ -779,28 +779,37 @@ export const fuel: Scenario = {
         // A day under the partial line starts checked (automatic): the first click sets it false, so set
         // false, wait for the box to follow, then true — both of the user's settings go through the page.
         const box = ctx.page.getByRole('checkbox', { name: /Partial day/ });
-        const start = await apiDay(ctx, made.today);
+        const start = await poll(
+          () => apiDay(ctx, made.today),
+          (d) => d.partial.auto,
+        );
         expect(start.partial.auto, 'today starts under the partial line', start.totals);
-        if (await box.isChecked()) {
-          await box.click();
-          const off = await poll(
-            () => apiDay(ctx, made.today),
-            (d) => d.partial.flag === false,
-          );
-          expect(
-            off.partial.flag === false,
-            'unticking an automatic partial day saved false',
-            off.partial,
-          );
-          expect(
-            !(await poll(
-              () => box.isChecked(),
-              (v) => !v,
-            )),
-            'the box follows the saved flag',
-            null,
-          );
-        }
+        expect(
+          await poll(
+            () => box.isChecked(),
+            (v) => v,
+          ),
+          'the box starts ticked on an automatic partial day',
+          start.partial,
+        );
+        await box.click();
+        const off = await poll(
+          () => apiDay(ctx, made.today),
+          (d) => d.partial.flag === false,
+        );
+        expect(
+          off.partial.flag === false,
+          'unticking an automatic partial day saved false',
+          off.partial,
+        );
+        expect(
+          !(await poll(
+            () => box.isChecked(),
+            (v) => !v,
+          )),
+          'the box follows the saved flag',
+          null,
+        );
         await box.click();
         const note = ctx.page.getByLabel('Day note');
         await note.fill(`devcheck ${ctx.nonce} note`);

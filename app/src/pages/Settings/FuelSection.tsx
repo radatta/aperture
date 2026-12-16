@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AUTH_HEADER, chunkFuelImport, parseFuelImport } from '@aperture/shared';
+import { AUTH_HEADER, chunkFuelImport, dryRunChunks, parseFuelImport } from '@aperture/shared';
 import type {
   FuelImportResult,
   FuelWarning,
@@ -458,8 +458,7 @@ function ImportCard() {
     }
     try {
       let dry = EMPTY_RESULT;
-      for (const c of chunkFuelImport(parsed))
-        dry = addResult(dry, await imp.mutateAsync({ ...c, dryRun: true }));
+      for (const c of dryRunChunks(parsed)) dry = addResult(dry, await imp.mutateAsync(c));
       setState({ step: 'checked', parsed, dry });
     } catch (e) {
       setError(`Couldn’t check the import: ${errText(e)}`);

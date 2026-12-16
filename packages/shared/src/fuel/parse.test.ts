@@ -42,7 +42,11 @@ describe('parse_food pieces', () => {
     expect(amountWords('lentils 2 cups', 'lentils')).toBe('2 cups');
     expect(amountWords('a cup of beans', 'beans')).toBe('a cup');
     expect(amountWords('half a burrito', 'burrito')).toBe('half');
-    expect(amountWords('a pear', 'pear')).toBe('');
+    expect(amountWords('half of a burrito', 'burrito')).toBe('half');
+    expect(amountWords('a quarter of the pie', 'pie')).toBe('a quarter');
+    expect(amountWords('half of my pie', 'pie')).toBe('half');
+    // An article alone is an amount of one, so picking another food keeps that one.
+    expect(amountWords('a pear', 'pear')).toBe('a');
     expect(amountWords('my usual porridge', 'porridge')).toBe('');
     expect(amountWords('mystery stew', 'mystery stew')).toBe('');
   });

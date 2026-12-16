@@ -115,7 +115,7 @@ describe('fuel foods', () => {
     });
   });
 
-  it('a macro over the cap is refused in the screens’ words, for a log item and for targets', () => {
+  it('a macro over the cap is refused in the screens’ words, for a food, a log item and targets', () => {
     const over = FUEL_LIMITS.macroMax + 1;
     const item = { name: 'x', cal: 1, proteinG: 1, fatG: 1, carbsG: 1 };
     for (const [k, word] of [
@@ -126,6 +126,7 @@ describe('fuel foods', () => {
     ] as const) {
       const why = new RegExp(`^${word} must be a number from 0 to`);
       expect(() => checkLogItem({ ...item, [k]: over })).toThrow(why);
+      expect(() => checkFoodInput({ ...item, basis: 'per_serving', [k]: over })).toThrow(why);
       expect(() => checkTargetsInput({ effectiveFrom: '2026-01-01', [k]: over }, null)).toThrow(
         why,
       );

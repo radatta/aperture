@@ -158,7 +158,7 @@ export function QuickAdd({
       )}
       {error && (
         <div role="alert">
-          <Text size="sm" tone="danger">
+          <Text size="sm" tone="danger" className="[overflow-wrap:anywhere]">
             {error}
           </Text>
         </div>
@@ -181,7 +181,7 @@ function ParsedRow({
     return (
       <li className="flex flex-col gap-1">
         <div className="flex items-baseline justify-between gap-2">
-          <Text size="sm">
+          <Text size="sm" className="min-w-0 [overflow-wrap:anywhere]">
             {low && (
               <span className="mr-1 inline-block align-[-2px] text-gold" title="Low confidence">
                 <WarningIcon size={13} />
@@ -196,7 +196,7 @@ function ParsedRow({
             )}
           </Text>
           {it.macros && (
-            <Text size="sm" tabular>
+            <Text size="sm" tabular className="shrink-0">
               {fmtCal(it.macros.cal * it.fractionEaten)} cal
             </Text>
           )}

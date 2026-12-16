@@ -146,7 +146,11 @@ export function FuelPage() {
               <ul aria-label="Notes on the last log" className="flex flex-col gap-1">
                 {warnings.map((w, i) => (
                   <li key={i}>
-                    <Text size="sm" tone={w.kind === 'allergen' ? 'danger' : 'muted'}>
+                    <Text
+                      size="sm"
+                      tone={w.kind === 'allergen' ? 'danger' : 'muted'}
+                      className="[overflow-wrap:anywhere]"
+                    >
                       {w.text}
                     </Text>
                   </li>

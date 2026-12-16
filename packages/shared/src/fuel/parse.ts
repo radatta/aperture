@@ -234,8 +234,7 @@ export function amountWords(part: string, name: string): string {
   const rest = i < 0 ? '' : part.slice(0, i) + ' ' + part.slice(i + name.length);
   return rest
     .replace(/\b(?:my\s+)?usual\b/gi, ' ')
-    .replace(/\s+(?:of|the)\s*$/i, '')
-    .replace(/(^|\s)an?\s*$/i, '') // "half a" → "half"; an article alone names no amount
+    .replace(/(?:\s+(?:of|the|my|an?))+\s*$/i, '') // "half of a" → "half"; "a" alone stays, an amount of one
     .replace(/\s+/g, ' ')
     .trim();
 }

@@ -88,6 +88,17 @@ export function fuelContract(h: FuelHarness) {
     await expect(
       api.logFood({ day: DAY, items: [{ foodId: rice.id, amount: 90_000, unit: 'g' }] }),
     ).rejects.toThrow('cal at that amount is over');
+    const bar = {
+      name: 'Sample dense bar',
+      basis: 'per_serving' as const,
+      cal: 1,
+      fatG: 1,
+      carbsG: 1,
+    };
+    const dense = (await api.upsertFood({ ...bar, proteinG: 1000 })).food;
+    await expect(
+      api.logFood({ day: DAY, items: [{ foodId: dense.id, amount: 30, unit: 'serving' }] }),
+    ).rejects.toThrow('Sample dense bar: protein at that amount is over');
     await expect(
       api.upsertFood({ ...RICE!, name: 'Sample other', servingUnit: 'oz' as never }),
     ).rejects.toThrow('servingUnit must be one of g, ml');
@@ -348,10 +359,27 @@ export function fuelContract(h: FuelHarness) {
       return (await api.searchFoods({ query: 'Sample dip' }))[0]!;
     };
     const first = await load(row);
-    expect(first.allergens).toBeNull();
+    expect(first).toMatchObject({
+      allergens: null,
+      source: 'import',
+      confidence: 'low',
+      notes: '',
+    });
     await api.upsertFood({ ...foodInputOf(first), allergens: [FX_ALLERGEN] });
     expect((await load({ ...row, cal: 95 })).allergens).toEqual([FX_ALLERGEN]);
     expect((await load({ ...row, allergens: null })).allergens).toBeNull();
+    // Any other column the file lacks is left alone too; one it carries is written, an empty one included.
+    const serving = { servingLabel: '1 tub', servingSize: 30, servingUnit: 'g' as const };
+    const rest = {
+      sodiumMg: 120,
+      source: 'label' as const,
+      confidence: 'high' as const,
+      notes: 'x',
+    };
+    await api.upsertFood({ ...foodInputOf(first), ...serving, ...rest, kind: 'packaged' });
+    const kept = await load({ ...row, cal: 92 });
+    expect(kept).toMatchObject({ ...serving, ...rest, kind: 'packaged', cal: 92 });
+    expect(await load({ ...row, note: null })).toMatchObject({ notes: '', sodiumMg: 120 });
   });
 
   it('fuel: a log item’s own tags never hide its library food’s match', async () => {
