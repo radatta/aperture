@@ -314,6 +314,7 @@ export function fuelContract(h: FuelHarness) {
     const bar = (await api.upsertFood(BAR!)).food;
     const shake = (await api.upsertFood(SHAKE!)).food;
     const log = async (foodId: string, allergens: string[]) => {
+      h.advance(5 * 60_000); // past the double-log window, so only allergen warnings can show
       const r = await api.logFood({ day: DAY, items: [{ foodId, allergens }] });
       return r.warnings.map((w) => w.kind);
     };
