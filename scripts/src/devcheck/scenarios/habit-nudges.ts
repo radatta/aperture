@@ -1,8 +1,8 @@
 // Habit nudges — the Log and Flux nudges of the push-dispatch poller (docs/areas/tasks/reminders.md → §2b).
 // The cheap rows drive Settings → Notifications, the API's refusals and the Log nudge's tap-through. The slow
 // chain proves both nudges fire on dev's real schedule, with no switch in shipped code: a one-hour Log gap is the
-// setting's floor, so the chain waits it out (~65 min — the maintainer's pick, 2026-12-16), and runs only where a
-// branch touches the nudge code (slowPaths) or --feature names it.
+// setting's floor, so the chain waits it out (~65 min — the maintainer's pick, 2026-12-16), in a run of its own (ownRun): a full run on a
+// branch that touches the nudge code (slowPaths) lists it as owed.
 //
 // The chain: the test user's other reminders off (a notification of theirs would drop a device early), a nudge window of up to
 // three hours from this hour, a 1 h Log gap and a Flux target of 6 (a Flux gap of the window over 7, ~26 min). Devices: `nx` (real keys
@@ -75,13 +75,23 @@ const laClock = (d: Date): { hour: number; minute: number } => {
     .map(Number);
   return { hour: hour!, minute: minute! };
 };
-// The window from this LA hour: its end hour, or null when too little of it is left for the chain.
-const windowFrom = (d: Date): { start: number; end: number } | null => {
+// The chain's nudge hours, from this LA hour for up to WINDOW_HOURS (whole hours, ending by midnight), or why it can't
+// run now: too little left before midnight for the Log nudge to fire, or an hour before the test user's day starts. It
+// never waits for a better hour, since it would hold the dev slot while it did.
+export const chainWindow = (
+  d: Date,
+  dayStartHour: number,
+): { start: number; end: number } | { refused: string } => {
   const { hour, minute } = laClock(d);
   const end = Math.min(24, hour + WINDOW_HOURS);
-  return (end - hour) * HOUR - minute * 60_000 - d.getSeconds() * 1000 >= WINDOW_LEFT_MS
-    ? { start: hour, end }
-    : null;
+  const leftMs = (end - hour) * HOUR - minute * 60_000 - d.getSeconds() * 1000;
+  if (hour >= dayStartHour && leftMs >= WINDOW_LEFT_MS) return { start: hour, end };
+  const lastMin = 24 * 60 - Math.ceil(WINDOW_LEFT_MS / 60_000);
+  const hhmm = (min: number) =>
+    `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+  return {
+    refused: `the chain needs ${Math.ceil(WINDOW_LEFT_MS / 60_000)} min of one day's nudge hours: start it between ${hhmm(dayStartHour * 60)} and ${hhmm(lastMin)} LA (now ${hhmm(hour * 60 + minute)})`,
+  };
 };
 async function until<T>(
   what: string,
@@ -204,6 +214,7 @@ export const habitNudges: Scenario = {
   title: 'Habit nudges: Log after a quiet stretch, Flux toward a daily target',
   tiers: ['full'],
   order: 460, // last: the ~65-min chain behind everything, sitting-auto-close's wait included
+  ownRun: true, // ~65–75 min: too long for a full run to carry and still give a merge its slot within the hour
   slowPaths: [
     'lambdas/src/push/habits.ts',
     'packages/shared/src/habitNudges.ts',
@@ -519,21 +530,15 @@ export const habitNudges: Scenario = {
         'Other kinds off; nudge hours from this hour for up to 3 h, a 1 h Log gap, Flux target 6; the keeper and h subscribed; Log and Flux on',
       async run(ctx) {
         await tearingDown(ctx, async () => {
-          // Hours are whole and end by midnight: late in LA's day the chain waits for the next hour.
-          if (!windowFrom(new Date())) {
-            ctx.log(
-              'too little of the nudge window left before midnight; waiting for the next hour',
-            );
-            while (!windowFrom(new Date())) await sleep(30_000);
-          }
+          const { dayStartHour } = await ctx.api.reads.getSettings();
+          const win = chainWindow(new Date(), dayStartHour);
+          if ('refused' in win) throw new Error(win.refused);
           for (const d of (await ctx.api.reads.getPushStatus()).devices) {
             if (!isHarnessPushId(d.id))
               throw new Error(`a real device is subscribed as the test user: ${d.label}`);
             ctx.log(`removing the harness's own live device ${d.label}`);
             await ctx.api.writes.removeHarnessStray(d.id, d.label);
           }
-          const win = windowFrom(new Date());
-          if (!win) throw new Error('the nudge window closed while the chain set up');
           chain.fluxGapMs = Math.floor(((win.end - win.start) * HOUR) / (FLUX_TARGET + 1));
           await ctx.api.writes.setReminderSettings({
             ...OTHERS_OFF,

@@ -5,7 +5,7 @@
 // every step. `--feature <id>` marks whose rows are the feature's in the report. `list.ts` prints them in order.
 import { readdirSync } from 'node:fs';
 import { globMatch } from '../glob';
-import type { Scenario, Tier } from '../scenario';
+import { ownRunNote, type Scenario, type Tier } from '../scenario';
 
 // Files here that aren't scenarios.
 const NOT_SCENARIOS = new Set(['index.ts', 'ios-paths.ts']);
@@ -173,6 +173,21 @@ export function slowScenarios(
         changed.some((f) => (s.slowPaths ?? []).some((g) => globMatch(g, f))),
     )
     .map((s) => s.id);
+}
+
+// An own-run scenario's slow steps, in a full run that would have taken them: owed, with the command that proves them
+// (scenario.ts ownRun). A delta run (asked for by name) and --tier all take them; one the branch doesn't reach is not in
+// `slow`, so it stays an ordinary deferral.
+export function ownRunSkip(
+  tier: RunTier,
+  slow: string[],
+  selected: Scenario[],
+): (scenario: string, step: { cost?: 'slow' }) => string | null {
+  const owed = new Set(
+    tier === 'full' ? selected.filter((s) => s.ownRun && slow.includes(s.id)).map((s) => s.id) : [],
+  );
+  return (scenario, step) =>
+    step.cost === 'slow' && owed.has(scenario) ? ownRunNote(scenario) : null;
 }
 
 // The probe job (ios-probe) reads the points ios-standalone's own jobs read: when those run in full, it is deferred

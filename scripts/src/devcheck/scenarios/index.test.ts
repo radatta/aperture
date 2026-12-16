@@ -11,12 +11,15 @@ import {
   ordered,
   scenarioFiles,
   scenarioOf,
+  ownRunSkip,
   probeSkip,
   selectScenarios,
   slowScenarios,
 } from './index';
-import { NeedsYou, type Ctx, type Scenario } from '../scenario';
+import { DEFER_NOTE, deferral } from '../pipeline';
+import { NeedsYou, ownRunNote, type Ctx, type Scenario } from '../scenario';
 import { IOS_SLOW_PATHS } from './ios-paths';
+import { NUDGES_ON } from './timed-reminders';
 
 // The gate's half of MATRIX_GAP: a scenario whose rows don't hold fails CI before any devcheck runs.
 const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -502,6 +505,42 @@ describe('the slow tier', () => {
           throw new Error('deleteTask → HTTP 401');
         };
       await expect(step('capture-long').run(lapsed)).resolves.toBeUndefined();
+    });
+  });
+
+  it('an own-run scenario the branch reaches: a full run leaves its slow steps owed, by name; a delta or --tier all run takes them; one it does not reach is an ordinary deferral', () => {
+    const chain = SCENARIOS.find((s) => s.id === 'habit-nudges')!;
+    const fire = chain.steps.find((s) => s.id === 'log-fire')!;
+    const cheap = chain.steps.find((s) => s.cost !== 'slow')!;
+    const on = (tier: 'full' | 'delta' | 'all', changed: string[]) => {
+      const slow = slowScenarios(tier, [], [chain], changed);
+      return { slow, skip: ownRunSkip(tier, slow, [chain]) };
+    };
+    const hit = ['lambdas/src/push/habits.ts'];
+    expect(chain.ownRun).toBe(true);
+    const full = on('full', hit);
+    expect(deferral(full, 'habit-nudges', fire)).toBe(ownRunNote('habit-nudges'));
+    expect(deferral(full, 'habit-nudges', cheap)).toBeNull();
+    // Named as the feature, it is still owed: the command in the note is the one that proves it.
+    const named = slowScenarios('full', ['habit-nudges'], [chain], []);
+    expect(ownRunSkip('full', named, [chain])('habit-nudges', fire)).toContain(
+      'pnpm devcheck --tier delta --scenario habit-nudges --feature habit-nudges',
+    );
+    expect(deferral(on('delta', hit), 'habit-nudges', fire)).toBeNull();
+    expect(deferral(on('all', hit), 'habit-nudges', fire)).toBeNull();
+    expect(deferral(on('full', ['docs/x.md']), 'habit-nudges', fire)).toBe(DEFER_NOTE);
+    // Another scenario's slow steps are untouched.
+    const timed = SCENARIOS.find((s) => s.id === 'timed-reminders')!;
+    const both = ownRunSkip('full', ['habit-nudges', 'timed-reminders'], [chain, timed]);
+    expect(both('timed-reminders', { cost: 'slow' })).toBeNull();
+  });
+
+  it('timed-reminders restores only the kinds it switched: Log and Flux stay off', () => {
+    expect(NUDGES_ON).toEqual({
+      nudgeMorning: true,
+      nudgeNight: true,
+      nudgeFuelLog: true,
+      nudgeFuelProtein: true,
     });
   });
 

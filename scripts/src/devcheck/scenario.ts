@@ -47,6 +47,12 @@ export interface Step {
   run(ctx: Ctx): Promise<void>;
 }
 
+// The note on an owed step (ownRun): the report tells an owed row from an ordinary deferral by its prefix.
+const OWN_RUN = 'own run: ';
+export const ownRunNote = (id: string) =>
+  `${OWN_RUN}not proven by this run — pnpm devcheck --tier delta --scenario ${id} --feature ${id}`;
+export const isOwnRunNote = (note?: string): boolean => note?.startsWith(OWN_RUN) ?? false;
+
 export interface Scenario {
   id: string;
   title: string;
@@ -54,6 +60,10 @@ export interface Scenario {
   rows: Row[]; // [] only for smoke, which proves the harness, not a feature
   steps: Step[];
   slowPaths?: string[]; // repo-relative globs (`**` crosses folders) a branch must touch for its slow steps to run
+  // Its slow steps take a run of their own: a full run that would have taken them leaves them owed instead (listed by
+  // name, in the status line too), and `--tier delta --scenario <id> --feature <id>` proves them (DEV-CHECK.md → Own
+  // run). For a wait so long that a full run carrying it would hold the dev slot past a merge's hour.
+  ownRun?: true;
   // Where it runs among the others: lower first, ties by id. The scenarios that predate discovery sit at 10, 20, …
   // 440 in their old order (scenarios/index.ts → LEGACY_ORDER, `list.ts` prints it); a new one must set this.
   order?: number;

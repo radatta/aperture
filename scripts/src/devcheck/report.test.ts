@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderReport, statusLine, type RowResult, type RunResult } from './report';
+import { ownRunNote } from './scenario';
 
 const base: RunResult = {
   runId: '2026-10-13T12-00-00-full',
@@ -422,6 +423,40 @@ describe('report', () => {
       const paste = md.slice(md.indexOf("#### You don't need to test"));
       expect(paste).not.toContain('b what');
       expect(md).not.toContain('Not proven on dev');
+    });
+
+    it('an owed own-run row is listed by name with its command and makes the PASS line say so, never under Deferred or the proven list', () => {
+      const r: RunResult = {
+        ...base,
+        feature: ['feat'],
+        coverage: [
+          rowOf('feat', 'a', 'pass'),
+          rowOf('feat', 'fire', 'deferred', ownRunNote('feat')),
+          rowOf('feat', 'b', 'deferred', 'slow tier'),
+        ],
+      };
+      expect(statusLine(r)).toBe('PASS — OWED (own run): feat/fire');
+      const md = renderReport(r);
+      expect(md).toContain('# Dev check — PASS — OWED (own run): feat/fire');
+      expect(md).toContain(
+        'Proven on dev **1** · off dev **0** · needs you **0** · deferred **1** · owed **1** · not proven **0**',
+      );
+      const owed = md.slice(md.indexOf('#### Owed (own run)'), md.indexOf('#### Deferred'));
+      expect(owed).toContain(
+        '- feat/fire: fire what — own run: not proven by this run — pnpm devcheck --tier delta --scenario feat --feature feat',
+      );
+      expect(owed).not.toContain('b what');
+      const rest = md.slice(md.indexOf('#### Deferred'));
+      expect(rest).toContain('- feat: b what');
+      expect(rest).not.toContain('fire what');
+      // Both at once: neither hides the other. A FAIL keeps its exact line.
+      const ios = { jobs: [], unavailable: { reason: 'MAC_UNREACHABLE', rows: 1 } };
+      expect(statusLine({ ...r, ios })).toBe(
+        'PASS — iOS NOT RUN (MAC_UNREACHABLE): 1 iPhone row untested · OWED (own run): feat/fire',
+      );
+      expect(statusLine({ ...r, status: 'FAIL', codes: ['STEP_FAILED'] })).toBe(
+        'FAIL: STEP_FAILED',
+      );
     });
 
     it('a PASS with iOS rows the sim couldn’t prove says so in the status line and an iOS section', () => {

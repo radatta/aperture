@@ -212,6 +212,15 @@ describe('matrixProblems: the slow tier', () => {
       }),
     ).toEqual(['feat: declares slowPaths but no slow step']);
   });
+  it('an own run needs a slow step, and no row of it rests on a cheap step beside an own-run one', () => {
+    const own = (steps: Step[], slowPaths?: string[]) =>
+      problems({ ...sc([row('a', { entry: 'api' })], steps), slowPaths, ownRun: true });
+    expect(own([step('w', 'api', ['a'])])).toEqual(['feat: is an own run but has no slow step']);
+    expect(own([slow('w', ['a'])], ['app/**'])).toEqual([]);
+    expect(own([step('c', 'api', ['a']), slow('w', ['a'])], ['app/**'])).toEqual([
+      'feat: row a is proven by both a cheap step and an own-run one — split it',
+    ]);
+  });
 });
 
 describe('coverageOf: deferred slow steps', () => {

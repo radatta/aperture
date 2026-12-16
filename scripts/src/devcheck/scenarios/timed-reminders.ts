@@ -80,7 +80,7 @@ const NUDGES_OFF = {
   nudgeJournal: false,
   nudgeFlux: false,
 };
-const NUDGES_ON = {
+export const NUDGES_ON = {
   nudgeMorning: true,
   nudgeNight: true,
   nudgeFuelLog: true,

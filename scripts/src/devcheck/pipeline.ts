@@ -109,8 +109,9 @@ export interface PipelineDeps {
   slow?: string[];
   ios?: Ios; // the Mac's iOS Simulator (ios.ts); absent, an iOS step says needs you
   // A step this returns a reason for is deferred with it: the local check's rows only dev can prove ('local: … runs
-  // on dev', local/run-local.ts), or on dev the probe job when ios-standalone runs in full (scenarios → probeSkip).
-  skip?: (scenario: string, step: { id: string; entry: string }) => string | null;
+  // on dev', local/run-local.ts), or on dev the probe job when ios-standalone runs in full (scenarios → probeSkip) and
+  // an own-run scenario's slow steps in a full run (ownRunSkip).
+  skip?: (scenario: string, step: { id: string; entry: string; cost?: 'slow' }) => string | null;
   checkSessions?: boolean; // the local check: the end of the run asserts no timer was left running
   sleep?: (ms: number) => Promise<void>; // a cleanup retry's backoff (tests pass a no-op)
   testUser?: string; // the email this run signs in as (ctx.testUser; default the original test user)
