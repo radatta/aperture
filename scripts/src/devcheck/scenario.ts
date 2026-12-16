@@ -107,6 +107,7 @@ export interface InterceptOpts {
   times?: number;
   abort?: boolean;
   forward?: boolean; // send the real call first, then answer with `status`: a write that lands but reads as failed
+  delayMs?: number; // hold the answer this long: a slow save, so a step can act while it is under way
   body?: unknown; // the JSON the injected response carries (default {}), e.g. a canned model reply at status 200
 }
 

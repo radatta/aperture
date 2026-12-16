@@ -49,9 +49,10 @@ beforeEach(() => {
 describe('UpdateBar', () => {
   it('shows nothing while the builds match, but its status region is already there', () => {
     setShell('same', false);
-    const { rerender } = render(<UpdateBar paused={false} />);
+    const { container, rerender } = render(<UpdateBar paused={false} />);
     const status = screen.getByRole('status');
     expect(bar()).toBeNull();
+    expect(container.firstElementChild?.className).toContain('sr-only'); // out of flow: no gap in the dock
     setShell('new');
     rerender(<UpdateBar paused={false} />);
     expect(screen.getByRole('status')).toBe(status);
@@ -230,28 +231,66 @@ describe('the tap', () => {
     expect(page.reload).toHaveBeenCalledTimes(1);
   });
 
-  it('asks when the save fails, and when it is still going at the cap', async () => {
+  it('asks when the save fails', async () => {
     const s = save();
     await open();
     press('Update now');
     await wait(1000);
+    expect(says()).toContain('Updating…'); // read out while it waits
     s.reject(new Error('down'));
     await wait(QUIET_MS + 100);
-    expect(says()).toContain('Something didn’t go through.');
-    press('Later');
-    hideAndReturn();
+    expect(says()).toBe('Something didn’t go through. Updating reloads the app.');
+    expect(page.reload).not.toHaveBeenCalled();
+  });
 
+  it('asks when a save is still going at the cap, and goes on once told', async () => {
     save();
-    await wait(ARM_MS);
+    await open();
     press('Update now');
     await wait(QUIET_CAP_MS);
     expect(says()).toContain('still saving or loading');
     expect(page.reload).not.toHaveBeenCalled();
-    // Told of it, "Update anyway" doesn't wait for it a second time.
     await wait(ARM_MS);
     press('Update anyway');
-    await wait(0);
+    await wait(QUIET_CAP_MS);
     expect(page.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('Update anyway asks again over what came after the question, and that button arms afresh', async () => {
+    timers = [{ paused: true }];
+    await open();
+    press('Update now');
+    await wait(QUIET_MS);
+    await wait(ARM_MS);
+    expect(says()).toBe('Your paused timer won’t stay paused. Updating reloads the app.');
+    type('milk');
+    press('Update anyway');
+    await wait(QUIET_MS);
+    expect(says()).toContain('You have text here that may not be saved.');
+    expect(page.reload).not.toHaveBeenCalled();
+    press('Update anyway'); // the same double tap
+    await wait(QUIET_MS);
+    expect(page.reload).not.toHaveBeenCalled();
+    await wait(ARM_MS);
+    press('Update anyway');
+    await wait(QUIET_MS);
+    expect(page.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('Update anyway waits for a save started since, and asks if it fails', async () => {
+    await open();
+    type('milk');
+    press('Update now');
+    await wait(QUIET_MS);
+    await wait(ARM_MS);
+    const s = save();
+    press('Update anyway');
+    await wait(1000);
+    expect(page.reload).not.toHaveBeenCalled();
+    s.reject(new Error('down'));
+    await wait(QUIET_MS + 100);
+    expect(says()).toContain('Something didn’t go through.');
+    expect(page.reload).not.toHaveBeenCalled();
   });
 
   it('a paused timer is named; a running one isn’t', async () => {

@@ -1,9 +1,12 @@
 import { useState } from 'react';
+import type { LogEntry } from '@aperture/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createStubClient } from '../../data/stubClient';
 import { renderApp } from '../../test/utils';
+import { TokenReveal } from '../../pages/Settings/PlacesSection';
+import { LogEntryRow } from '../log/LogEntryRow';
 import { hasUnsaved, trackTyping, unsavedSpot } from './typedFields';
 
 function Form({ saved = '' }: { saved?: string }) {
@@ -63,7 +66,7 @@ describe('typed fields', () => {
     expect(hasUnsaved()).toBe(true);
   });
 
-  it('a field opened with text counts only once that text changes, and not when it is typed back', async () => {
+  it('a field opened with text counts only once it is typed in, then even typed back: that may undo a save', async () => {
     const user = userEvent.setup();
     render(<Form saved="milk" />);
     const line = screen.getByLabelText('line');
@@ -72,6 +75,21 @@ describe('typed fields', () => {
     await user.type(line, 's');
     expect(hasUnsaved()).toBe(true);
     await user.type(line, '{Backspace}');
+    expect(hasUnsaved()).toBe(true);
+    await user.clear(line); // deleted text is an edit too
+    expect(hasUnsaved()).toBe(true);
+  });
+
+  it('text left in a closed dialog was sent or dropped', () => {
+    const form = (open: boolean) => (
+      <dialog open={open}>
+        <textarea aria-label="lines" />
+      </dialog>
+    );
+    const { rerender } = render(form(true));
+    fireEvent.input(screen.getByLabelText('lines'), { target: { value: 'milk' } });
+    expect(hasUnsaved()).toBe(true);
+    rerender(form(false));
     expect(hasUnsaved()).toBe(false);
   });
 
@@ -102,7 +120,35 @@ describe('typed fields', () => {
   });
 });
 
-// Words no field holds, through the real app (its bar does the listening).
+describe('words no typed field holds', () => {
+  it('a token shown once, until it is put away', () => {
+    const { unmount } = render(<TokenReveal token="ap_test" onDone={() => {}} />);
+    expect(hasUnsaved()).toBe(true);
+    expect(unsavedSpot()).toBe(screen.getByLabelText('Shortcut token'));
+    unmount();
+    expect(hasUnsaved()).toBe(false);
+  });
+
+  it('a log edit whose editor closed, until the entry holds it', async () => {
+    const user = userEvent.setup();
+    const row = (text: string) => (
+      <LogEntryRow
+        entry={{ id: 'e1', createdAt: 0, text } as LogEntry}
+        onSave={() => {}}
+        onTogglePrivate={() => {}}
+      />
+    );
+    const { rerender } = render(row('milk'));
+    await user.click(screen.getByTitle('Edit this entry'));
+    await user.type(screen.getByLabelText('Edit entry'), ' and eggs{Enter}');
+    expect(hasUnsaved()).toBe(true);
+    expect(unsavedSpot()).toBe(screen.getByTitle('Edit this entry'));
+    rerender(row('milk and eggs'));
+    expect(hasUnsaved()).toBe(false);
+  });
+});
+
+// The same, through the real app (its bar does the listening).
 describe('a sitting’s review', () => {
   const open = async (
     api = createStubClient({ seed: true, storageKey: `up-${Math.random()}` }),
@@ -111,6 +157,28 @@ describe('a sitting’s review', () => {
     renderApp({ api, path: `/recruiting/sittings/${id}` });
     return screen.findByLabelText('Tags');
   };
+  it('a mistake typed in and then moved up by removing the one before it', async () => {
+    const user = userEvent.setup();
+    const api = createStubClient({ seed: true, storageKey: `up-${Math.random()}` });
+    const { id } = (await api.listSittings()).find((s) => s.problemSlug === 'two-sum')!;
+    await api.setSittingReview(id, {
+      insight: null,
+      mistakes: ['off by one'],
+      howItWent: null,
+      tags: [],
+      draftUsed: false,
+    });
+    await open(api);
+    expect(hasUnsaved()).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Add a mistake' }));
+    await user.type(screen.getByLabelText('Mistake 2'), 'missed the empty case');
+    await user.click(screen.getByRole('button', { name: 'Remove mistake 1' }));
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Mistake 1').value).toBe(
+      'missed the empty case',
+    );
+    expect(hasUnsaved()).toBe(true);
+  });
+
   const save = async (user: ReturnType<typeof userEvent.setup>) => {
     await user.click(screen.getByRole('button', { name: 'Save review' }));
     await screen.findByText('Saved.');

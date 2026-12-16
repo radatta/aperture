@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { shellBuild, watchForUpdate } from './updateCheck';
+import { act, renderHook } from '@testing-library/react';
+import { BUILD_SHA } from '../../shared/env';
+import { shellBuild, useUpdateReady, watchForUpdate } from './updateCheck';
 import type { UpdateWatch } from './updateCheck';
 import html from '../../../index.html?raw';
 import viteConfig from '../../../vite.config.ts?raw';
@@ -92,6 +94,11 @@ describe('the service worker setup', () => {
     );
     expect(Object.keys(sources).length).toBeGreaterThan(100);
     expect(importers).toEqual([]);
+    // Only the bar's tap reloads, and a page chunk that failed to load.
+    const reloaders = Object.entries(sources)
+      .filter(([path, src]) => !path.includes('.test.') && /location\s*\.\s*reload/.test(src))
+      .map(([path]) => path.split('/').at(-1));
+    expect(reloaders.sort()).toEqual(['lazyPage.tsx', 'reload.ts']);
   });
 });
 
@@ -162,6 +169,14 @@ describe('watchForUpdate', () => {
     vi.setSystemTime(Date.now() + 10 * 60_000); // the page slept: its timers did not run
     await vi.advanceTimersByTimeAsync(60_000);
     expect(reg.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('a tick held up by the sleep is not a second return: no hourly check on its heels', async () => {
+    await start();
+    vi.setSystemTime(Date.now() + 10 * 60_000);
+    document.dispatchEvent(new Event('visibilitychange')); // the return, before the late tick
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(hours).toBe(0);
   });
 
   it('checks once an hour while it just stays open, and says so', async () => {
@@ -235,6 +250,16 @@ describe('watchForUpdate', () => {
     expect(seen).toEqual(['old']);
   });
 
+  it('says nothing offline, when the update and the shell both fail', async () => {
+    reg.update.mockRejectedValue(new TypeError('offline'));
+    served = async () => Promise.reject(new TypeError('offline'));
+    await start();
+    window.dispatchEvent(new Event('online'));
+    await flush();
+    expect(fetched).toHaveBeenCalled();
+    expect(seen).toEqual([]);
+  });
+
   it('never lets an older answer win', async () => {
     await start();
     let late!: (r: Response) => void;
@@ -270,5 +295,28 @@ describe('watchForUpdate', () => {
     await vi.advanceTimersByTimeAsync(300_000);
     expect(seen).toEqual([]);
     expect(reg.update).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Every build that isn't the running one counts, an older one (a rollback) included; the running one never does.
+describe('useUpdateReady', () => {
+  it('is ready only while the shell differs from the running build', async () => {
+    serve(BUILD_SHA);
+    const { result, unmount } = renderHook(() => useUpdateReady(false));
+    const back = () =>
+      act(async () => {
+        window.dispatchEvent(new Event('focus'));
+        await flush();
+      });
+    expect(result.current).toMatchObject({ shell: null, ready: false });
+    await back();
+    expect(result.current).toMatchObject({ shell: BUILD_SHA, ready: false });
+    serve('a-rollback');
+    await back();
+    expect(result.current).toMatchObject({ shell: 'a-rollback', ready: true });
+    serve(BUILD_SHA);
+    await back();
+    expect(result.current.ready).toBe(false);
+    unmount();
   });
 });

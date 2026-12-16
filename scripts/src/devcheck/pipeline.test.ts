@@ -2464,6 +2464,20 @@ describe('runPipeline', () => {
     ]);
   });
 
+  it('an intercept with `delayMs` holds its answer that long', async () => {
+    const w = world();
+    let took = 0;
+    const sc = scenario(async (x, ctx) => {
+      const i = await ctx.intercept('createLogEntry', { status: 500, times: 1, delayMs: 60 });
+      const from = performance.now();
+      expect(await x.call('createLogEntry')).toBe(500);
+      took = performance.now() - from;
+      await i.release();
+    })(w);
+    expect((await runPipeline(deps(w, [sc]))).status).toBe('PASS');
+    expect(took).toBeGreaterThan(50);
+  });
+
   it('a forwarding intercept sends the real call on, then answers with its status', async () => {
     const w = world();
     const sc = scenario(async (x, ctx) => {

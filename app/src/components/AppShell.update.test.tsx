@@ -5,6 +5,7 @@ import { deferred } from '../test/deferred';
 import { realWait } from '../test/realWait';
 import { renderApp } from '../test/utils';
 import { countCalls } from '../data/calls';
+import { BUILD_SHA } from '../shared/env';
 import { createStubClient } from '../data/stubClient';
 import { page } from '../modules/update/reload';
 import { setFluxEngineFactory } from '../modules/flux/engine/engine';
@@ -12,7 +13,8 @@ import { createFakeEngine } from '../modules/flux/engine/fakeEngine';
 
 // The update bar in the real shell, with a newer build always ready: a stand-in service worker whose cached shell
 // carries another build.
-const newBuildReady = () => {
+let cached: string;
+const standInWorker = () => {
   const worker = Object.assign(new EventTarget(), {
     installing: null,
     waiting: null,
@@ -25,7 +27,7 @@ const newBuildReady = () => {
   });
   Object.defineProperty(navigator, 'serviceWorker', { value: container, configurable: true });
   vi.spyOn(globalThis, 'fetch').mockImplementation(
-    async () => new Response('<meta name="aperture-build" content="0ther00">'),
+    async () => new Response(`<meta name="aperture-build" content="${cached}">`),
   );
 };
 
@@ -33,13 +35,25 @@ beforeAll(() => import('../pages/Flux/flux-pages')); // a lazy chunk: not inside
 beforeEach(() => {
   globalThis.localStorage?.clear();
   vi.spyOn(page, 'reload').mockImplementation(() => {});
-  newBuildReady();
+  cached = '0ther00';
+  standInWorker();
 });
 afterEach(() => void delete (navigator as { serviceWorker?: unknown }).serviceWorker);
 
 const MESSAGE = 'A new version is ready.';
 
 describe('dock: the update bar', () => {
+  it('is not there on the latest build, once that was checked', async () => {
+    cached = BUILD_SHA;
+    renderApp({ path: '/settings' });
+    await waitFor(() =>
+      expect(
+        document.querySelector(`[data-dock] [data-shell-build="${BUILD_SHA}"]`),
+      ).not.toBeNull(),
+    );
+    expect(screen.queryByText(MESSAGE)).toBeNull();
+  });
+
   it('sits in the bottom dock, above the timers and the capture field', async () => {
     const user = userEvent.setup();
     renderApp({ path: '/settings' });

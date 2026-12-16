@@ -27,6 +27,7 @@ import {
   useUpsertPlace,
 } from '../../data/hooks/usePlaces';
 import { useAllTasks } from '../../data/hooks/useTasks';
+import { useUnsaved } from '../../modules/update/typedFields';
 import { countOf, SectionFlag, SettingsSection } from './SettingsSection';
 
 // The field look the Categories rows use: a faint resting border, full box on focus. No text size — every
@@ -482,6 +483,8 @@ export function TokenReveal({
   where?: string;
 }) {
   const [copy, setCopy] = useState<null | 'copied' | 'failed'>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  useUnsaved(true, field); // gone for good after a reload, so the update bar asks first
   async function copyToken() {
     try {
       await navigator.clipboard.writeText(token);
@@ -498,6 +501,7 @@ export function TokenReveal({
       </Text>
       {/* A wrapping box, not a one-line input: on a phone a 47-character token would be cut off. */}
       <textarea
+        ref={field}
         readOnly
         rows={2}
         value={token}

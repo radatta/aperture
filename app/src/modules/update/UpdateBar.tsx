@@ -3,7 +3,6 @@ import type { ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '../../components/Button';
 import { Text } from '../../components/Text';
-import { whenQuiet } from '../../data/calls';
 import { cx } from '../../lib/cx';
 import { revealFocus } from '../../lib/focus';
 import { usePomodoro } from '../pomodoro/pomodoro-context';
@@ -47,9 +46,9 @@ export function UpdateBarView({
   const stakes = shown && asked?.offer === offer ? asked.stakes : null;
 
   // As they are now, for a tap that has been waiting on a save.
-  const now = useRef({ shown, timers });
+  const now = useRef({ shown, timers, offer });
   useLayoutEffect(() => {
-    now.current = { shown, timers };
+    now.current = { shown, timers, offer };
   });
 
   useEffect(() => trackTyping(), []);
@@ -80,20 +79,13 @@ export function UpdateBarView({
       setWorking(false);
     }
   };
-  const reload = () => {
-    if (now.current.shown) page.reload(); // gone meanwhile (the Flux stage): not now
-  };
-  const update = () =>
+  // "Update anyway" looks again as well: it agrees to what the question named, not to what came since.
+  const update = (told: readonly Stake[]) =>
     whileWorking(async () => {
       const found = await atStake(qc, () => now.current.timers.some((t) => t.paused));
-      if (found.length) setAsked({ offer, stakes: found });
-      else reload();
-    });
-  const updateAnyway = () =>
-    whileWorking(async () => {
-      // This tap may itself have set off a save (a field that saves on blur). Not when told of one that won't end.
-      if (!stakes?.includes('busy')) await whenQuiet(qc);
-      reload();
+      if (!found.every((s) => told.includes(s)))
+        setAsked({ offer: now.current.offer, stakes: found });
+      else if (now.current.shown) page.reload(); // gone meanwhile (the Flux stage): not now
     });
 
   const spot = stakes?.includes('text') ? unsavedSpot() : null;
@@ -112,12 +104,13 @@ export function UpdateBarView({
       )}
     >
       {/* Always mounted: a live region has to exist before its text changes to be read out. */}
-      <div role="status" aria-live="polite">
+      <div role="status" aria-live="polite" className="pr-2">
         {shown && (
           <Text size="sm">
             {stakes
               ? `${stakes.map((s) => WHY[s]).join(' ')} Updating reloads the app.`
               : 'A new version is ready.'}
+            {working && <span className="sr-only"> Updating…</span>}
           </Text>
         )}
       </div>
@@ -145,15 +138,14 @@ export function UpdateBarView({
               Show me
             </Button>
           )}
-          {stakes ? (
-            <ArmedButton key="anyway" working={working} onClick={() => void updateAnyway()}>
-              Update anyway
-            </ArmedButton>
-          ) : (
-            <ArmedButton key="now" working={working} onClick={() => void update()}>
-              Update now
-            </ArmedButton>
-          )}
+          {/* A new question arms its button afresh. */}
+          <ArmedButton
+            key={stakes?.join() ?? 'now'}
+            working={working}
+            onClick={() => void update(stakes ?? [])}
+          >
+            {stakes ? 'Update anyway' : 'Update now'}
+          </ArmedButton>
         </div>
       )}
     </div>
@@ -175,8 +167,15 @@ function ArmedButton({
     return () => clearTimeout(t);
   }, []);
   return (
-    // aria-disabled while it waits on a save: `disabled` would drop the keyboard focus.
-    <Button size="sm" disabled={!armed} aria-disabled={working || undefined} onClick={onClick}>
+    // Not `disabled` while it waits on a save: that would drop the keyboard focus, and dim the one sign of progress.
+    // The width fits the longest label, so "Later" doesn't slide under a finger.
+    <Button
+      size="sm"
+      className="min-w-[7.75rem]"
+      disabled={!armed}
+      aria-busy={working || undefined}
+      onClick={onClick}
+    >
       {working ? 'Updating…' : children}
     </Button>
   );

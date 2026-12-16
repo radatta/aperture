@@ -98,10 +98,17 @@ export function watchForUpdate(
     onHour();
     check();
   };
+  // A tick held up by the sleep can still run after this: the return was already counted, so it isn't a second one
+  // (which would end a "Later" tapped in between).
+  const onReturn = () => {
+    tickedAt = Date.now();
+    check();
+  };
   // Back on screen is a check of its own, so the hour starts again from here.
   const onVisible = () => {
-    if (document.visibilityState === 'visible') hourAt = Date.now();
-    check();
+    if (document.visibilityState !== 'visible') return;
+    hourAt = Date.now();
+    onReturn();
   };
   const onChange = () => void compare();
 
@@ -116,7 +123,7 @@ export function watchForUpdate(
   // documented, so the tick's late arrival counts as well.
   document.addEventListener('visibilitychange', onVisible);
   const returns = ['pageshow', 'focus', 'online'] as const;
-  for (const e of returns) window.addEventListener(e, check);
+  for (const e of returns) window.addEventListener(e, onReturn);
   const timer = setInterval(tick, TICK_MS);
 
   return {
@@ -129,7 +136,7 @@ export function watchForUpdate(
       stopped = true;
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
-      for (const e of returns) window.removeEventListener(e, check);
+      for (const e of returns) window.removeEventListener(e, onReturn);
       sw?.removeEventListener('controllerchange', onChange);
       reg?.removeEventListener('updatefound', follow);
       for (const worker of pending) worker.removeEventListener('statechange', onState);

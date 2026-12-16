@@ -629,6 +629,7 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
       r.injected.push(
         `/api/${method} → ${opts.abort ? 'dropped' : status}${opts.forward ? ' (after the real call)' : ''}`,
       );
+      if (opts.delayMs) await new Promise((done) => setTimeout(done, opts.delayMs));
       if (opts.abort) return route.abort('failed');
       // The real call runs (a write lands) and its answer is dropped: a fetch that fails still gets the status.
       if (opts.forward)

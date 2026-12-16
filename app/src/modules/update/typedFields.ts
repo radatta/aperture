@@ -1,9 +1,9 @@
 import { useEffect, useId, type RefObject } from 'react';
 
 // Text a reload would lose. One listener on the document sees every field, so a new form can't forget to register.
-// A field counts once it was typed in and differs from what it held when it was focused (React copies a controlled
-// value into defaultValue, so that can't tell). It only over-reports: a field that saves and keeps its text still
-// counts, which costs a question, never the text.
+// A field counts once it was typed in, unless it is empty now and was when it was focused (a line that was sent).
+// So it over-reports: a field that saves and keeps its text, or was typed back to what it held, still counts. It
+// can't tell which value was saved, and a question costs less than the text.
 const NOT_TEXT = new Set(
   'search checkbox radio range color file button submit reset image hidden'.split(' '),
 );
@@ -44,7 +44,12 @@ export function trackTyping(): () => void {
 }
 
 const typedField = (): TextField | null =>
-  [...typed].find((el) => el.isConnected && el.value !== (atFocus.get(el) ?? '')) ?? null;
+  [...typed].find(
+    (el) =>
+      el.isConnected &&
+      (el.value !== '' || (atFocus.get(el) ?? '') !== '') &&
+      !el.closest('dialog:not([open])'), // closed but still mounted: its text was sent or dropped
+  ) ?? null;
 
 export const hasUnsaved = (): boolean => held.size > 0 || typedField() !== null;
 
@@ -52,8 +57,8 @@ export const hasUnsaved = (): boolean => held.size > 0 || typedField() !== null;
 export const unsavedSpot = (): HTMLElement | null =>
   typedField() ?? [...held.values()].find((at) => at.current)?.current ?? null;
 
-// For unsaved words nobody typed into a field: a tag that became a chip, a ticked draft line, a capture put back by
-// a tap. `at` is the field to show for them.
+// For words to keep that no typed field holds: a tag that became a chip, a ticked draft line, a capture put back by
+// a tap, a token shown once. `at` is what "Show me" goes to.
 export function useUnsaved(active: boolean, at: RefObject<HTMLElement | null>): void {
   const id = useId();
   useEffect(() => {

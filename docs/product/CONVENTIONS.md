@@ -141,8 +141,10 @@ Two traps: **don't stack `opacity-*` on a text token** (it composites below 4.5:
 ground crushes contrast for everything sitting on the dock.
 
 **Unsaved words outside a field call `useUnsaved`** (`modules/update/typedFields.ts`). The update bar's tap asks before
-it reloads over unsaved text, and it sees every typed field by itself. It can't see text a form keeps elsewhere: a tag
-that became a chip, a ticked draft line, a field filled by a button. Those forms pass it `useUnsaved(dirty, fieldRef)`.
+it reloads over unsaved text, and it sees a typed field by itself, for as long as that field stays mounted and keeps
+its text. It can't see words that live elsewhere: a tag that became a chip, a ticked draft line, a field filled by a
+button, rows whose text moves to another field when one is removed, an edit whose field closed before its save landed,
+a token shown once. Those pass it `useUnsaved(dirty, ref)`.
 
 **The bottom dock is one element.** `AppShell` renders a single fixed column: the update bar
 (`modules/update`, only when a new version is ready), then the timer stack, then the capture bar. Never add a second `fixed` bottom-anchored element — that is exactly how the

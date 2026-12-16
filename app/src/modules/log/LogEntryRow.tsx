@@ -6,6 +6,7 @@ import { fmtTime } from '../../lib/format';
 import { LockIcon, PencilIcon } from '../../components/icons';
 import { Text } from '../../components/Text';
 import { useAutoGrow } from '../capture/useAutoGrow';
+import { useUnsaved } from '../update/typedFields';
 
 // A single timestamped log line with light inline edit (typo fixes). No backdating — the timestamp
 // is fixed at capture; only the text is editable.
@@ -31,6 +32,11 @@ export function LogEntryRow({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(entry.text);
   const ref = useRef<HTMLTextAreaElement>(null);
+  // An edit sent and not stored: if its save fails, only `draft` still holds it, and the editor is closed.
+  const [sent, setSent] = useState<string | null>(null);
+  if (sent !== null && sent === entry.text) setSent(null);
+  const row = useRef<HTMLButtonElement>(null);
+  useUnsaved(sent !== null && !editing, row);
   // Same growing-field behaviour as capture, from the same hook — the old `rows` heuristic guessed
   // line count from character count, which is wrong the moment the column isn't 60ch.
   useAutoGrow(ref, editing ? draft : '');
@@ -38,8 +44,13 @@ export function LogEntryRow({
   function commit() {
     const value = draft.trim();
     setEditing(false);
-    if (value && value !== entry.text) onSave(value);
-    else setDraft(entry.text);
+    if (value && value !== entry.text) {
+      setSent(value);
+      onSave(value);
+    } else {
+      setSent(null);
+      setDraft(entry.text);
+    }
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
@@ -47,6 +58,7 @@ export function LogEntryRow({
       e.preventDefault();
       commit();
     } else if (e.key === 'Escape') {
+      setSent(null);
       setDraft(entry.text);
       setEditing(false);
     }
@@ -74,6 +86,7 @@ export function LogEntryRow({
         />
       ) : (
         <button
+          ref={row}
           type="button"
           onClick={() => setEditing(true)}
           title="Edit this entry"

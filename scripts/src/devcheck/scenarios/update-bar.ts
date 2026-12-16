@@ -7,7 +7,7 @@ import { targetOrigin } from '../config';
 import { noConsoleErrors, type Ctx, type Scenario } from '../scenario';
 
 const WATCH = 'app/src/modules/update/updateCheck.test.ts';
-const OTHER = '0ther00'; // no real build: a short sha is hex
+const OTHER = '0ther00'; // no real build: a sha is hex
 const MESSAGE = 'A new version is ready.';
 
 const bar = (ctx: Ctx) => ctx.page.getByText(MESSAGE, { exact: true });
@@ -18,6 +18,20 @@ const fail = (msg: string): never => {
 
 const running = (ctx: Ctx) =>
   ctx.page.evaluate<string>(`document.querySelector('meta[name="aperture-build"]').content`);
+
+// The build the server has, whatever the cached shell says: a query string misses the precache.
+const served = (ctx: Ctx) =>
+  ctx.page.evaluate<string>(
+    `fetch('/index.html?fresh=' + Date.now(), { cache: 'no-store' }).then((r) => r.text())
+      .then((t) => /<meta name="aperture-build" content="([^"]*)"/.exec(t)[1])`,
+  );
+
+// Home with its reads done: left sooner, the next load lands on top of them and dev's BFF answers 429.
+async function openHome(ctx: Ctx): Promise<void> {
+  await ctx.ui.goto('/');
+  await button(ctx, 'Night').waitFor({ timeout: 15_000 });
+  await ctx.ui.settle();
+}
 
 // Rewrites the marker in every cached copy of the shell; returns how many it found.
 const stampShell = (ctx: Ctx, build: string) =>
@@ -60,19 +74,34 @@ async function reloads(ctx: Ctx, tap: () => Promise<void>): Promise<void> {
     await new Promise((r) => setTimeout(r, 100));
   }
   await bar(ctx).waitFor({ timeout: 30_000 });
+  await button(ctx, 'Night').waitFor({ timeout: 15_000 });
+  await ctx.ui.settle();
 }
 
 async function withOtherShell(ctx: Ctx, run: () => Promise<void>): Promise<void> {
-  await ctx.ui.goto('/');
-  const build = await running(ctx);
+  await openHome(ctx);
+  const build = await served(ctx);
+  const restore = async () => {
+    // A step that died mid-navigation leaves no page to run this in: load one and try again.
+    await stampShell(ctx, build).catch(async () => {
+      await ctx.ui.goto('/');
+      await stampShell(ctx, build);
+    });
+    await openHome(ctx); // off any page still showing the bar
+  };
+  if ((await running(ctx)) !== build) await restore(); // an earlier step could not put it back
   await expectShell(ctx, build);
+  let passed = false;
   try {
     if (!(await stampShell(ctx, OTHER)))
       fail('no cached shell to rewrite: is the worker installed?');
     await run();
+    passed = true;
   } finally {
-    await stampShell(ctx, build);
-    await ctx.ui.goto('/'); // off any page still showing the bar
+    await restore().catch((e: unknown) => {
+      if (passed) throw e;
+      ctx.log(`update-bar: the cached shell was not put back: ${String(e)}`); // the step's own error wins
+    });
   }
   await expectShell(ctx, build);
 }
@@ -117,11 +146,17 @@ export const updateBar: Scenario = {
       id: 'unfinished-save',
       entry: 'ui',
       kind: 'edge',
-      what: 'A tap waits for a save under way, and asks first if it fails or never finishes',
+      what: 'A tap waits for a save under way; if it fails, the tap asks first and the text is back in its field',
+    },
+    {
+      id: 'stuck-save',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'A save still going after 5 seconds: the tap asks first',
       offDev: {
         file: 'app/src/modules/update/UpdateBar.test.tsx',
-        test: 'asks when the save fails, and when it is still going at the cap',
-        why: 'a save on dev can’t be made to fail or hang on cue; the question it asks is the one unsaved drives',
+        test: 'asks when a save is still going at the cap, and goes on once told',
+        why: 'same path as unfinished-save (proven on dev): the same question, reached at the cap instead of by the failure',
       },
     },
     {
@@ -167,7 +202,7 @@ export const updateBar: Scenario = {
       offDev: {
         file: WATCH,
         test: 'checks once an hour while it just stays open, and says so',
-        why: 'an hour of wall clock; the check it runs is the one on-return drives',
+        why: 'it needs an hour of wall clock',
       },
     },
     {
@@ -177,7 +212,7 @@ export const updateBar: Scenario = {
       what: 'Offline the check fails quietly and shows nothing new',
       offDev: {
         file: WATCH,
-        test: 'survives an update that is refused, and still reads the shell',
+        test: 'says nothing offline, when the update and the shell both fail',
         why: 'the harness has no offline switch, and a route can’t hold a worker’s own update request',
       },
     },
@@ -221,7 +256,7 @@ export const updateBar: Scenario = {
       title: 'Open with another build ready: the bar shows; one tap reloads',
       async run(ctx) {
         await withOtherShell(ctx, async () => {
-          await ctx.ui.goto('/');
+          await openHome(ctx);
           await bar(ctx).waitFor({ timeout: 15_000 });
           await expectShell(ctx, OTHER);
           await ctx.shot('bar');
@@ -236,7 +271,7 @@ export const updateBar: Scenario = {
       title: 'Tap with a line typed in the capture field: it asks; Show me, then Update anyway',
       async run(ctx) {
         await withOtherShell(ctx, async () => {
-          await ctx.ui.goto('/');
+          await openHome(ctx);
           await bar(ctx).waitFor({ timeout: 15_000 });
           const field = ctx.page.getByLabel('Capture log', { exact: true });
           await field.fill('update bar check, never sent');
@@ -258,22 +293,50 @@ export const updateBar: Scenario = {
       },
     },
     {
+      id: 'unfinished-save',
+      entry: 'ui',
+      proves: ['unfinished-save'],
+      title: 'Tap while a line is being saved and the save fails: it asks, and the line is back',
+      async run(ctx) {
+        await withOtherShell(ctx, async () => {
+          await openHome(ctx);
+          await bar(ctx).waitFor({ timeout: 15_000 });
+          const line = `update bar check ${ctx.nonce}`;
+          const field = ctx.page.getByLabel('Capture log', { exact: true });
+          // Held long enough for the tap to land while it is under way; nothing reaches dev's log.
+          const save = await ctx.intercept('createLogEntry', { status: 500, delayMs: 3_000 });
+          try {
+            await field.fill(line);
+            await field.press('Enter');
+            await button(ctx, 'Update now').click();
+            await button(ctx, 'Updating…').waitFor({ timeout: 2_000 });
+            await ctx.page
+              .getByText(/Something didn’t go through\. You have text here/)
+              .waitFor({ timeout: 10_000 });
+            await ctx.shot('unfinished-save');
+            if (!save.hits()) fail('the save was never sent');
+            const back = await field.inputValue();
+            if (back !== line) fail(`the line is not back in its field: ${back}`);
+          } finally {
+            await save.release();
+          }
+        });
+      },
+    },
+    {
       id: 'on-return',
       entry: 'ui',
       proves: ['on-return', 'later', 'withdrawn'],
       title:
         'Come back to an open page: the bar shows with nothing moved; it goes, and Later holds',
       async run(ctx) {
-        const build = await running(ctx);
+        const build = await served(ctx);
         await withOtherShell(ctx, async () => {
           const place = async () => {
             const box = await ctx.page.getByLabel('Capture log', { exact: true }).boundingBox();
             const scroll = await ctx.page.evaluate<number>(`Math.round(window.scrollY)`);
             return `field top ${Math.round(box?.y ?? -1)}, height ${Math.round(box?.height ?? -1)}, scroll ${scroll}`;
           };
-          // A page whose content is still arriving moves by itself.
-          await button(ctx, 'Night').waitFor({ timeout: 15_000 });
-          await ctx.ui.settle();
           const before = await place();
           await comeBack(ctx);
           await bar(ctx).waitFor({ timeout: 15_000 });
@@ -295,6 +358,7 @@ export const updateBar: Scenario = {
           );
           if (!kept) fail('"Later" dropped the keyboard focus to the page');
           await comeBack(ctx);
+          // Nothing on the page says a check found the same build again, so this one wait is by the clock.
           await new Promise((r) => setTimeout(r, 1_000));
           if (await bar(ctx).count()) fail('a return trigger brought the bar back after "Later"');
         });
@@ -329,7 +393,7 @@ export const updateBar: Scenario = {
       title: 'With Add to today open, the point over "Update now" is not the bar’s',
       async run(ctx) {
         await withOtherShell(ctx, async () => {
-          await ctx.ui.goto('/');
+          await openHome(ctx);
           await bar(ctx).waitFor({ timeout: 15_000 });
           await button(ctx, 'Add to today').click();
           const dialog = ctx.page.getByRole('dialog', { name: 'Add to today' });
@@ -340,9 +404,9 @@ export const updateBar: Scenario = {
             const b = [...document.querySelectorAll('[data-dock] button')]
               .find((x) => x.textContent === 'Update now').getBoundingClientRect();
             const el = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
-            return el?.closest('[data-dock]') ? 'bar' : 'dialog';
+            return !el ? 'nothing' : el.closest('[data-dock]') ? 'bar' : 'dialog';
           })()`);
-          if (hit !== 'dialog') fail('a tap there would land on the bar under the open dialog');
+          if (hit !== 'dialog') fail(`a tap there would land on ${hit}, not on the dialog`);
           await ctx.shot('under-dialog');
         });
       },
