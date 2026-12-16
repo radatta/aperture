@@ -622,9 +622,16 @@ leaves them **owed** instead: the start of the run says so, the status line read
 ordinary deferral.
 
 **An owed row is unproven, not covered:** the all-clear needs its own run's report too. That run may come first, and
-its proof carries over to another head, a sibling branch's included, while the two heads' `slowPaths` files are
-identical (a `git diff` of the two shas over those paths prints nothing); the PR body names the proved sha. The feature's full run
-names the own run in `--feature` beside its sibling scenario, so the owed rows sit under _This feature_. Take the lock for
+its proof carries over to another head, a sibling branch's included, while both hold: the two heads' `slowPaths` files are
+identical, and nothing between the two shas changed the code the scenario leaves out on purpose in a way its entry below
+says asks for a new run. The PR body names the proved sha. Check the files one by one from the worktree root, a glob
+written out as its files: a missing path then prints as a difference, where a `git diff` over it prints nothing.
+
+```
+for p in <file> <file> …; do [ "$(git rev-parse "<proved sha>:$p")" = "$(git rev-parse "<head>:$p")" ] || echo "differs: $p"; done
+```
+
+The feature's full run names the own run in `--feature` beside its sibling scenario, so the owed rows sit under _This feature_. Take the lock for
 it just before, only with no main Deploy run checking, queued or waiting, and ask the hub to hold the merge line from
 the last fetch before the push until (the run's length − 60 min) into the hold: a merge before that reaches its cap
 mid-run and deploys over the slot. Renew the lock midway.
@@ -635,7 +642,8 @@ never waits, when less than 73 min of LA's day is left or the test user's day ha
 nudges' own files (shared `nudges.ts` and `habitNudges.ts`; `nudges.ts`, `habits.ts` and `fuelNudges.ts` in
 `lambdas/src/push/`; `pushDispatch.ts`, cdk `push-dispatch.ts`, the scenario itself), not `dispatch.ts`, `deliver.ts`, `backend.ts` or the ddb
 repo, which change for other reasons: `nudges.test.ts` and `habits.test.ts` drive the real tick through all four off
-dev. A change there to how a nudge is armed, gathered or sent asks for the chain by name. One Flux and one Log send a run, against a cap of 6 a
+dev. A change there to how a nudge is armed, gathered or sent asks for a new chain run
+(`--tier delta`, above). One Flux and one Log send a run, against a cap of 6 a
 kind a day on the test user: about six chain runs a day.
 
 Walk the plan's matrix through **the edge-case checklist**: empty / max / invalid input; cancel; repeat

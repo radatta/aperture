@@ -424,7 +424,7 @@ export const habitNudges: Scenario = {
         await ctx.page.reload({ waitUntil: 'domcontentloaded' });
         await ctx.page.getByRole('textbox', { name: 'Capture log' }).waitFor({ timeout: 15_000 });
         if (new URL(ctx.page.url()).search !== '') throw new Error(`reloaded to ${ctx.page.url()}`);
-        await ctx.shot('flux-tap');
+        await ctx.shot('log-tap-reloaded');
       },
     },
     noConsoleErrors,

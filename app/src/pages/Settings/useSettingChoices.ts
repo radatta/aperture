@@ -49,6 +49,13 @@ export function useSettingChoices(settings: Settings) {
   }>({ picked: {}, refused: {} });
   // Each key's newest save still on its way; an older one's answer no longer matters.
   const sent = useRef(new Map<ChoiceKey, Partial<Choices>>());
+  // A refused choice the saved value has since reached (its answer was lost, or another device chose the same) is
+  // settled: drop it, or it would hide the next change made elsewhere.
+  const landed = (Object.keys(refused) as ChoiceKey[]).filter(
+    (k) => refused[k]?.value === saved[k],
+  );
+  if (landed.length)
+    setState((s) => ({ picked: without(s.picked, landed), refused: without(s.refused, landed) }));
   const shown: Choices = { ...saved, ...picked };
 
   function choose<K extends ChoiceKey>(key: K, value: Choices[K]) {
@@ -97,11 +104,7 @@ export function useSettingChoices(settings: Settings) {
     );
   }
 
-  // Why this key's choice isn't saved; null once the saved value is that choice, whatever came back.
-  const refusal = (key: ChoiceKey): string | null => {
-    const r = refused[key];
-    return r && r.value !== saved[key] ? r.why : null;
-  };
+  const refusal = (key: ChoiceKey) => refused[key]?.why ?? null;
   const invalid = nudgeSettingsError(shown);
   const pickError = (why: string | null) => (why ? `Couldn’t save that: ${why}` : null);
   return {

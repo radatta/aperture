@@ -388,6 +388,29 @@ describe('Settings › Notifications: the Nudges card', () => {
     await act(() => client.refetchQueries({ queryKey: qk.settings() }));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     expect((await pick(GAP)).value).toBe('5');
+    // Settled, so a later change made elsewhere shows, with no old error back.
+    await real({ nudgeJournalGapHours: 7 });
+    await act(() => client.refetchQueries({ queryKey: qk.settings() }));
+    expect((await pick(GAP)).value).toBe('7');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a settings read sent before a save that answers after it doesn’t put the old value back', async () => {
+    const api = stub();
+    const user = userEvent.setup();
+    const { client } = renderWithProviders(<NotificationsSection />, { api });
+    const gap = await pick(GAP);
+    const old = await api.getSettings();
+    let answer = () => {};
+    vi.spyOn(api, 'getSettings').mockImplementationOnce(
+      () => new Promise((resolve) => (answer = () => resolve(old))),
+    );
+    act(() => void client.invalidateQueries({ queryKey: qk.settings() }));
+    await user.selectOptions(gap, '5');
+    await waitFor(async () => expect((await api.getSettings()).nudgeJournalGapHours).toBe(5));
+    await act(async () => answer());
+    expect(client.getQueryData(qk.settings())).toMatchObject({ nudgeJournalGapHours: 5 });
+    expect(gap.value).toBe('5');
   });
 
   it('hours ending at 7pm: the Log food toggle says it is outside the nudge hours; inside, no note', async () => {

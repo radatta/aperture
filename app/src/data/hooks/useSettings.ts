@@ -16,7 +16,9 @@ export function useUpdateSettings(scope?: string) {
   return useMutation({
     ...(scope ? { scope: { id: scope }, networkMode: 'always' as const } : {}),
     mutationFn: (patch: SettingsPatch) => api.updateSettings(patch),
-    onSuccess: (next, patch) => {
+    onSuccess: async (next, patch) => {
+      // A read sent before this save can answer after it, with the old row: drop it.
+      await qc.cancelQueries({ queryKey: qk.settings() });
       qc.setQueryData(qk.settings(), next);
       // The finance overview is computed from the budget and payment day — re-read it.
       if ('financeBudgetCents' in patch || 'financePaymentDay' in patch)
