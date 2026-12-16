@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { env, hubName, readEvents, readPhaseLog } from '../usage/cli.ts';
 import { cachedPRs } from '../usage/gh.ts';
 import { loadCache } from '../usage/store.ts';
-import { backtest, predict, remaining } from './lane-predict.ts';
+import { backtest, predict, reachedBy, remaining } from './lane-predict.ts';
 import { learnFrom, readPredictions, readTimes } from './lane-table.ts';
 import { liveClock } from './lane-times.ts';
 import {
@@ -72,6 +72,10 @@ export function etaLane(board: string, branch: string | undefined, flags: Flags,
     return json
       ? JSON.stringify({ lane: name, phase: lane.phase })
       : `${name} is ${lane.phase}: its PR has opened`;
+  if (lane.pr)
+    return json
+      ? JSON.stringify({ lane: name, phase: lane.phase, pr: lane.pr })
+      : `${name} · ${lane.phase}: PR ${lane.pr} has opened, so there is no PR time left to predict`;
   if (lane.files === null)
     throw new Error(
       `eta-lane: ${name} has no file count: pnpm board lane ${lane.phase} --files <n>`,
@@ -101,7 +105,7 @@ export function etaLane(board: string, branch: string | undefined, flags: Flags,
     clock,
     seenTo: Number.isFinite(seenTo) ? seenTo : null,
     backtest: backtest(lanes),
-    lanes: lanes.length,
+    lanes: reachedBy(lanes, reached),
   };
   if (!json) return runningView(r, now);
   const { phase } = lane;
@@ -122,8 +126,12 @@ export function etaScore(board: string, flags: Flags): string {
   const json = 'json' in flags;
   if ('check' in flags) {
     if ('backtest' in flags) throw new Error('eta-score: --check or --backtest, not both');
-    const prs = cachedPRs(env().cache)?.prs ?? [];
-    const gaps = scoreGaps({ times, skipped, predictions, prs, lanes: readLanes(board).lanes });
+    const e = env();
+    const log = readPhaseLog(e.usageDir);
+    const gone = (lane: string, since: number) =>
+      log.findLast((r) => r.lane === lane && r.to === null && r.ts >= since)?.ts ?? since;
+    const prs = cachedPRs(e.cache);
+    const gaps = scoreGaps({ times, skipped, predictions, prs, gone, ...readLanes(board) });
     if (gaps.length) process.exitCode = 1;
     if (json) return JSON.stringify({ gaps });
     return gaps.length ? gaps.map((g) => `gap: ${g}`).join('\n') : 'lane times: no gaps';

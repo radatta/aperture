@@ -20,10 +20,10 @@ export interface PR {
   files: string[];
 }
 
-export type GhText = (args: string[]) => Promise<string>;
-export const ghText: GhText = (args) =>
+export type GhText = (args: string[], timeoutMs?: number) => Promise<string>;
+export const ghText: GhText = (args, timeoutMs = 90_000) =>
   new Promise((resolve, reject) =>
-    execFile('gh', args, { timeout: 90_000, maxBuffer: 64 << 20 }, (err, out, errOut) =>
+    execFile('gh', args, { timeout: timeoutMs, maxBuffer: 64 << 20 }, (err, out, errOut) =>
       err
         ? reject(new Error(String(errOut).trim().split('\n')[0] || err.message.split('\n')[0]))
         : resolve(out),
@@ -203,10 +203,11 @@ export async function backfillCreated(cache: string, gh: GhText = ghText): Promi
     const t = Date.parse(String(r?.createdAt));
     if (typeof r?.number === 'number' && Number.isFinite(t)) at.set(r.number, t);
   }
-  const prs = c.prs.map((p) => {
+  const now = cachedPRs(cache) ?? c; // another run may have refreshed it since
+  const prs = now.prs.map((p) => {
     const createdAt = p.createdAt ?? at.get(p.number);
     return createdAt === undefined ? p : { ...p, createdAt };
   });
-  writeAtomic(path, JSON.stringify({ ...c, prs }));
+  writeAtomic(path, JSON.stringify({ ...now, prs }));
   return prs;
 }

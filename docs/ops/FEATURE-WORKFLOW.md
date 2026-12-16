@@ -143,7 +143,7 @@ hub message (the checkpoints stay).
    _Probe check_). The plan also carries a **step plan**: build, the review (round 1 with its lenses, plus a recheck when serious findings are likely), dev test and PR, each with an
    **ETA range** from measured history, never a guess (guessed ETAs ran 2–4× long, 2026-11-14): the phases and the PR
    time `pnpm board eta-lane --files <n> --holds <n>` prints, quoted as printed; the PR time is never the phase ranges
-   added up (docs/ops/BOARD-ETA.md → _Lane time_). With too few finished lanes it says so, and the ranges are wide. The plan also carries an **Unknowns**
+   added up (docs/ops/BOARD-ETA.md → _Lane time_). With too few finished lanes it prints none: the plan's ranges are then guesses, marked `?` in `--plan`. The plan also carries an **Unknowns**
    list: every fact the work depends on about an outside tool, OS, platform, version, API, limit or price, each
    _searched_ (`search-specialist` on `sonnet`, its sources named), _probed_ (a local probe or the installed tool's
    own source settled it, how named), or marked _run-only_ with the reason neither can settle it — "none" written out
@@ -274,7 +274,7 @@ hub message (the checkpoints stay).
     (`docs/ops/MAILROOM.md` → _Using it_; **→ hub:** `[pr-open]` with the URL, or `[pr-ready]` when the mailroom was
     unreachable). A push to an open PR after a rebase is `pnpm bot push --after-rebase` (a `.github/workflows/`
     branch: the user's `git push --force-with-lease -u origin <branch>`); after any push to an open PR,
-    `pnpm mailroom edit-pr` brings its body up to date. Once the PR is open its PR run is the one that counts
+    `pnpm mailroom edit-pr` brings its body up to date. Once the PR is open, `pnpm board lane pr --pr <n>` ends its PR time, and its PR run is the one that counts
     (`gate:ci` picks it): cancel the push's `Branch` twin with `pnpm bot run cancel <id>`.
 11. **Cleanup** — once `gh pr view <branch>` shows it merged and main's deploy run is green, without asking the
     user (the user, 2026-11-08), the session or the hub runs `pnpm lanes end <branch>` from `/workspace`

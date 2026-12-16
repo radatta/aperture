@@ -189,12 +189,74 @@ describe('pnpm usage lane-times', () => {
     expect(readTimes(board).skipped).toHaveLength(1);
   });
 
+  it('a phase change in both the transcript and the phase log is one mark', async () => {
+    const two = { '10:10': 'build', '10:30': 'review' } as Record<string, string>;
+    transcript(every5(0, 60).map((t) => call(t, two[t] && `pnpm board lane ${two[t]}`)));
+    const log = (...rows: [string, string][]) =>
+      writeFileSync(
+        join(tmp, 'usage', 'phase-log.jsonl'),
+        rows
+          .map(([hm, to]) => JSON.stringify({ v: 1, lane: 'lane-a', ts: at(hm), from: null, to }))
+          .join('\n') + '\n',
+      );
+    log(['10:10', 'build'], ['10:30', 'review']);
+    await main(['lane-times'], out, gh(pr()));
+    expect(readTimes(board).skipped).toMatchObject([{ pr: 7, skip: 'few phase marks' }]);
+    rmSync(join(board, TIMES));
+    log(['10:10', 'build'], ['10:30', 'review'], ['10:50', 'dev']); // one the transcript lacks counts
+    await main(['lane-times'], out, gh(pr()));
+    expect(readTimes(board).lanes).toHaveLength(1);
+  });
+
+  it('a reused name starts at its own plan, not at the old PR or its cleanup', async () => {
+    const old = ['07:00', '07:05', '07:10'].map((t) => call(t, 'pnpm board lane review'));
+    const cleanup = [call('09:10', 'pnpm board lane cleanup'), call('09:15')];
+    const own = every5(0, 60).map((t) =>
+      call(t, (t === '10:05' || PHASE[t]) && `pnpm board lane ${PHASE[t] ?? 'plan'}`),
+    );
+    transcript([...old, ...cleanup, ...own]);
+    const first = pr({
+      number: 6,
+      createdAt: at('08:00'),
+      mergedAt: at('09:00'),
+      files: [{ path: 'app/src/index.css' }],
+    });
+    const second = pr({ files: [{ path: 'app/src/index.css' }] });
+    await main(['lane-times'], out, gh(first, second));
+    const { lanes, skipped } = readTimes(board);
+    expect(skipped).toMatchObject([{ pr: 6, skip: 'few calls' }]);
+    expect(lanes).toMatchObject([{ pr: 7, start: ms('10:00'), ios: true, infra: false }]);
+    expect(lanes[0]!.phases.plan).toMatchObject({ work: 10 });
+  });
+
   it('no opening time, no row: it waits for the next run', async () => {
     transcript(working());
     expect(await main(['lane-times'], out, gh(pr({ createdAt: undefined })))).toBe(0);
     expect(existsSync(join(board, TIMES))).toBe(false);
+    expect(cachedPRs(cache)!.prs).toMatchObject([{ number: 7 }]); // known, and waiting
     await main(['lane-times'], out, gh(pr()));
     expect(readTimes(board).lanes).toHaveLength(1);
+  });
+
+  it('opening times that cannot be fetched are said, and the exit is 1', async () => {
+    transcript(working());
+    let asked = 0;
+    const list = JSON.stringify([pr({ createdAt: undefined })]);
+    const half = async () => (asked++ ? Promise.reject(new Error('HTTP 502')) : list);
+    expect(await main(['lane-times'], out, { gh: half })).toBe(1);
+    expect(lines.at(-1)).toMatch(/opening times not fetched: HTTP 502; run it again/);
+  });
+
+  it('asks GitHub briefly once there is a list to add to', async () => {
+    transcript(working());
+    const waits: (number | undefined)[] = [];
+    const slow = async (_: string[], timeoutMs?: number) => {
+      waits.push(timeoutMs);
+      return JSON.stringify([pr()]);
+    };
+    await main(['lane-times'], out, { gh: slow });
+    await main(['lane-times'], out, { gh: slow });
+    expect(waits).toEqual([undefined, 20_000]);
   });
 
   it('a failed scan writes nothing and exits 1', async () => {
@@ -213,6 +275,9 @@ describe('pnpm usage lane-times', () => {
     expect(await main(['lane-times'], out, down)).toBe(1);
     expect(lines.at(-1)).toMatch(/HTTP 502.*the newest merges wait; run it again/);
     expect(readTimes(board).lanes).toHaveLength(1);
+    rmSync(join(board, TIMES));
+    expect(await main(['lane-times'], out, down)).toBe(1);
+    expect(readTimes(board).lanes).toMatchObject([{ pr: 7 }]); // measured with GitHub down
   });
 });
 
@@ -245,6 +310,14 @@ describe('backfillCreated', () => {
     expect(asked[0]!.at(-1)).toBe('number,createdAt');
     expect(cachedPRs(cache)).toMatchObject({ fetchedAt: 5, since: '2026-11-04' });
     expect(cachedPRs(cache)!.prs.map((p) => p.createdAt)).toEqual([ms('11:00'), 9, undefined]);
+  });
+  it('keeps what another run wrote while it asked', async () => {
+    write([bare]);
+    await backfillCreated(cache, async () => {
+      write([bare, { ...bare, number: 2, createdAt: 9 }]);
+      return JSON.stringify([{ number: 1, createdAt: at('11:00') }]);
+    });
+    expect(cachedPRs(cache)!.prs.map((p) => p.createdAt)).toEqual([ms('11:00'), 9]);
   });
   it('a failure leaves the cache as it was; nothing missing asks nothing', async () => {
     write([bare]);

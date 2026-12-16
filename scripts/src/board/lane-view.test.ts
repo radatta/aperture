@@ -142,13 +142,18 @@ describe('the views', () => {
     expect(old).toMatch(/no call of this lane in the usage cache yet/);
     expect(old).toMatch(/the usage cache ends at \d\d:\d\d/);
     expect(runningView(run({ left: null, lanes: 3 }), now)).toMatch(
-      /^a · build: no prediction: 3 finished/,
+      /^a · build: no prediction: 3 finished lanes reached build, 20 needed/,
     );
   });
   it('the backtest says so when the rule does not beat one number', () => {
     const b = backtest(lanes)!;
     expect(backtestView(b, 60)).not.toMatch(/NOT/);
-    expect(backtestView({ ...b, oneNumber: 1 }, 60)).toMatch(/the rule does NOT beat it/);
+    expect(backtestView({ ...b, oneNumber: { ...b.oneNumber, work: 1 } }, 60)).toMatch(
+      /^ {2}working time .*the rule does NOT beat it$/m,
+    );
+    expect(backtestView({ ...b, oneNumber: { ...b.oneNumber, total: 1 } }, 60)).toMatch(
+      /^ {2}work \+ ordinary waiting .*the rule does NOT beat it$/m,
+    );
     expect(backtestView(null, 5)).toMatch(/too few finished lanes \(5\)/);
   });
 });
@@ -158,12 +163,15 @@ describe('scoreGaps', () => {
     ({ number, branch, mergedAt }) as PR;
   const file = (branch: string, phase: string, basis: unknown = {}) =>
     ({ branch, phase, basis, updatedAt: now }) as LaneFile;
+  const list = (...prs: PR[]) => ({ prs, fetchedAt: now + 5 * M });
   const base = {
     times: lanes,
     skipped: [],
     predictions: [row('a')],
-    prs: [pr(9, 'a', now + M)],
+    prs: list(pr(9, 'a', now + M)),
     lanes: [],
+    problems: [],
+    gone: (_: string, since: number) => since,
   };
   it('a merged PR with a prediction and no measured time', () => {
     expect(scoreGaps(base)).toEqual([
@@ -172,13 +180,32 @@ describe('scoreGaps', () => {
     expect(scoreGaps({ ...base, skipped: [{ pr: 9, branch: 'a', opened: 1, skip: 's' }] })).toEqual(
       [],
     );
-    expect(scoreGaps({ ...base, prs: [pr(8, 'a', now - M)] })).toEqual([]); // the last cycle's
+    expect(scoreGaps({ ...base, prs: list(pr(8, 'a', now - M)) })).toEqual([]); // the last cycle's
+  });
+  it('what it cannot tell is a gap, never a clean bill', () => {
+    expect(scoreGaps({ ...base, prs: null })).toEqual([
+      expect.stringMatching(/^no list of merged PRs .* → pnpm usage lane-times$/),
+    ]);
+    expect(scoreGaps({ ...base, prs: null, predictions: [] })).toEqual([]); // nothing to check against it
+    const bad = { file: 'a.json', problem: 'not JSON' };
+    expect(scoreGaps({ ...base, prs: list(), problems: [bad] })).toEqual([
+      'lanes/a.json: unreadable (not JSON), not checked',
+    ]);
+  });
+  it('a predicted lane gone since the last fetch may have merged; a later fetch clears an abandoned one', () => {
+    const left = (min: number) => () => now + min * M;
+    expect(scoreGaps({ ...base, prs: list(), gone: left(6) })).toEqual([
+      expect.stringMatching(/^a: gone since the merged PRs were last fetched/),
+    ]);
+    expect(scoreGaps({ ...base, prs: list(), gone: left(4) })).toEqual([]);
+    const still = { ...base, prs: list(), gone: left(6), lanes: [file('a', 'build')] };
+    expect(scoreGaps(still)).toEqual([]); // its file is there: still running
   });
   it('an active lane past plan with no prediction, once there is history and from new files only', () => {
     const o = {
       ...base,
       predictions: [row('a')],
-      prs: [],
+      prs: list(),
       lanes: [
         file('a', 'build'),
         file('b', 'review'),
@@ -191,6 +218,6 @@ describe('scoreGaps', () => {
       'b: no PR time predicted (phase review) → pnpm board lane review --files <n> --holds <n>',
     ]);
     expect(scoreGaps({ ...o, times: lanes.slice(0, 19) })).toEqual([]);
-    expect(scoreGaps({ ...o, prs: [pr(3, 'b', now + M)] })).toEqual([]); // merged since its file was written
+    expect(scoreGaps({ ...o, prs: list(pr(3, 'b', now + M)) })).toEqual([]); // merged since its file was written
   });
 });

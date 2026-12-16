@@ -8,7 +8,7 @@ import type { PR } from '../usage/gh.ts';
 import type { PhaseLogRow } from '../usage/phaselog.ts';
 import { LOG_SLACK_MS, attribute, prTable, type Attribution } from '../usage/prs.ts';
 import type { Loaded } from '../usage/store.ts';
-import { laneClock, type Clock, type ClockIn, type Iv } from './lane-clock.ts';
+import { GAP_MS, laneClock, type Clock, type ClockIn, type Iv } from './lane-clock.ts';
 import type { SkipRow, TimeRow } from './lane-table.ts';
 import { waitsOf } from './retro.ts';
 import { isStepPhase } from './tower/steps.ts';
@@ -66,24 +66,41 @@ export function world(s: Sources): World {
   return { a: attribute(s.loaded, s.hub, s.phaseLog), activity, jobs, slots, held };
 }
 
-// One lane's clock from its first call after `from` up to `to`.
+// One lane's clock from its first call after `from` up to `to`. `from` is the last merge on a reused name: calls that
+// clean that lane up come after it too, so this one starts with the run of calls that holds its first plan mark.
 function clockOf(w: World, branch: string, from: number, to: number) {
   const mine = w.a.calls.filter((c) => c.role === 'lane' && c.lane === branch && c.ts > from);
-  const calls = mine
+  const all = mine
     .filter((c) => c.ts <= to)
     .map((c) => c.ts)
     .sort((x, y) => x - y);
-  const start = calls[0];
-  if (start === undefined) return null;
+  if (!all.length) return null;
   const tracks = [...new Set(mine.filter((c) => c.ts <= to).map((c) => c.track))];
+  const found = tracks
+    .flatMap((t) => w.a.markers.get(t) ?? [])
+    .filter((m) => m.kind === 'lane-phase' && m.ts > from && m.ts <= to);
+  let first = 0;
+  const plan = found.filter((m) => m.phase === 'plan').map((m) => m.ts);
+  if (Number.isFinite(from) && plan.length) {
+    first = Math.max(
+      0,
+      all.findLastIndex((t) => t <= Math.min(...plan)),
+    );
+    while (first > 0 && all[first]! - all[first - 1]! <= GAP_MS) first--;
+  }
+  const calls = all.slice(first);
+  const start = calls[0]!;
   const steps = tracks
     .flatMap((t) => w.a.timelines.get(t) ?? [])
     // a session older than this cycle brings its earlier marks: not this lane's
     .filter((s) => s.ts >= start - LOG_SLACK_MS && s.ts <= to && isStepPhase(s.phase))
     .sort((x, y) => x.ts - y.ts) as ClockIn['steps'];
-  const marks = tracks
-    .flatMap((t) => w.a.markers.get(t) ?? [])
-    .filter((m) => m.kind === 'lane-phase' && m.ts >= start - LOG_SLACK_MS && m.ts <= to).length;
+  const own = found.filter((m) => m.ts >= start - LOG_SLACK_MS);
+  const said = own.filter((m) => m.src !== 'log');
+  // the phase log repeats a change the transcript has: one mark
+  const repeat = (m: (typeof own)[number]) =>
+    said.some((x) => x.phase === m.phase && Math.abs(x.ts - m.ts) <= LOG_SLACK_MS);
+  const marks = said.length + own.filter((m) => m.src === 'log' && !repeat(m)).length;
   const iv = (m: Map<string, Iv[]>) => m.get(branch) ?? [];
   const clock = laneClock({
     start,

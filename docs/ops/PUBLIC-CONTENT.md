@@ -16,7 +16,7 @@ The repo is public. Everything that reaches GitHub passes this one gate: code, d
 | Usage and cost numbers            | `pnpm usage` output: QU, meter %, k, a lane's or PR's estimate or actual  | "PR <n> took <x> QU, <y>% of the week"             | "the usage estimate"; fixtures: invented numbers          |
 
 `pnpm board eta`'s lanes view prints the same usage numbers: the meter's %, its 100% moment, each lane's QU
-estimate. Its job ETAs and `scripts/board/eta-model.json` are machine timings, not usage, so they are fine to publish
+estimate. Its job ETAs and `scripts/board/eta-model.json` are machine timings, not usage, and so are a lane's minutes (`eta-lane`, `eta-score`), so they are fine to publish
 (docs/ops/BOARD-ETA.md).
 
 ## Write it this way

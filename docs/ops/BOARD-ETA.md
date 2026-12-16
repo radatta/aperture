@@ -99,8 +99,7 @@ first mark is `plan`.
 **The rule.** The 15 finished lanes nearest in file count (a tie goes to the newer), from lanes that also did or
 didn't run a dev check when that class has 15; with no `--holds`, from all. The usual minutes are their median. It
 learns from the newest 150 and answers with 20 or more; below that it prints no time, and why. `--ui`, `--ios`,
-`--infra` and `--stacked` are recorded for a later fit and don't move the number: a fit that used
-them did no better on unseen lanes.
+`--infra` and `--stacked` are recorded for a later fit and don't move the number (below).
 
 **The range** is how far the same rule missed whole lanes, each predicted from the others: the 10th to 90th percentile
 of actual ÷ predicted. **Phase ranges are never added up**: lanes don't hit every phase's worst case at once, and the
@@ -108,6 +107,9 @@ sum runs hours past the truth. The phases' usual minutes are shares of the lane'
 
 **Not predicted:** `held` and `quiet`. Only `slot` and `other` are in the PR time, so a lane parked for an hour opens
 its PR an hour later. A parked lane has no PR time, and is predicted again when it resumes.
+
+**Once its PR is open** (`pnpm board lane pr --pr <n>`) a lane has no PR time, a fix back on dev included. The next lane
+on that name starts clean: `plan` again, or any step after `merged` or `cleanup`, drops the old PR and progress.
 
 **While a lane runs**, the rest is what those neighbours still took from the furthest phase it has reached.
 `eta-lane` takes off the time already spent in that phase. `pnpm board lane` has no clock (it never loads the usage
@@ -120,12 +122,18 @@ a night asleep. A lane file from before this holds a window made by adding range
 | ----------------------- | ------------ | ---------- |
 | Working minutes         | ×1.30        | 79%        |
 | Work + ordinary waiting | ×1.67        | 73%        |
-| Same number every time  | ×1.62        | —          |
 
-Those lanes picked the rule too, and used merged file counts. On the 28 newest, kept out of the choice, working time
-missed by ×1.35 with the range holding 71%; on the 22 with a file count written down at their plan, by ×1.59. A
-fitted regression with every input did no better on the 28, so the simple rule ships. The score below is the clean
-test.
+One number for every lane, for comparison, misses working minutes by ×1.62 and work + ordinary waiting by ×1.92.
+
+That flatters the rule: those lanes took part in choosing it, and their file counts are the merged ones. On the 28
+newest, working minutes missed by ×1.35 (range held 71%) and work + ordinary waiting by ×1.95 (61%); they aren't a clean
+test either, since the rule joined the comparison late. On the 22 lanes with a file count written down at their plan,
+working minutes missed by ×1.59. The score below is the clean test.
+
+Fitted regressions were chosen on the older lanes and judged on those 28. The one chosen (lines, UI, dev check) was no
+better than the rule: a mean log error 0.013 higher, 90% interval −0.078 to +0.105. So the simple rule ships. Some not
+chosen did slightly better there (files and dev check: ×1.29), which 28 lanes are too few to settle. UI, iOS and infra
+were in some of them; `--stacked` has never been tested.
 
 **Commands:**
 
@@ -140,7 +148,9 @@ test.
   scan writes nothing and exits 1; with GitHub down it measures what it has and exits 1.
 - **`pnpm board eta-score`**: each lane's kickoff prediction beside what it took. `--backtest` adds the table above,
   with each phase, from today's lanes. `--check` lists what isn't recorded, exit 1 on any: a predicted lane whose
-  merged PR has no measured time, and a lane past plan with no prediction. No scan, no fetch.
+  merged PR has no measured time, a lane past plan with no prediction, and what it can't check: no list of merged PRs,
+  an unreadable lane file, or a predicted lane gone since that list was fetched, which may have merged (for an abandoned
+  one the next `lane-times` clears it). No scan, no fetch.
 
 `--json` on `eta-lane` and `eta-score` prints the objects.
 
@@ -148,8 +158,9 @@ test.
 10 min) and its PR opening is the one scored; one first made after `plan` is listed and not scored.
 
 **The tables** are local and append-only: `<board>/lane-times.jsonl` and `<board>/lane-predictions.jsonl`, one row a
-line, a PR's first row winning. To measure every lane again after a change to the clock, move the first away and run
-`pnpm usage lane-times`.
+line, a PR's first row winning. To measure again after a change to the clock, move the first away and run
+`pnpm usage lane-times`, then put back the rows of lanes older than 90 days: the board's history is deleted at that age,
+so their dev-slot waits and jobs can't be measured again.
 
 ## In a lane
 

@@ -210,15 +210,24 @@ export function readLanes(boardDir: string): { lanes: LaneFile[]; problems: Lane
     const l = parseLane(text, f);
     if (isProblem(l)) problems.push({ ...l, file: clean(f) });
     else if (l.basis || !l.eta?.pr) lanes.push(l);
-    else lanes.push(repredicted(l, (learned ??= learnFrom(boardDir))));
+    else lanes.push(repredicted(l, (learned ??= finished(boardDir).lanes)));
   }
   return { lanes, problems };
+}
+
+// The finished lanes to learn from. An unreadable table costs the prediction, never the lane files or a phase write.
+function finished(boardDir: string): { lanes: LaneTime[]; problem: string | null } {
+  try {
+    return { lanes: learnFrom(boardDir), problem: null };
+  } catch (e) {
+    return { lanes: [], problem: clean((e as Error).message) };
+  }
 }
 
 // A file from before predictions holds the step ranges added up, never shown: predicted as of its last write instead,
 // or none.
 function repredicted(l: LaneFile, lanes: LaneTime[]): LaneFile {
-  const f = forecast(lanes, l.files, null, l.phase, l.phase, l.updatedAt);
+  const f = l.pr ? null : forecast(lanes, l.files, null, l.phase, l.phase, l.updatedAt);
   const eta = {
     next: l.eta!.next,
     pr: f?.pr ?? null,
@@ -420,8 +429,10 @@ export function writeLane(boardDir: string, a: LaneArgs, env: LaneEnv): string {
   const keepSince = prev && prev.phase === a.phase && prev.phaseSince !== null;
   const phaseSince = keepSince ? prev!.phaseSince! : now;
   const files = a.files ?? prev?.files ?? null;
-  const basis = nextBasis(prev, a);
-  const lanes = files === null ? [] : learnFrom(boardDir);
+  const fresh = newCycle(prev, a);
+  const pr = a.pr ?? (fresh ? null : (prev?.pr ?? null));
+  const basis = nextBasis(prev, a, fresh);
+  const { lanes, problem } = files === null ? { lanes: [], problem: null } : finished(boardDir);
   const kickoff =
     a.files === null ? null : predict(lanes, { files: a.files, dev: devOf(basis.holds) });
   const steps =
@@ -432,7 +443,8 @@ export function writeLane(boardDir: string, a: LaneArgs, env: LaneEnv): string {
         return { phase, lo: Math.floor(lo), hi: Math.ceil(hi), guess: false };
       }));
   const plan = nextPlan(prev, { ...a, plan: steps }, now);
-  const f = forecast(lanes, files, basis.holds, a.phase!, basis.reached, now);
+  // its PR open, there is no opening left to predict (a fix back on dev included)
+  const f = pr ? null : forecast(lanes, files, basis.holds, a.phase!, basis.reached, now);
   const eta = laneEta(plan, a, a.phase!, now - phaseSince, now, f);
   const out = {
     v: 1,
@@ -442,7 +454,7 @@ export function writeLane(boardDir: string, a: LaneArgs, env: LaneEnv): string {
     step: a.step,
     phaseSince: new Date(phaseSince).toISOString(),
     sha: env.sha,
-    pr: a.pr ?? prev?.pr ?? null,
+    pr,
     slot: a.slot ?? (a.phase === prev?.phase ? prev.slot : null),
     needs: a.needs, // cleared by any write without --needs: a stale "needs you" is worse than none
     updatedAt: t,
@@ -460,6 +472,7 @@ export function writeLane(boardDir: string, a: LaneArgs, env: LaneEnv): string {
   const tmp = `${file}.tmp.${process.pid}`;
   writeFileSync(tmp, JSON.stringify(out, null, 2) + '\n');
   renameSync(tmp, file);
+  let unrecorded = '';
   if (kickoff) {
     const { holds, ui, ios, infra, stacked } = basis;
     const { work, wait, total, phases } = kickoff;
@@ -474,15 +487,26 @@ export function writeLane(boardDir: string, a: LaneArgs, env: LaneEnv): string {
       total,
       phases,
     };
-    append(join(boardDir, PREDICTIONS), [row]);
+    try {
+      append(join(boardDir, PREDICTIONS), [row]);
+    } catch (e) {
+      unrecorded = ` · prediction not recorded: ${clean((e as Error).message)}`; // the lane file is written
+    }
   }
   const usual = eta?.left ? `${hhmm(now + (eta.left.work + eta.left.wait) * 60e3)} (` : '';
   const prEta = eta?.pr
     ? ` · PR ~${usual}${hhmm(eta.pr.lo)}–${hhmm(eta.pr.hi)}${usual ? ')' : ''}`
-    : files !== null && isStepPhase(a.phase)
-      ? ' · no PR time yet (too few finished lanes measured: pnpm usage lane-times)'
-      : '';
-  return `lane ${env.branch}: ${a.phase}${a.step ? ` · ${a.step}` : ''}${prEta}${a.needs ? ` · needs you: ${a.needs.what}` : ''}`;
+    : noTime(a.phase!, pr, files, problem);
+  return `lane ${env.branch}: ${a.phase}${a.step ? ` · ${a.step}` : ''}${prEta}${unrecorded}${a.needs ? ` · needs you: ${a.needs.what}` : ''}`;
+}
+
+// Why a write has no PR time, for its echo; nothing once the PR is open or the lane is past it.
+function noTime(phase: Phase, pr: number | null, files: number | null, problem: string | null) {
+  if (pr || phase === 'merged' || phase === 'cleanup') return '';
+  if (phase === 'parked' || phase === 'blocked') return ` · no PR time while ${phase}`;
+  if (files === null) return ' · no PR time (no file count: --files <n>)';
+  if (problem) return ` · no PR time (finished lanes unreadable: ${problem})`;
+  return ' · no PR time yet (too few finished lanes measured: pnpm usage lane-times)';
 }
 
 const iso = (r: Range) => ({ lo: new Date(r.lo).toISOString(), hi: new Date(r.hi).toISOString() });
@@ -490,14 +514,24 @@ const iso = (r: Range) => ({ lo: new Date(r.lo).toISOString(), hi: new Date(r.hi
 // The class a lane learns from: does it expect a dev slot? null: not said
 export const devOf = (holds: number | null) => (holds === null ? null : holds > 0);
 
-// --files sets the inputs afresh; every other write carries them. Back to plan starts the track again.
-function nextBasis(prev: LaneFile | null, a: LaneArgs): Basis {
+// A step after the last lane on this name merged, or back to plan from a later step: the track starts again, and the
+// old PR isn't this one's.
+const newCycle = (prev: LaneFile | null, a: LaneArgs) =>
+  !!prev &&
+  isStepPhase(a.phase) &&
+  (prev.phase === 'merged' ||
+    prev.phase === 'cleanup' ||
+    (a.phase === 'plan' && isStepPhase(prev.phase) && prev.phase !== 'plan'));
+
+// --files sets the inputs afresh; every other write carries them.
+function nextBasis(prev: LaneFile | null, a: LaneArgs, fresh: boolean): Basis {
   const old = prev?.basis ?? null;
   const from = a.files === null && old ? old : a;
-  const before = old?.reached ?? (isStepPhase(prev?.phase) ? prev.phase : 'plan');
+  const before = fresh
+    ? 'plan'
+    : (old?.reached ?? (isStepPhase(prev?.phase) ? prev.phase : 'plan'));
   const at = isStepPhase(a.phase) ? a.phase : before;
-  const reached =
-    a.phase === 'plan' || STEP_PHASES.indexOf(at) > STEP_PHASES.indexOf(before) ? at : before;
+  const reached = STEP_PHASES.indexOf(at) > STEP_PHASES.indexOf(before) ? at : before;
   const { holds, ui, ios, infra, stacked } = from;
   return { holds, ui, ios, infra, stacked, reached };
 }

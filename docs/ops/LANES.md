@@ -210,8 +210,9 @@ Then:
    to this lane's archive, never an older same-name lane's.
 2. Writes `mac-cleanup.txt` (the Mac line) and `lane-end.txt` (PR, merge sha, or the abandon reason) into the archive.
 3. Runs `git worktree remove` (never forced; a refusal stops here, and a rerun resumes).
-4. Records the lane's measured time (`pnpm usage lane-times`, 60 s at most; `docs/ops/BOARD-ETA.md` → _Lane time_).
-   A failure only warns: the next run picks the lane up. Skipped for an abandoned lane.
+4. Records the lane's measured time (`pnpm usage lane-times`, one at a time, 2.5 min at most with the wait for another;
+   `docs/ops/BOARD-ETA.md` → _Lane time_), so give `end` a 600 s timeout or run it in the background. A failure only
+   warns: the next run picks the lane up. Skipped for an abandoned lane.
 5. Closes the window **by its recorded id only**, before the record that names it goes. That happens only when the
    tmux server's pid and start time match the record and the window still carries the lane's name. Otherwise it
    closes nothing and says why; a failed close is reported, never a failed end. A window is never looked up by name.

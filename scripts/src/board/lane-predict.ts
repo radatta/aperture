@@ -97,6 +97,9 @@ export type Left = {
   total: Est;
   phases: Partial<Record<StepPhase, number>>;
 };
+// how many finished lanes `remaining` has to go on once a lane has reached `at`
+export const reachedBy = (lanes: LaneTime[], at: StepPhase) =>
+  lanes.filter((l) => l.after[at]).length;
 const sum = (m: Minutes) => m.work + m.live;
 
 // What is left once a lane has reached `at`, its furthest phase: what its neighbours still took from there, less
@@ -146,7 +149,8 @@ export type Backtest = {
   work: Score;
   total: Score;
   phases: Record<StepPhase, { lanes: number; minutes: number; held: number }>; // the typical miss in minutes
-  oneNumber: number; // the work factor of one number for every lane: the rule has to beat it
+  // one number for every lane, as a factor: the rule has to beat both
+  oneNumber: { work: number; total: number };
 };
 
 // the miss as a plain factor: the offset would flatter it
@@ -163,12 +167,15 @@ export const inRange = (x: { actual: number; est: Est }) =>
 // The lanes a prediction for `l` could have learned from: their PR opened before it started.
 export const before = (lanes: LaneTime[], l: LaneTime) => lanes.filter((x) => x.opened < l.start);
 
+const one = (runs: { l: LaneTime; train: LaneTime[] }[], of: (l: LaneTime) => number) =>
+  Math.exp(median(runs.map(({ l, train }) => miss(of(l), median(train.map(of))))));
+
 // Every lane predicted from the ones finished before it started. Null with no lane that has MIN_TRAIN behind it.
 export function backtest(lanes: LaneTime[]): Backtest | null {
   const runs = lanes.flatMap((l) => {
     const train = before(lanes, l);
     const p = train.length >= MIN_TRAIN ? predict(train, l) : null;
-    return p ? [{ l, p, one: median(train.map((x) => x.work)) }] : [];
+    return p ? [{ l, p, train }] : [];
   });
   if (!runs.length) return null;
   return {
@@ -182,6 +189,9 @@ export function backtest(lanes: LaneTime[]): Backtest | null {
         held: xs.filter(inRange).length / xs.length,
       };
     }),
-    oneNumber: Math.exp(median(runs.map(({ l, one }) => miss(l.work, one)))),
+    oneNumber: {
+      work: one(runs, (l) => l.work),
+      total: one(runs, (l) => l.work + live(l)),
+    },
   };
 }

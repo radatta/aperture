@@ -193,16 +193,20 @@ describe('writeLane', () => {
   it('takes ready up to local, never back from dev or later (that ready is the queue READY)', () => {
     const d = dir();
     writeLane(d, args(['review']), env());
-    expect(writeLane(d, args(['ready']), env(T1))).toBe('lane tower-web: local');
+    expect(writeLane(d, args(['ready']), env(T1))).toBe(
+      'lane tower-web: local · no PR time (no file count: --files <n>)',
+    );
     writeLane(d, args(['pr']), env(T1));
     expect(() => writeLane(d, args(['ready']), env(T1))).toThrow(/at pr.*hub's to set/);
     expect(read(d)).toMatchObject({ phase: 'pr' });
-    expect(writeLane(d, args(['local']), env(T1))).toBe('lane tower-web: local'); // the real name still goes back
+    expect(writeLane(d, args(['local']), env(T1))).toBe(
+      'lane tower-web: local · no PR time (no file count: --files <n>)',
+    ); // the real name still goes back
   });
   it('writes tmp + rename, keeps phaseSince while the phase is unchanged and resets it on a change', () => {
     const d = dir();
     expect(writeLane(d, args(['review', '--step', 'round 1 of 3']), env())).toBe(
-      'lane tower-web: review · round 1 of 3',
+      'lane tower-web: review · round 1 of 3 · no PR time (no file count: --files <n>)',
     );
     expect(read(d)).toMatchObject({
       v: 1,
@@ -279,7 +283,9 @@ describe('writeLane', () => {
   });
   it('no plan and no flags writes no ETA', () => {
     const d = dir();
-    expect(writeLane(d, args(['build']), env())).toBe('lane tower-web: build');
+    expect(writeLane(d, args(['build']), env())).toBe(
+      'lane tower-web: build · no PR time (no file count: --files <n>)',
+    );
     expect(read(d)).toMatchObject({ plan: null, eta: null, files: null });
   });
   it('--clear removes the file; a bad branch name is refused', () => {
@@ -444,6 +450,55 @@ describe('the predicted PR time', () => {
     writeLane(d, args(['plan']), env());
     expect(read(d).basis.reached).toBe('plan');
     expect(read(d).eta.left.work).toBeGreaterThan(left.work);
+  });
+
+  it('no PR time once the PR is open, a fix back on dev included; an old file the same', () => {
+    const d = board();
+    writeLane(d, args(['pr', '--files', '10', '--holds', '1']), env());
+    expect(read(d).eta.pr).not.toBeNull();
+    const echo = writeLane(d, args(['pr', '--pr', '41']), env(at(5)));
+    expect(echo).toBe('lane tower-web: pr');
+    expect(read(d).eta?.pr ?? null).toBeNull();
+    writeLane(d, args(['dev']), env(at(60)));
+    expect(read(d)).toMatchObject({ pr: 41, phase: 'dev' });
+    expect(read(d).eta?.pr ?? null).toBeNull();
+    const old = { ...read(d), basis: undefined, eta: { source: 'guess', pr: { lo: T0, hi: T0 } } };
+    writeFileSync(join(d, 'lanes/tower-web.json'), JSON.stringify(old));
+    expect(readLanes(d).lanes[0]!.eta?.pr ?? null).toBeNull();
+  });
+
+  it('the next lane on a name starts clean: no old PR, no old progress', () => {
+    for (const [last, first] of [
+      ['merged', 'build'],
+      ['cleanup', 'plan'],
+      ['dev', 'plan'],
+    ] as const) {
+      const d = board();
+      writeLane(d, args(['pr', '--files', '10', '--holds', '1', '--pr', '41']), env());
+      writeLane(d, args([last]), env(at(10)));
+      writeLane(d, args([first]), env(at(20)));
+      expect(read(d)).toMatchObject({ pr: null, basis: { reached: first } });
+      expect(read(d).eta.pr).not.toBeNull();
+    }
+    const d = board();
+    writeLane(d, args(['merged', '--pr', '41']), env());
+    writeLane(d, args(['plan', '--pr', '42']), env(at(5)));
+    expect(read(d).pr).toBe(42); // said, so kept
+    writeLane(d, args(['plan', '--step', 'again']), env(at(6)));
+    writeLane(d, args(['parked']), env(at(7)));
+    writeLane(d, args(['build']), env(at(8)));
+    expect(read(d).pr).toBe(42); // parking is not a new lane
+  });
+
+  it('says why a write has no PR time', () => {
+    const d = board();
+    expect(writeLane(d, args(['build']), env())).toMatch(
+      /no PR time \(no file count: --files <n>\)$/,
+    );
+    writeLane(d, args(['build', '--files', '10']), env());
+    expect(writeLane(d, args(['parked']), env())).toMatch(/no PR time while parked$/);
+    expect(writeLane(d, args(['blocked']), env())).toMatch(/no PR time while blocked$/);
+    expect(writeLane(d, args(['merged']), env())).toBe('lane tower-web: merged');
   });
 
   it('idle hours in a phase, and parking, move the PR time by that long, never into the past', () => {

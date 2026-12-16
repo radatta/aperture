@@ -1,6 +1,14 @@
 // The lane rule (lane-predict.ts) on invented lanes from a seeded generator.
 import { describe, expect, it } from 'vitest';
-import { backtest, before, MIN_LANES, nearest, predict, remaining } from './lane-predict.ts';
+import {
+  backtest,
+  before,
+  MIN_LANES,
+  nearest,
+  predict,
+  reachedBy,
+  remaining,
+} from './lane-predict.ts';
 import { history, lane } from './lane-fixtures.ts';
 import { STEP_PHASES, type StepPhase } from './tower/steps.ts';
 
@@ -99,6 +107,7 @@ describe('remaining', () => {
     const some = lanes.map((l, i) => (i < 11 ? { ...l, after: { plan: l.after.plan! } } : l));
     expect(remaining(some, q, 'plan')).not.toBeNull();
     expect(remaining(some, q, 'pr')).toBeNull(); // 19 left
+    expect([reachedBy(some, 'plan'), reachedBy(some, 'pr')]).toEqual([30, 19]);
   });
 });
 
@@ -108,7 +117,9 @@ describe('backtest', () => {
   it('beats one number for every lane where size drives the time', () => {
     const b = backtest(lanes)!;
     expect(b.work.lanes).toBe(60);
-    expect(b.work.factor).toBeLessThan(b.oneNumber - 0.1);
+    expect(b.work.factor).toBeLessThan(b.oneNumber.work - 0.1);
+    expect(b.oneNumber.total).not.toBe(b.oneNumber.work); // the same guess, with the waiting in it
+    expect(b.total.factor).toBeLessThan(b.oneNumber.total);
     expect(b.work.held).toBeGreaterThan(0.6);
   });
 

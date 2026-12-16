@@ -494,8 +494,8 @@ pnpm board lane --clear          (Cleanup)
 - **The ETAs** follow at every write: `next` is now plus the current step's range less its time so far (never before
   now); `pr` is predicted from finished lanes at this point, never by adding the step ranges, with `left`, its working
   and waiting minutes (docs/ops/BOARD-ETA.md → _Lane time_). With no file count, under 20 finished lanes, or the lane
-  `parked` or `blocked`, there is no `pr`, and the echo says why; a write that resumes it predicts again. Past `pr`
-  there are none. `--eta-next` / `--eta-pr` (minutes from now, `?` a guess) set one directly instead. The echo ends
+  `parked` or `blocked`, there is no `pr`, and the echo says why; a write that resumes it predicts again. With `--pr`
+  written, or past the `pr` phase, there are none; the next lane on the name drops the old `pr`. `--eta-next` / `--eta-pr` (minutes from now, `?` a guess) set one directly instead. The echo ends
   `· PR ~HH:MM–HH:MM`.
 - A malformed `plan`, `eta`, `basis` or `files` reads as absent, never a problem row: the lane looks as it did before them.
 

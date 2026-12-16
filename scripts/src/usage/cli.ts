@@ -478,10 +478,12 @@ async function laneTimes(
 ): Promise<number> {
   const left: string[] = [];
   let prs: PR[];
+  // short once there is a list to add to: `lanes end` gives the whole run 2 min
+  const gh: GhText = (args) => deps.gh(args, cachedPRs(e.cache) ? 20_000 : undefined);
   try {
     await scanQuiet(e, () => {});
     const now = Date.now();
-    const r = await mergedPRs(e.cache, { since: DEFAULT_SINCE, refresh: true, now, gh: deps.gh });
+    const r = await mergedPRs(e.cache, { since: DEFAULT_SINCE, refresh: true, now, gh });
     prs = r.prs;
     if (r.stale) left.push(`GitHub didn't answer (${r.stale.why}): the newest merges wait`);
   } catch (err) {
@@ -489,7 +491,7 @@ async function laneTimes(
     return 1;
   }
   try {
-    prs = await backfillCreated(e.cache, deps.gh);
+    prs = await backfillCreated(e.cache, gh);
   } catch (err) {
     left.push(`opening times not fetched: ${(err as Error).message}`);
   }

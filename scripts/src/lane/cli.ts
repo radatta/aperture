@@ -2,7 +2,7 @@
 // kickoff and gone at cleanup. Plain node, builtins only. docs/ops/LANES.md.
 import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from '../bot/cli.ts';
 import { cliGuard, emit } from '../bot/help.ts';
@@ -22,6 +22,7 @@ import { WAIT_MAX_MIN, parseWait } from './pace.ts';
 import { start } from './start.ts';
 import {
   EXIT,
+  LANE_TIMES_BUSY,
   LANE_TIMES_TIMEOUT_MS,
   activeLanes,
   describeActive,
@@ -39,8 +40,8 @@ export const USAGE = `pnpm lanes <command>   (run from the main checkout; docs/o
         message) + the board lane. Give it a 600 s timeout: the install is in it (with --wait, run it in the background).
         Refuses (75) while the pace gate is busy: --wait polls up to <min> (default 5, max 30) first.
   end <branch> [--force-abandon "<reason>"]
-        merged PR + green main deploy (or the reason) → archive localNotes, remove the worktree, clear the lane,
-        print the maintainer's Mac line, close the lane's window by id
+        merged PR + green main deploy (or the reason) → archive localNotes, remove the worktree, record its
+        time (pnpm usage lane-times), clear the lane, print the maintainer's Mac line, close the lane's window by id
   status                               active lanes against the cap`;
 
 // the step plan and its prediction stay the lane's own
@@ -111,10 +112,21 @@ function realDeps(): Deps {
       procDir: '/proc',
     },
     syncMain: () => syncMain(execRun, mainRoot, withMainLock, withRestartLock),
+    // one at a time: lanes merged together end together. --no-fork, so the timeout's kill reaches node itself
     laneTimes: () =>
       execRun(
-        'node',
-        ['scripts/src/usage/cli.ts', 'lane-times'],
+        'flock',
+        [
+          '--no-fork',
+          '-w',
+          '30',
+          '-E',
+          String(LANE_TIMES_BUSY),
+          join(board, 'lane-times.lock'),
+          'node',
+          'scripts/src/usage/cli.ts',
+          'lane-times',
+        ],
         mainRoot,
         LANE_TIMES_TIMEOUT_MS,
       ).trim(),

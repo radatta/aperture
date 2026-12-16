@@ -15,7 +15,7 @@ import {
   type Prediction,
 } from './lane-predict.ts';
 import type { PredictionRow, SkipRow, TimeRow } from './lane-table.ts';
-import type { LaneFile } from './tower/lanes.ts';
+import type { LaneFile, LaneProblem } from './tower/lanes.ts';
 import { hhmm } from './tower/fmt.ts';
 import { STEP_PHASES, isStepPhase, type StepPhase } from './tower/steps.ts';
 
@@ -59,7 +59,7 @@ export type Running = {
   clock: Clock | null; // null: the usage cache has no call of this lane's
   seenTo: number | null; // the newest call in the cache
   backtest: Backtest | null;
-  lanes: number;
+  lanes: number; // finished lanes that reached this phase
 };
 // Minutes already spent since the furthest phase was first reached: what its remainder counts from.
 export const spentIn = (c: Clock | null, reached: StepPhase) =>
@@ -70,7 +70,10 @@ export function runningView(r: Running, now: number): string {
   const { lane, left, clock } = r;
   const out: string[] = [];
   const stopped = !isStepPhase(lane.phase);
-  if (!left) out.push(`${lane.branch} · ${lane.phase}: ${tooFew(r.lanes)}`);
+  if (!left)
+    out.push(
+      `${lane.branch} · ${lane.phase}: no prediction: ${r.lanes} finished lanes reached ${r.reached}, ${MIN_LANES} needed (pnpm usage lane-times)`,
+    );
   else {
     const usual = left.work + left.wait;
     const when = (m: number) => at(now + m * 60e3, now);
@@ -182,44 +185,69 @@ export function backtestView(b: Backtest | null, learned: number): string {
   if (!b) return `backtest: too few finished lanes (${learned})`;
   const row = (name: string, x: { factor: number; held: number }) =>
     `  ${name.padEnd(28)}typical miss ${x2(x.factor)}, range held ${pct(x.held)}`;
+  const one = (name: string, f: number, rule: number) =>
+    `  ${name.padEnd(28)}typical miss ${x2(f)}${f <= rule ? ': the rule does NOT beat it' : ''}`;
   return [
     `backtest: ${b.work.lanes} lanes, each predicted only from lanes whose PR opened before it started (merged file counts, so a kickoff's rough count does worse)`,
     row('working time', b.work),
     row('work + ordinary waiting', b.total),
-    `  ${'one number for every lane'.padEnd(28)}typical miss ${x2(b.oneNumber)} on working time${b.oneNumber <= b.work.factor ? ': the rule does NOT beat it' : ''}`,
-    '  by phase, working minutes:',
+    'one number for every lane, for comparison:',
+    one('working time', b.oneNumber.work, b.work.factor),
+    one('work + ordinary waiting', b.oneNumber.total, b.total.factor),
+    'by phase, working minutes:',
     ...STEP_PHASES.map(
       (k) =>
-        `    ${k.padEnd(7)}off by ${r0(b.phases[k].minutes)} min, range held ${pct(b.phases[k].held)}`,
+        `  ${k.padEnd(7)}off by ${r0(b.phases[k].minutes)} min, range held ${pct(b.phases[k].held)}`,
     ),
   ].join('\n');
 }
 
 // What the two tables lack, from local files only: a merged PR that was predicted but never measured, and a lane past
-// plan with no prediction. Only lanes whose file this code wrote (`basis`) are asked for one.
+// plan with no prediction. Only lanes whose file this code wrote (`basis`) are asked for one. What it can't tell is a
+// gap too: no PR list, a lane file it can't read, or a lane gone since the list was fetched, which may have merged (an
+// abandoned one clears with the next fetch).
 export function scoreGaps(o: {
   times: TimeRow[];
   skipped: SkipRow[];
   predictions: PredictionRow[];
-  prs: PR[];
+  prs: { prs: PR[]; fetchedAt: number } | null;
   lanes: LaneFile[];
+  problems: LaneProblem[];
+  gone: (lane: string, since: number) => number; // when its file went, or `since` when that isn't known
 }): string[] {
   const have = new Set([...o.times, ...o.skipped].map((r) => r.pr));
   const unmeasured = new Map<number, string>();
   const open = new Set<string>();
+  const prs = o.prs?.prs ?? [];
+  const there = new Set([
+    ...o.lanes.map((l) => l.branch),
+    ...o.problems.map((p) => p.file.replace(/\.json$/, '')),
+  ]);
+  const unseen = new Set<string>();
   for (const p of o.predictions) {
-    const { pr } = cycleOf(p.lane, p.at, o.prs);
-    if (!pr) open.add(p.lane);
-    else if (!have.has(pr.number)) unmeasured.set(pr.number, p.lane);
+    const { pr } = cycleOf(p.lane, p.at, prs);
+    if (!pr) {
+      open.add(p.lane);
+      if (o.prs && !there.has(p.lane) && o.prs.fetchedAt <= o.gone(p.lane, p.at))
+        unseen.add(p.lane);
+    } else if (!have.has(pr.number)) unmeasured.set(pr.number, p.lane);
   }
   return [
+    ...(!o.prs && o.predictions.length
+      ? ['no list of merged PRs (cache/prs.json missing or unreadable) → pnpm usage lane-times']
+      : []),
+    ...o.problems.map((p) => `lanes/${p.file}: unreadable (${p.problem}), not checked`),
+    ...[...unseen].map(
+      (lane) =>
+        `${lane}: gone since the merged PRs were last fetched, so it may have merged → pnpm usage lane-times`,
+    ),
     ...[...unmeasured].map(
       ([n, lane]) => `${lane}: PR ${n} merged with no measured time → pnpm usage lane-times`,
     ),
     ...(o.times.length < MIN_LANES ? [] : o.lanes)
       .filter((l) => l.basis && isStepPhase(l.phase) && l.phase !== 'plan' && !open.has(l.branch))
       // its PR merged since: that cycle is the line above's, not this one's
-      .filter((l) => !o.prs.some((p) => p.branch === l.branch && p.mergedAt >= l.updatedAt))
+      .filter((l) => !prs.some((p) => p.branch === l.branch && p.mergedAt >= l.updatedAt))
       .map(
         (l) =>
           `${l.branch}: no PR time predicted (phase ${l.phase}) → pnpm board lane ${l.phase} --files <n> --holds <n>`,
