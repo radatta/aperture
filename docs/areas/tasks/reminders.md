@@ -21,7 +21,7 @@ timed events.
 
 ## 2. Shape
 
-Five kinds (plus Fuel's two nudges, below the table), one rule per kind (`packages/shared/src/reminders.ts`), each with its own toggle in Settings ›
+Seven kinds (plus Fuel's two nudges, below the table), one rule per kind (`packages/shared/src/reminders.ts`), each with its own toggle in Settings ›
 Notifications:
 
 | Kind            | When it pings                                 | Toggle          |
@@ -31,6 +31,8 @@ Notifications:
 | `planned`       | a task on a day's plan, at 09:00 that day     | `remindPlanned` |
 | `ritualMorning` | "Plan your day", 08:30 every day              | `nudgeMorning`  |
 | `ritualNight`   | "Close the day", 21:30 every day              | `nudgeNight`    |
+| `habitJournal`  | a gap with no Log entry, in nudge hours (§2b) | `nudgeJournal`  |
+| `habitFlux`     | toward a daily Flux target, in nudge hours    | `nudgeFlux`     |
 
 Fuel adds two evening nudges, `fuelLog` (19:00) and `fuelProtein` (20:30), with toggles `nudgeFuelLog` and
 `nudgeFuelProtein`; their rules are in [Fuel](../fuel/index.md) → _Nudges_. A nudge (a ritual or Fuel's) is
@@ -55,7 +57,8 @@ about the day, not a task: never batched, never caught up, and its tap opens its
     A timed occurrence due after its day is planned on that day like an untimed task, so it also gets the
     `planned` ping there (`timeDecidesDay`, recurring.md D8); any other timed task never does.
 - There is no user-facing cap and no quiet hours for task reminders or the rituals (both rejected). Fuel's
-  nudges alone never go between 23:00 and 09:00 (`NUDGE_QUIET_HOURS`).
+  nudges never go between 23:00 and 09:00 (`NUDGE_QUIET_HOURS`); the two habit nudges keep to their own nudge
+  hours and a daily cap (§2b, D27).
 - **Ritual nudges** (`RITUAL_TIMES`, `push/rituals.ts`): counts only, never "missed" — morning "4 planned
   today" or "Nothing planned yet"; night "3 left open · 2 done" (either half alone) or "Nothing on today's
   plan". The counts are the day's plan as the app reads it (each plan's newest copy, its task not cancelled,
@@ -78,6 +81,46 @@ EventBridge Scheduler, once a minute ──▶ aperture-push-dispatch-<stage>
                                                      │
                                          Apple/FCM ──▶ device banner (declarative, no SW handler)
 ```
+
+## 2b. Habit nudges (Log and Flux)
+
+`packages/shared/src/habitNudges.ts` (the rules), `lambdas/src/push/habits.ts` (the poller's source). Gap-based,
+not clock-based: a nudge falls due only when nothing of its kind happened for a gap inside the day's **nudge
+hours**, so doing the thing resets it.
+
+| Setting                | Default | Range | Means                                                         |
+| ---------------------- | ------- | ----- | ------------------------------------------------------------- |
+| `nudgeStartHour`       | 8       | 0–23  | nudge hours start (whole hours, the user's zone)              |
+| `nudgeEndHour`         | 21      | 1–24  | and end (24 = midnight); start before end, never across a day |
+| `nudgeJournalGapHours` | 3       | 1–8   | Log: this long with no entry                                  |
+| `nudgeFluxTarget`      | 2       | 1–6   | Flux: sessions a day; gap = nudge hours / (target + 1)        |
+
+- **Due:** a gap after the latest of the window's start, the last activity and a floor — the arm time (as
+  every kind: the toggle's switch-on, the registry row), the last send of that kind, a drop, the poller's first
+  sight of the user (`firstSeen`, so a deploy mid-window never pings at once). Only before the window ends.
+  - Log's activity: the newest alive entry in today's and yesterday's buckets, by `createdAt`.
+  - Flux's: the newest alive set's `completedAt`. A **session** is sets within 30 min of each other, stopped
+    early counted. Flux stops for the day once sessions or sends reach the target; 08–21 at 2 a day nudges
+    near 12:20 and 16:40.
+- **Cap:** 6 a kind a day (`HABIT_DAILY_CAP`), a guard on the gap, not a setting.
+- **Calendar hold:** a nudge due inside a calendar event waits for its end, at most 45 min, never past the
+  window's end — moved, never skipped. The busy read is the Day view's (Day-shape calendars; declined, free,
+  focus-time and all-day events don't hold): one read of [due, due + 45 min], capped at 3 s. Any failure — a
+  lapsed Google sign-in, a timeout — reads as free and logs `habit_busy_free`. Send test's testMode never reads
+  Google.
+- **Never caught up:** more than 75 min late (a stalled poller), or over 2 min past the window's end, the nudge
+  is dropped (`habit_dropped`) and the gap starts again from then. Habit nudges are solo (never batched with a
+  task) and never counted as missed.
+- **Copy:** facts and counts only, never "missed" — Log "Last log 3h ago · 1 entry today" (the count alone with
+  none before today); Flux "1 of 2 today".
+- **Tap-through:** Log opens `/log?capture=log` — the capture bar in Log mode, its field focused; the param is
+  dropped at once, so a reload doesn't repeat it (on iPhone, iOS raises the keyboard on one tap: WebKit doesn't
+  let programmatic focus open it). Flux opens `/flux`.
+- **State:** one row per user, `pq#n`, inside the poller's one range read (`pq#` … `ptest#`), so a quiet tick
+  reads nothing more. It caches each kind's due time; the activity reads (one Log or Flux range query) and the
+  Google read run only when a cached due time has come. Written with a condition on its `updatedAt`.
+- Settings › Notifications: two toggles and four selects; an invalid pair of hours stays on screen with its
+  reason and isn't saved. The BFF refuses the same, by name, on the merged settings.
 
 ## 3. Delivery
 
@@ -231,9 +274,12 @@ proves the whole chain. The BFF never holds the private key.
   - The VAPID private key lives in SSM `/aperture/<stage>/push/vapid_private_key` (SecureString) and is read by
     the poller's role only.
   - The public key is in `vapid_public_key` (String) and is read by the BFF only.
+  - For the habit nudges' calendar hold (D28) the poller also reads `google/client_id`, `google/client_secret`
+    and `google/tokens/*`: every connected account's refresh token, read only. Only the BFF writes them.
 - **Logs:** one JSON line per send, error or skip: `push_sent`, `push_failed`, `push_guard_tripped`,
   `push_deadline` (the tick ran out of time), `push_retry_exhausted` (a device's retries ran out),
-  `push_user_dropped` (a user with no live device left the registry), and the once-per-container stage faults `push_no_key`, `push_bad_key`, `push_no_app_url`. A send
+  `push_user_dropped` (a user with no live device left the registry), the habit nudges' `habit_dropped`,
+  `habit_busy_free` and `habit_state_lost` (a racing tick won the state row's write), and the once-per-container stage faults `push_no_key`, `push_bad_key`, `push_no_app_url`. A send
   line carries the status, the task ids and a sub-id prefix — never the endpoint, the keys or the title. A
   `push_failed` line adds the notification's tag as `topic` (a ritual or a batch has no task ids) and the
   service's sanitised reason as `detail` when it gave one.
@@ -247,7 +293,9 @@ proves the whole chain. The BFF never holds the private key.
     cent a month more. The gap pass re-runs only while the heartbeat itself doesn't land (a tick killed before
     its poller write) — its candidates already deduped, so only reads and refused conditional puts, inside the
     stuck-tick bound below. Users are taken in an order rotated each
-    minute, so one whose device keeps timing out can't delay the others every tick. The nudges add a plan read twice a day. A quiet tick writes no log line of its own; Lambda's START/END/REPORT lines come to about 17 MB a month
+    minute, so one whose device keeps timing out can't delay the others every tick. The nudges add a plan read twice a day. The habit nudges add nothing to a quiet tick (their row is in
+    the range); a due one adds a Log or Flux range Query and, for a user with Google, at most one busy read of
+    up to 3 s — at most 12 a day, under a cent a month. A quiet tick writes no log line of its own; Lambda's START/END/REPORT lines come to about 17 MB a month
     per stage, against CloudWatch's free 5 GB.
   - Worst case is a tick stuck at the 20 s timeout every minute: 1,440 × 20 s × 0.25 GB = 7,200 GB-s, about
     **$0.12/day of compute**, about $0.15/day with DynamoDB and logs, with pushes capped by the guard.
@@ -312,7 +360,19 @@ Answers from 2026-11-03/04 (the branch `localNotes/decisions.md` has the full lo
   retry key and the notification's `tag`). Why: §8.
 - **D26 Read the push service's reason** from a refusal's body (2026-11-21): a bare "answered 400" left the
   morning failures undiagnosable from the log. Capped, parsed per service and sanitised (§3).
+- **D27 Habit nudges** (2026-12-16, the maintainer's ask): Log and Flux, gap-based in nudge hours, each toggle on
+  by default, cap 6 a kind a day; Flux's one setting is a daily target. Settled with the hub: 08–21, target 2,
+  a session = sets within 30 min, Flux tap opens the library.
+- **D28 Busy never silences a nudge:** held to the event's end, at most 45 min, never past the window; a
+  lapsed Google sign-in or any read failure reads as free. The poller reads Google itself — its role gains
+  `ssm:GetParameter` on `google/client_id`, `google/client_secret` and `google/tokens/*`, read only (INFRA §5) —
+  rather than calling the BFF.
+- **D29 Missed nudges are dropped, never caught up,** and first sight anchors the gap.
+- **D30 Copy is facts and counts,** never "missed" or "you haven't" (PRODUCT.md).
+- **D31 Dev proof:** one slow devcheck step (~65–75 min, only on runs touching the nudge code) proves both kinds
+  fire on dev's real schedule, with no test switch in shipped code (the maintainer's pick, 2026-12-16).
 - **Deferred:**
+  - a Haiku-written question in the Log nudge;
   - per-task "remind me at";
   - `app_badge`;
   - a longer catch-up window (D19).
