@@ -76,12 +76,39 @@ describe('Home never shows a failed read as empty', () => {
     expect(screen.getByLabelText<HTMLInputElement>('Day intent').disabled).toBe(true);
   });
 
+  it('a failed Fuel read says so on the card and the morning line, never a 0 cal day', async () => {
+    const user = userEvent.setup();
+    renderApp({ api: failing(stub(), 'getFuelDay') });
+    await user.click(await screen.findByRole('button', { name: 'Night' }));
+    await screen.findByText('Couldn’t load today’s food.');
+    expect(screen.queryByText(/^0 .*cal/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Morning' }));
+    await screen.findByText('Fuel · couldn’t load');
+  });
+
   it('a failed plan read says so instead of “Nothing planned yet”', async () => {
     const user = userEvent.setup();
     renderApp({ api: failing(stub(), 'listPlansForDay') });
     await user.click(await screen.findByRole('button', { name: 'Morning' }));
     await screen.findAllByText(/Couldn.t load this\. Check your connection/);
     expect(screen.queryByText(/Nothing planned yet/)).toBeNull();
+  });
+});
+
+describe('Fuel never shows a failed read as an empty day', () => {
+  it('a failed day read says so with Retry, not “Nothing logged yet”', async () => {
+    renderApp({ api: failing(stub(), 'getFuelDay'), path: '/fuel' });
+    await screen.findByText(/Couldn.t load this\. Check your connection/);
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(screen.queryByText(/Nothing logged/)).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Day totals' })).toBeNull();
+  });
+
+  it('a failed usuals read says so beside a loaded day, not “No usuals yet”', async () => {
+    renderApp({ api: failing(stub(), 'listUsuals'), path: '/fuel' });
+    await screen.findByRole('region', { name: 'Day totals' });
+    await screen.findByText(/Couldn.t load this\. Check your connection/);
+    expect(screen.queryByText('No usuals yet.')).toBeNull();
   });
 });
 

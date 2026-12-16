@@ -2,7 +2,7 @@ import {
   catchUpPayload,
   catchUpTag,
   dayKeyInZone,
-  isRitual,
+  isNudge,
   planFireAt,
   PUSH_DAILY_GUARD,
   PUSH_TITLE_MAX,
@@ -85,14 +85,14 @@ const stored = ({ kind, fireAt, taskId, title, dueTime, body, key }: StoredCandi
   ...(body !== undefined ? { body } : {}),
   key,
 });
-// A ritual or a test is never "missed": a late nudge is noise, a test is asked for now.
+// A nudge or a test is never "missed": a late nudge is noise, a test is asked for now.
 // A planned ping is for an open task its time doesn't place — a timed one pings at its time, bar a series
 // deadline occurrence, planned on its work day (recurring.md D8; planSource, stillDue).
 export const plannable = (task: Task): boolean =>
   task.status !== 'done' && task.status !== 'cancelled' && !timeDecidesDay(task);
 
 export const missable = (c: Pick<ReminderCandidate, 'kind'>) =>
-  c.kind !== 'test' && !isRitual(c.kind);
+  c.kind !== 'test' && !isNudge(c.kind);
 
 export interface DelivererDeps {
   repo: Repo;

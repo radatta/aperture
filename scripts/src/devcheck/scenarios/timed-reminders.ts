@@ -70,6 +70,19 @@ export function pushKeys(): DevSubscribePushInput['keys'] {
     auth: randomBytes(16).toString('base64url'),
   };
 }
+// Every nudge the poller sends on its own clock: the rituals' and Fuel's.
+const NUDGES_OFF = {
+  nudgeMorning: false,
+  nudgeNight: false,
+  nudgeFuelLog: false,
+  nudgeFuelProtein: false,
+};
+const NUDGES_ON = {
+  nudgeMorning: true,
+  nudgeNight: true,
+  nudgeFuelLog: true,
+  nudgeFuelProtein: true,
+};
 // Keys of the right shape that are no P-256 point: the poller drops the device without a request.
 const UNUSABLE_KEYS = { p256dh: 'devcheck-not-a-point', auth: 'devcheck-not-a-secret' };
 
@@ -1023,10 +1036,11 @@ export const timedReminders: Scenario = {
           ctx.log(`removing the harness's own live device ${d.label}`);
           await ctx.api.writes.removeHarnessStray(d.id, d.label);
         }
-        // The nudges off for the chain: one falling inside it (08:30, 21:30 LA) would be another notification
-        // on its devices, and the retry chain reads N's error alone. Cleanup turns them back on regardless.
+        // The nudges off for the chain: one falling inside it (the rituals at 08:30 and 21:30 LA, Fuel's at 19:00
+        // and 20:30 if a crashed fuel run left a live target) would be another notification on its devices, and
+        // the retry chain reads N's error alone. Cleanup turns them back on regardless.
         ctx.api.writes.recordReminderToggles();
-        await ctx.api.writes.setReminderSettings({ nudgeMorning: false, nudgeNight: false });
+        await ctx.api.writes.setReminderSettings(NUDGES_OFF);
         deviceC = await ctx.api.writes.subscribeHarnessPush('c', UNUSABLE_KEYS, label(ctx, 'C'));
         await ctx.ui.goto('/settings');
         const send = ctx.page.getByRole('button', { name: 'Send test', exact: true });
@@ -1223,7 +1237,7 @@ export const timedReminders: Scenario = {
         } finally {
           if ((await status(ctx)).devices.some((d) => d.id === deviceN.id))
             await ctx.api.writes.unsubscribePush(deviceN.id);
-          await ctx.api.writes.setReminderSettings({ nudgeMorning: true, nudgeNight: true });
+          await ctx.api.writes.setReminderSettings(NUDGES_ON);
         }
       },
     },

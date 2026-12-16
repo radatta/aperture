@@ -229,6 +229,14 @@ interface DayOut {
   calendar: { reason?: string; window?: unknown };
   flux: { sets: unknown[]; daySummary: string };
   leetcode: unknown[];
+  fuel: {
+    day: string;
+    totals: { cal: number };
+    target: { cal: number } | null;
+    remaining: { cal: number } | null;
+    entries: { name: string; amountText: string; cal: number; confidence: string }[];
+    steps: number | null;
+  };
 }
 
 describe('get_day', () => {
@@ -368,6 +376,46 @@ describe('get_day', () => {
     const out = (await run('get_day', { day: '2026-11-08' })) as DayOut;
     expect(out.dayPlan).toBeNull();
     expect(out.log.count).toBe(0);
+  });
+
+  it('carries the food day: entries with their numbers on a logged day, an empty block on a day with none (T28)', async () => {
+    await backend.setNutritionTargets({
+      effectiveFrom: '2026-01-01',
+      cal: 2000,
+      proteinG: 120,
+      fatG: 60,
+      carbsG: 220,
+    });
+    await backend.logFood({
+      day: '2026-11-05',
+      items: [
+        { name: 'Fixture soup', amountText: '1 bowl', cal: 300, proteinG: 12, fatG: 9, carbsG: 40 },
+      ],
+    });
+    await backend.setFoodDay('2026-11-05', { steps: 5000 });
+    const out = (await run('get_day', { day: '2026-11-05' })) as DayOut;
+    expect(out.fuel).toMatchObject({
+      day: '2026-11-05',
+      totals: { cal: 300 },
+      target: { cal: 2000 },
+      remaining: { cal: 1700 },
+      steps: 5000,
+    });
+    expect(out.fuel.entries).toEqual([
+      expect.objectContaining({
+        name: 'Fixture soup',
+        amountText: '1 bowl',
+        cal: 300,
+        confidence: 'medium',
+      }),
+    ]);
+    const empty = (await run('get_day', { day: '2026-11-03' })) as DayOut;
+    expect(empty.fuel).toMatchObject({
+      day: '2026-11-03',
+      totals: { cal: 0 },
+      entries: [],
+      steps: null,
+    });
   });
 
   it('refuses a bad day with a param error', async () => {

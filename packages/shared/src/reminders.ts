@@ -40,19 +40,29 @@ export const PUSH_UNCONFIGURED_ERROR = "Reminders aren't set up on this stage ye
 export const PUSH_NO_DEVICE_ERROR = 'Turn on reminders on a device first';
 
 export type ReminderSettingKey =
-  'remindTimed' | 'remindDueDay' | 'remindPlanned' | 'nudgeMorning' | 'nudgeNight';
+  | 'remindTimed'
+  | 'remindDueDay'
+  | 'remindPlanned'
+  | 'nudgeMorning'
+  | 'nudgeNight'
+  | 'nudgeFuelLog'
+  | 'nudgeFuelProtein';
 export const REMINDER_SETTINGS_DEFAULTS: Pick<Settings, ReminderSettingKey> = {
   remindTimed: true,
   remindDueDay: true,
   remindPlanned: true,
   nudgeMorning: true,
   nudgeNight: true,
+  nudgeFuelLog: true,
+  nudgeFuelProtein: true,
 };
 
 // timed = a deadline with a clock time, dueDay = a day-only deadline, planned = on a day's plan,
-// test = Settings' Send test, ritualMorning / ritualNight = the day's two ritual nudges (RITUAL_TIMES).
-export type ReminderKind = 'timed' | 'dueDay' | 'planned' | 'test' | RitualKind;
+// test = Settings' Send test, ritualMorning / ritualNight = the day's two ritual nudges (RITUAL_TIMES),
+// fuelLog / fuelProtein = Fuel's two evening nudges (FUEL_NUDGE_TIMES, docs/areas/fuel).
+export type ReminderKind = 'timed' | 'dueDay' | 'planned' | 'test' | RitualKind | FuelNudgeKind;
 export type RitualKind = 'ritualMorning' | 'ritualNight';
+export type FuelNudgeKind = 'fuelLog' | 'fuelProtein';
 
 export const SETTING_OF_KIND: Record<Exclude<ReminderKind, 'test'>, ReminderSettingKey> = {
   timed: 'remindTimed',
@@ -60,6 +70,8 @@ export const SETTING_OF_KIND: Record<Exclude<ReminderKind, 'test'>, ReminderSett
   planned: 'remindPlanned',
   ritualMorning: 'nudgeMorning',
   ritualNight: 'nudgeNight',
+  fuelLog: 'nudgeFuelLog',
+  fuelProtein: 'nudgeFuelProtein',
 };
 
 // The ritual nudges' wall-clock times (user's zone): plan the day, close the day. Constants like
@@ -70,6 +82,24 @@ export const RITUAL_TIMES: Record<RitualKind, string> = {
 };
 export const RITUAL_KINDS = Object.keys(RITUAL_TIMES) as RitualKind[];
 export const isRitual = (kind: ReminderKind): kind is RitualKind => kind in RITUAL_TIMES;
+
+// Fuel's nudges (user's zone): "nothing logged since 14:00" at 19:00, "protein short" at 20:30.
+export const FUEL_NUDGE_TIMES: Record<FuelNudgeKind, string> = {
+  fuelLog: '19:00',
+  fuelProtein: '20:30',
+};
+export const isFuelNudge = (kind: ReminderKind): kind is FuelNudgeKind => kind in FUEL_NUDGE_TIMES;
+// A nudge is about the day, not a task: never batched with reminders, never caught up as a miss, and its
+// tap opens its own page — Home for a ritual (its clock mode is the ritual's), /fuel for Fuel's.
+export const isNudge = (kind: ReminderKind): boolean => isRitual(kind) || isFuelNudge(kind);
+export const nudgePath = (kind: ReminderKind): string | null =>
+  isRitual(kind) ? '/' : isFuelNudge(kind) ? '/fuel' : null;
+// No Fuel nudge between 23:00 and 09:00 (wall clock, user's zone). Fuel's times fall outside it; the guard
+// keeps a later one from waking anyone. The rituals keep their own times (the morning one is 08:30), and a
+// task reminder pings at its time.
+export const NUDGE_QUIET_HOURS = { from: '23:00', to: '09:00' } as const;
+export const inNudgeQuietHours = (hhmm: string): boolean =>
+  hhmm >= NUDGE_QUIET_HOURS.from || hhmm < NUDGE_QUIET_HOURS.to;
 
 // Rows written before the toggles existed read back undefined — on, like the defaults.
 export const reminderEnabled = (
@@ -110,10 +140,26 @@ export function ritualFireAts(
   epoch: DueEpoch,
   dayKeyOf: (at: number) => string,
 ): { kind: RitualKind; day: string; fireAt: number }[] {
+  return nudgeFireAts(RITUAL_TIMES, from, to, epoch, dayKeyOf).map(({ kind, day, fireAt }) => ({
+    kind,
+    day,
+    fireAt,
+  }));
+}
+
+// Any set of daily nudge times, the same way.
+export function nudgeFireAts<K extends string>(
+  times: Record<K, string>,
+  from: number,
+  to: number,
+  epoch: DueEpoch,
+  dayKeyOf: (at: number) => string,
+): { kind: K; day: string; fireAt: number; time: string }[] {
   const days = [...new Set([dayKeyOf(from), dayKeyOf(to)])];
+  const kinds = Object.keys(times) as K[];
   return days
     .flatMap((day) =>
-      RITUAL_KINDS.map((kind) => ({ kind, day, fireAt: epoch(day, RITUAL_TIMES[kind]) })),
+      kinds.map((kind) => ({ kind, day, fireAt: epoch(day, times[kind]), time: times[kind] })),
     )
     .filter((r) => r.fireAt >= from && r.fireAt <= to)
     .sort((a, b) => a.fireAt - b.fireAt);
@@ -123,10 +169,10 @@ export function ritualFireAts(
 export interface ReminderCandidate {
   kind: ReminderKind;
   fireAt: number;
-  taskId: string | null; // null for test and the rituals
+  taskId: string | null; // null for test and the nudges
   title: string;
   dueTime: string | null; // timed only
-  body?: string; // a ritual's count line, set by the poller
+  body?: string; // a nudge's line, set by the poller
 }
 
 // A ritual's count line — counts only, never "missed" (the maintainer, 11-03). `open` and `done` are
@@ -169,6 +215,8 @@ const BODY_OF: Record<ReminderKind, (c: ReminderCandidate) => string> = {
   test: () => 'Reminders reach this device',
   ritualMorning: (c) => c.body ?? '',
   ritualNight: (c) => c.body ?? '',
+  fuelLog: (c) => c.body ?? '',
+  fuelProtein: (c) => c.body ?? '',
 };
 
 // What the notification says. Several candidates in one tick become one notification — what keeps
@@ -236,8 +284,9 @@ function declarative(
 
 // The plaintext a send encrypts. `appUrl` is the stage's origin (config), never stored data. A retry
 // passes the tag its first try went out under, so the push service replaces an undelivered first copy
-// (RFC 8030 §5.4 Topic). A ritual is always alone in its notification and opens Home, whose clock mode
-// is the ritual's (morning at 08:30, night at 21:30 — for a day that starts by 08:30, dayStartHour ≤ 8).
+// (RFC 8030 §5.4 Topic). A nudge is always alone in its notification and opens its page (nudgePath): a
+// ritual opens Home, whose clock mode is the ritual's (morning at 08:30, night at 21:30 — for a day that
+// starts by 08:30, dayStartHour ≤ 8); a Fuel nudge opens /fuel.
 export function reminderPayload(
   cands: readonly ReminderCandidate[],
   appUrl: string,
@@ -245,7 +294,7 @@ export function reminderPayload(
 ): DeclarativePush {
   const { title, body } = reminderCopy(cands);
   const only = cands.length === 1 ? cands[0]! : null;
-  const path = only && isRitual(only.kind) ? '/' : taskPushPath(only?.taskId ?? null, tag);
+  const path = (only && nudgePath(only.kind)) ?? taskPushPath(only?.taskId ?? null, tag);
   return declarative(title, body, path, tag, appUrl);
 }
 

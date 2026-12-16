@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, afterAll, beforeEach, vi } from 'vitest';
 import {
+  addDays,
   API_METHODS,
   CAPTURE_DAILY_CAP,
   CAPTURE_SAY,
@@ -7,6 +8,8 @@ import {
   PLACE_READ_DAILY_CAP,
   PLACE_READ_TEXT,
   placeReadUnknownText,
+  STEPS_DAILY_CAP,
+  STEPS_TEXT,
 } from '@aperture/shared';
 import type { DocClient } from './ddb/DocClient';
 
@@ -54,6 +57,9 @@ import { liveWrites } from './ddb/writes';
 import { PlaceTokenStore } from './ddb/placeTokens';
 import { ScopedTokenStore } from './ddb/scopedTokens';
 import { BackendClient } from './backend';
+import { DynamoFuelStore } from './ddb/fuelStore';
+import { CasBusyError } from './ddb/casRetry';
+import { CaptureBusyError } from './auth/scopedToken';
 import { hashPlaceToken } from './auth/placeToken';
 import { pk, placeTokenPk, PLACE_TOKEN_SK, sk } from './ddb/keys';
 
@@ -935,6 +941,186 @@ describe('handler capture route', () => {
     const retry = await post(bearer(token), { text: 'x | ~5' });
     expect(retry.statusCode).toBe(200);
     expect(JSON.parse(retry.body)).toMatchObject({ duplicate: false });
+  });
+});
+
+// The steps Shortcut: POST /api/steps with a health token (docs/areas/fuel/steps-shortcut.md) — T23.
+describe('handler steps route', () => {
+  const ORIGIN = { 'x-aperture-origin-secret': 's3cr3t' };
+  let doc: InMemoryDoc;
+  let backend: BackendClient;
+  let logs: string[];
+
+  beforeEach(() => {
+    process.env.ORIGIN_SECRET = 's3cr3t';
+    doc = new InMemoryDoc();
+    h.doc = doc;
+    backend = new BackendClient(new Repo(doc, liveWrites(doc), 'u1'), {
+      userId: 'u1',
+      scopedTokens: new ScopedTokenStore(doc, liveWrites(doc)),
+    });
+    logs = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => void logs.push(String(line)));
+  });
+  afterEach(() => {
+    delete process.env.ORIGIN_SECRET;
+    vi.restoreAllMocks();
+  });
+
+  const post = (
+    headers: Record<string, string | undefined>,
+    body: unknown,
+    opts: { method?: string; path?: string } = {},
+  ) => {
+    const path = opts.path ?? '/api/steps';
+    return handler({
+      rawPath: path,
+      requestContext: { http: { method: opts.method ?? 'POST', path } },
+      headers: { ...ORIGIN, ...headers },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    });
+  };
+  const bearer = (token: string) => ({ 'x-aperture-authorization': `Bearer ${token}` });
+  const mint = async () => (await backend.mintScopedToken('health', 'iPhone')).token;
+  const today = () => dayKey(Date.now(), 0); // the test runs in UTC-ish; the window spans a week either way
+  const text = (res: { body: string }) => (JSON.parse(res.body) as { text: string }).text;
+  const stored = async (day: string) => (await backend.getFuelDay({ day })).steps.count;
+  const used = async () => (await backend.listScopedTokens('health'))[0]!.usedToday;
+
+  it('200: a post sets the day; a lower one keeps the higher; a numeric string counts', async () => {
+    const token = await mint();
+    expect(token.startsWith('aph_')).toBe(true);
+    const day = today();
+    const first = await post(bearer(token), { date: day, steps: 5000 });
+    expect(first.statusCode).toBe(200);
+    expect(JSON.parse(first.body)).toEqual({
+      date: day,
+      steps: 5000,
+      text: `Steps for ${day}: 5,000.`,
+    });
+    const lower = await post(bearer(token), { date: day, steps: 3000 });
+    expect(JSON.parse(lower.body)).toMatchObject({ steps: 5000 });
+    expect(await stored(day)).toBe(5000);
+    await post(bearer(token), { date: day, steps: '7200' });
+    expect(await stored(day)).toBe(7200);
+    expect(await used()).toBe(3);
+  });
+
+  it('401s no token, a capture token and an unknown one; a health token opens nothing else', async () => {
+    const capture = (await backend.mintScopedToken('capture', 'iPhone')).token;
+    const health = await mint();
+    for (const headers of [
+      {},
+      bearer(capture),
+      bearer(`aph_${'A'.repeat(43)}`),
+      bearer('aph_short'),
+    ]) {
+      const res = await post(headers, { date: today(), steps: 10 });
+      expect(res.statusCode).toBe(401);
+      expect(text(res)).toBe(STEPS_TEXT.unauthorized);
+    }
+    expect(await stored(today())).toBeNull();
+    const cap = await post(bearer(health), { text: 'x' }, { path: '/api/capture' });
+    expect(cap.statusCode).toBe(401);
+    const rpc = await handler({
+      rawPath: '/api/getFuelDay',
+      requestContext: { http: { method: 'POST', path: '/api/getFuelDay' } },
+      headers: { ...ORIGIN, ...bearer(health) },
+      body: JSON.stringify({ args: [] }),
+    });
+    expect(rpc.statusCode).toBe(401);
+  });
+
+  it('405s a GET, 413s a big body, 422s a bad path or body — never 404, never counted, always a text', async () => {
+    const token = await mint();
+    const get = await post(bearer(token), null, { method: 'GET' });
+    expect(get.statusCode).toBe(405);
+    expect(get.headers.allow).toBe('POST');
+    expect(text(get)).toBe(STEPS_TEXT.method);
+    const big = await post(bearer(token), { date: today(), steps: 1, pad: 'x'.repeat(2000) });
+    expect(big.statusCode).toBe(413);
+    for (const [body, path] of [
+      [{ date: today(), steps: 1 }, '/api/steps/x'],
+      ['{not json', '/api/steps'],
+      [[1], '/api/steps'],
+      [{ date: '12/02/2026', steps: 1 }, '/api/steps'],
+      [{ date: today(), steps: -5 }, '/api/steps'],
+      [{ date: today(), steps: '12k' }, '/api/steps'],
+      [{ date: today() }, '/api/steps'],
+      [{ date: '2020-01-01', steps: 1 }, '/api/steps'],
+      [{ date: addDays(today(), 3), steps: 1 }, '/api/steps'], // past the window's far edge: a future day
+    ] as const) {
+      const res = await post(bearer(token), body, { path });
+      expect(res.statusCode).toBe(422);
+      expect(text(res)).toBeTruthy();
+    }
+    expect(await used()).toBe(0);
+  });
+
+  it(`429s past ${STEPS_DAILY_CAP} posts a day, saving nothing`, async () => {
+    const token = await mint();
+    const store = new ScopedTokenStore(doc, liveWrites(doc));
+    const [info] = await backend.listScopedTokens('health');
+    const row = (await store.row('u1', info!.id))!;
+    await store.replaceRow('u1', row, {
+      ...row,
+      usesDay: dayKey(Date.now(), 0),
+      uses: STEPS_DAILY_CAP,
+      updatedAt: row.updatedAt + 1,
+    });
+    const res = await post(bearer(token), { date: today(), steps: 10 });
+    expect(res.statusCode).toBe(429);
+    expect(JSON.parse(res.body)).toEqual({
+      error: 'Daily steps cap reached',
+      text: STEPS_TEXT.cap,
+    });
+    expect(await stored(today())).toBeNull();
+  });
+
+  it('a post reads the settings, never writes them: no settings row is created by a token', async () => {
+    const token = await mint();
+    const repo = new Repo(doc, liveWrites(doc), 'u1');
+    expect(await repo.getSettingsRow()).toBeNull();
+    expect((await post(bearer(token), { date: today(), steps: 10 })).statusCode).toBe(200);
+    expect(await repo.getSettingsRow()).toBeNull();
+  });
+
+  it('409s a steps row or token counter that kept changing under the write: nothing saved, a text that says so', async () => {
+    const token = await mint();
+    // The steps row's own busy, then the token counter's (capture's error, a CasBusyError too).
+    for (const err of [new CasBusyError(), new CaptureBusyError()]) {
+      vi.spyOn(DynamoFuelStore.prototype, 'raiseSteps').mockRejectedValueOnce(err);
+      const res = await post(bearer(token), { date: today(), steps: 10 });
+      expect(res.statusCode).toBe(409);
+      expect(JSON.parse(res.body)).toEqual({ error: 'Steps busy', text: STEPS_TEXT.busy });
+    }
+    expect(await stored(today())).toBeNull();
+  });
+
+  it('logs the outcome only — never the date, the count or the token', async () => {
+    const token = await mint();
+    await post(bearer(token), { date: today(), steps: 98765 });
+    await post(bearer(`aph_${'B'.repeat(43)}`), { date: today(), steps: 98765 });
+    const all = logs.join('\n');
+    for (const leak of ['98765', today(), token, token.slice(4)]) expect(all).not.toContain(leak);
+    const lines = logs
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => l.event === 'steps');
+    expect(lines.map((l) => [l.ok, l.reason])).toEqual([
+      [true, 'ok'],
+      [false, 'unknown'],
+    ]);
+  });
+
+  it('a 500 still answers a text, and logs only the error name', async () => {
+    const token = await mint();
+    vi.spyOn(BackendClient.prototype, 'stepsForToken').mockRejectedValueOnce(
+      new Error('secret detail'),
+    );
+    const res = await post(bearer(token), { date: today(), steps: 10 });
+    expect(res.statusCode).toBe(500);
+    expect(JSON.parse(res.body)).toEqual({ error: 'Internal error', text: STEPS_TEXT.error });
+    expect(logs.join('\n')).not.toContain('secret detail');
   });
 });
 

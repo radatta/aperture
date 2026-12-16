@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createStubClient } from '../../data/stubClient';
-import { renderApp, timersAdopted } from '../../test/utils';
+import { renderApp, renderWithProviders, timersAdopted } from '../../test/utils';
+import { FuelCard } from './FuelCard';
 import { realWait } from '../../test/realWait';
 
 beforeEach(() => globalThis.localStorage?.clear());
@@ -142,5 +143,84 @@ describe('the LeetCode morning line', () => {
     await morning(api);
     const line = await screen.findByText('LeetCode · couldn’t load today’s plan');
     expect(line.closest('a')?.getAttribute('href')).toBe('/recruiting');
+  });
+});
+
+describe('the Fuel card (T35)', () => {
+  it('day and night: a card with cal and protein against target, linking to /fuel', async () => {
+    const user = userEvent.setup();
+    const api = createStubClient({ seed: true, storageKey: `fuel-home-${Math.random()}` });
+    await api.logFood({
+      items: [{ name: 'Fixture lunch', cal: 600, proteinG: 40, fatG: 20, carbsG: 60 }],
+    });
+    const { router } = renderApp({ api });
+    await timersAdopted();
+    for (const mode of ['Daytime', 'Night']) {
+      await user.click(screen.getByRole('button', { name: mode }));
+      await screen.findByText('600 / 2,000 cal');
+      expect(screen.getByText(/40 \/ 120 g protein/)).toBeTruthy();
+      expect(screen.getByText('1,400 cal to go')).toBeTruthy();
+    }
+    await user.click(screen.getByRole('link', { name: 'Log food' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/fuel'));
+    // /fuel is a lazy chunk: let it land inside this test, or it resolves outside act() in the next file.
+    await screen.findByRole('heading', { name: 'Fuel · Today' });
+  });
+
+  it('morning: one line, not a card — the day’s targets and the days since Flux', async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await timersAdopted();
+    await user.click(screen.getByRole('button', { name: 'Morning' }));
+    const line = await screen.findByText(/^Fuel · 2,000 cal, 120 g protein today/);
+    expect(line.textContent).toMatch(/no Flux in 60 days|since Flux|Flux today/);
+    expect(screen.queryByText('Fuel', { selector: 'span.uppercase' })).toBeNull();
+  });
+});
+
+describe('the Fuel card: the states a seeded run never shows', () => {
+  const card = async (patch: Record<string, unknown>, mode: 'day' | 'morning' = 'day') => {
+    const api = createStubClient({ seed: false, storageKey: `fuel-card-${Math.random()}` });
+    const real = await api.getFuelDay();
+    vi.spyOn(api, 'getFuelDay').mockResolvedValue({ ...real, ...patch });
+    renderWithProviders(<FuelCard today={real.day} mode={mode} />, { api });
+    return real;
+  };
+
+  it('a fresh account (no targets): plain totals, no to-go line, no “/ target”', async () => {
+    await card({});
+    await screen.findByText('0 cal');
+    expect(screen.getByText(/^0 g protein · no Flux in 60 days$/)).toBeTruthy();
+    expect(screen.queryByText(/to go|over/)).toBeNull();
+  });
+
+  it('steps with and without a target, Flux today and N days since', async () => {
+    await card({ steps: { count: 4200, target: 8000, updatedAt: 1 }, daysSinceFlux: 0 });
+    await screen.findByText(/4,200 \/ 8,000 steps · Flux today/);
+  });
+
+  it('days since Flux, and steps with no target', async () => {
+    await card({ steps: { count: 900, target: null, updatedAt: 1 }, daysSinceFlux: 3 });
+    await screen.findByText(/900 steps · 3d since Flux/);
+  });
+
+  it('over target reads “+N over” in the danger tone, never a negative', async () => {
+    const target = {
+      cal: 2000,
+      proteinG: 100,
+      fatG: 60,
+      carbsG: 250,
+      steps: null,
+      effectiveFrom: '2026-01-01',
+    };
+    await card({
+      target,
+      totals: { cal: 2300, proteinG: 90, fatG: 80, carbsG: 300 },
+      remaining: { cal: -300, proteinG: 10, fatG: -20, carbsG: -50 },
+    });
+    const over = await screen.findByText('+300 over');
+    expect(over.className).toMatch(/danger/);
+    expect(screen.getByText('2,300 / 2,000 cal')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/-300/);
   });
 });

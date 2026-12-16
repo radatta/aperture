@@ -1,0 +1,158 @@
+import { describe, expect, it } from 'vitest';
+import { chunkFuelImport, normConfidence, parseFuelImport, stableId } from './import';
+import { fuelLibraryFixtureMd, fuelSeedFixture, FX_ALLERGEN } from './fixtures';
+import { isUlid } from '../ulid';
+import { summarizeDay } from './calc';
+import type { FoodEntry, NutritionTargets } from './types';
+
+describe('fuel import', () => {
+  it('a seed maps days, flags, usuals and targets (with a backfill version before setOn)', () => {
+    const p = parseFuelImport(JSON.stringify(fuelSeedFixture('2026-01-05')));
+    expect(p.kind).toBe('seed');
+    expect(p.entries).toHaveLength(14);
+    expect(p.entries[0]).toMatchObject({
+      day: '2026-01-05',
+      name: 'Sample toast',
+      amountText: '2 slices',
+      cal: 400,
+      proteinG: 10,
+      fatG: 10,
+      carbsG: 60,
+      fractionEaten: 1,
+    });
+    expect(p.days).toEqual([
+      { day: '2026-01-06', partial: true, note: 'Only one meal was logged.' },
+    ]);
+    expect(p.foods.map((f) => [f.name, f.basis, f.isUsual, f.usualOrder, f.defaultAmount])).toEqual(
+      [
+        ['Sample protein shake', 'per_serving', true, 1, null],
+        ['Sample yogurt', 'per_100g', true, 2, 150],
+      ],
+    );
+    expect(p.targets.map((t) => [t.effectiveFrom, t.cal])).toEqual([
+      ['2026-01-05', 2000],
+      ['2026-01-07', 2000],
+    ]);
+    expect(p.counts.weightsSkipped).toBe(0);
+  });
+
+  it('the seed reads back as the cases it was built for', () => {
+    const p = parseFuelImport(JSON.stringify(fuelSeedFixture('2026-01-05')));
+    const targets = p.targets.map((t) => ({
+      ...t,
+      userId: 'u',
+      createdAt: 0,
+      updatedAt: 0,
+      deletedAt: null,
+      steps: null,
+      note: '',
+    })) as NutritionTargets[];
+    const sum = (day: string) =>
+      summarizeDay(
+        day,
+        p.entries
+          .filter((e) => e.day === day)
+          .map((e) => ({ ...e, deletedAt: null }) as unknown as FoodEntry),
+        p.days.find((d) => d.day === day) ?? null,
+        targets,
+      );
+    expect([sum('2026-01-05').totals.cal, sum('2026-01-05').status]).toEqual([1200, 'under']);
+    expect(sum('2026-01-06').status).toBe('partial');
+    expect(sum('2026-01-07')).toMatchObject({
+      status: 'partial',
+      partial: { flag: null, auto: true },
+    });
+    expect([
+      sum('2026-01-08').totals.cal,
+      sum('2026-01-08').totals.proteinG,
+      sum('2026-01-08').status,
+    ]).toEqual([2000, 110, 'hit']);
+    expect(sum('2026-01-09').status).toBe('close');
+  });
+
+  it('entry ids are stable across runs, count repeats within a day, and ignore file position', () => {
+    const a = parseFuelImport(JSON.stringify(fuelSeedFixture()));
+    const b = parseFuelImport(JSON.stringify(fuelSeedFixture()));
+    expect(a.entries.map((e) => e.id)).toEqual(b.entries.map((e) => e.id));
+    const d3 = a.entries.filter((e) => e.day === '2026-01-08');
+    const shakes = d3.filter((e) => e.name === 'Sample shake');
+    expect(new Set(shakes.map((e) => e.id)).size).toBe(2);
+    expect(a.entries.every((e) => isUlid(e.id))).toBe(true);
+    // A row inserted earlier in the day keeps every other id.
+    const seed = fuelSeedFixture();
+    seed.days['2026-01-08']!.entries.unshift({
+      name: 'Inserted',
+      amount: '1',
+      cal: 1,
+      p: 0,
+      f: 0,
+      c: 0,
+    });
+    const c = parseFuelImport(JSON.stringify(seed));
+    expect(
+      c.entries
+        .filter((e) => e.name !== 'Inserted')
+        .map((e) => e.id)
+        .sort(),
+    ).toEqual(a.entries.map((e) => e.id).sort());
+    expect(stableId('2026-01-08', 'k')).not.toBe(stableId('2026-01-09', 'k'));
+  });
+
+  it('a library markdown file maps both row shapes; a missing macro is skipped, never zeroed', () => {
+    const p = parseFuelImport(fuelLibraryFixtureMd());
+    expect(p.kind).toBe('library');
+    expect(p.foods).toHaveLength(2);
+    expect(p.foods[0]).toMatchObject({
+      brand: 'Fixture Grill',
+      place: 'Fixture Grill',
+      kind: 'restaurant',
+      servingUnit: 'g',
+      confidence: 'high',
+      allergens: [FX_ALLERGEN],
+    });
+    expect(p.foods[1]).toMatchObject({
+      brand: 'Fixture Drinks',
+      place: null,
+      servingUnit: 'ml',
+      confidence: 'low',
+      allergens: null,
+    });
+    expect(p.skipped).toEqual([
+      { row: 'row 3 (Sample mystery side)', reason: 'a macro is missing' },
+    ]);
+    expect(p.counts.servingUnitAssumed).toBe(1);
+    expect(p.tags).toEqual([FX_ALLERGEN]);
+    expect(
+      parseFuelImport(
+        JSON.stringify({
+          foods: JSON.parse(fuelLibraryFixtureMd().split('```json')[1]!.split('```')[0]!),
+        }),
+      ).foods,
+    ).toHaveLength(2);
+  });
+
+  it('confidence goes by its leading word', () => {
+    expect(
+      ['high for macros', 'Medium', 'none', 'low as a stand-in', undefined].map(normConfidence),
+    ).toEqual(['high', 'medium', 'low', 'low', 'low']);
+  });
+
+  it('refuses a file that is not Fuel', () => {
+    expect(() => parseFuelImport('hello')).toThrow('No JSON found');
+    expect(() => parseFuelImport('{"x":1}')).toThrow('Not a Fuel file');
+  });
+
+  it('chunks foods first, then targets, days and entries, at most n rows each', () => {
+    const p = parseFuelImport(JSON.stringify(fuelSeedFixture()));
+    const chunks = chunkFuelImport(p, 5);
+    expect(chunks[0]!.foods).toHaveLength(2);
+    expect(chunks.slice(1).flatMap((c) => c.entries ?? [])).toHaveLength(14);
+    for (const c of chunks)
+      expect(
+        (c.foods?.length ?? 0) +
+          (c.entries?.length ?? 0) +
+          (c.days?.length ?? 0) +
+          (c.targets?.length ?? 0),
+      ).toBeLessThanOrEqual(5);
+  });
+});

@@ -117,12 +117,16 @@ describe('createMcpClient', () => {
       'getAttachmentDownloadUrl',
       'getCalibration',
       'getDay',
+      'getFuelDay',
+      'getNutritionProfile',
       'getProblem',
       'getSitting',
+      'getTargets',
       'leetcodeToday',
       'listAttachments',
       'listBacklog',
       'listCategories',
+      'listFuelDays',
       'listLog',
       'listMocks',
       'listPlaceTasks',
@@ -133,8 +137,11 @@ describe('createMcpClient', () => {
       'listStories',
       'listTasks',
       'listTasksCompact',
+      'listUsuals',
       'liveSitting',
+      'parseFood',
       'parseTask',
+      'searchFoods',
       'searchLog',
       'searchTasks',
       'toolSchemas',
@@ -150,19 +157,25 @@ describe('createMcpClient', () => {
       'deleteAttachment',
       'deleteAttempt',
       'deleteAttemptUnknown',
+      'deleteFoodEntry',
       'deleteTask',
       'importCatalog',
       'logAttempt',
+      'logFood',
       'logMock',
       'markPeeked',
       'markPeekedUnknown',
       'pulse',
       'pulseRefused',
+      'refusal',
       'setCauseTag',
       'setCauseTagUnknown',
       'setClaudeNotes',
       'setClaudeNotesRefused',
       'setFocusPattern',
+      'setFoodDay',
+      'setNutritionProfile',
+      'setTargets',
       'setVoid',
       'setVoidRefused',
       'splitTask',
@@ -170,7 +183,9 @@ describe('createMcpClient', () => {
       'stopSeriesUnknown',
       'swapSlot',
       'updateCategory',
+      'updateFoodEntry',
       'updateTask',
+      'upsertFood',
     ]);
   });
 
@@ -325,6 +340,26 @@ describe('createMcpClient', () => {
       client(none, ledger).writes.logMock({ id: 'NOT-MINE', scores: { code: 2, solve: 2 } }),
     ).rejects.toThrow(/never recorded/);
     expect(sentTools(none)).toEqual([]);
+  });
+
+  it('a Fuel refusal resolves its intent; a call the server took anyway has its entries ledgered', async () => {
+    const ledger = memLedger();
+    const refused = await client(
+      server({ log_food: result('unit must be one of g, ml, serving, piece', true) }),
+      ledger,
+    ).writes.refusal('log_food', { items: [] });
+    expect(refused.isError).toBe(true);
+    expect(ledger.entries.map((e) => e.op)).toEqual(['intent', 'refused']);
+    const day = { day: '2026-01-05' };
+    await client(server({ set_food_day: json({ day, created: ['E9'] }) }), ledger).writes.refusal(
+      'set_food_day',
+      { day: '2026-01-05', steps: -1 },
+      { day: '2026-01-05' },
+    );
+    expect(ledger.entries.filter((e) => e.op === 'created').map((e) => e.id)).toEqual([
+      'fuel-meta:r1:2026-01-05',
+      'fuel-entry:2026-01-05:E9',
+    ]);
   });
 
   it('set_focus_pattern refused at the param check resolves the record it made', async () => {

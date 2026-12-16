@@ -1,6 +1,6 @@
 import {
   dayKeyInZone,
-  isRitual,
+  isNudge,
   planFireAt,
   PUSH_DAILY_GUARD,
   REMINDER_SETTINGS_DEFAULTS,
@@ -29,6 +29,7 @@ import type { Writes } from '../ddb/writes';
 import type { PushGateway, PushReadiness } from './gateway';
 import { Deliverer, guardMessage, MISS_KEEP_MS, missable, plannable } from './deliver';
 import { ritualSource } from './rituals';
+import { fuelNudgeSource } from './fuelNudges';
 
 // One poller tick (reminders.md → D2–D4, D10): every minute, for each user in the push registry, find what
 // fires in the last REMINDER_WINDOW_MS, drop what already went, and send the rest as ONE notification
@@ -66,6 +67,9 @@ type ReminderSettings = Partial<Pick<Settings, ReminderSettingKey>>;
 export interface FoundCandidate extends ReminderCandidate {
   key: string;
   testId?: string;
+  // Decided with nothing to say (a Fuel nudge): its dedup row is written so later ticks in the window
+  // don't decide again, and nothing is sent.
+  skip?: boolean;
 }
 export interface SourceContext {
   repo: Repo;
@@ -78,6 +82,7 @@ export interface SourceContext {
   sent(fireAt: number, key: string): boolean; // its dedup row was there when the tick began
   // The earliest fire time a kind may still ping for: the user's reminders on, and that kind's toggle on.
   notBefore(kind: Exclude<ReminderKind, 'test'>): number;
+  log(line: string): void;
 }
 // D10: the rituals are one more source (rituals.ts) — no change to dedup, guard, send or health.
 export type CandidateSource = (ctx: SourceContext) => Promise<FoundCandidate[]>;
@@ -182,6 +187,7 @@ export const DEFAULT_SOURCES: readonly CandidateSource[] = [
   planSource,
   testSource,
   ritualSource,
+  fuelNudgeSource,
 ];
 
 // One ping per (fire time, key): a task due today (day-only) and planned today fire at the same 09:00 —
@@ -283,7 +289,7 @@ export async function runPushTick(
     const sent = (fireAt: number, key: string) => went.has(`${fireAt}#${key}`);
     const find = async (from: number, to: number, catchUp: boolean) => {
       const rows = await repo.remindRowsInWindow(from, to);
-      const ctx = { repo, rows, settings, now, from, to, catchUp, notBefore, sent };
+      const ctx = { repo, rows, settings, now, from, to, catchUp, notBefore, sent, log };
       return dueWins((await Promise.all(sources.map((s) => s(ctx)))).flat());
     };
     const found = await find(now - REMINDER_WINDOW_MS, now, false);
@@ -291,7 +297,8 @@ export async function runPushTick(
     // Dedup before anything leaves: a row that already exists means it went (or is going) once.
     const fresh: FoundCandidate[] = [];
     for (const c of found)
-      if (await repo.putPushSentIf({ fireAt: c.fireAt, key: c.key, sentAt: now })) fresh.push(c);
+      if ((await repo.putPushSentIf({ fireAt: c.fireAt, key: c.key, sentAt: now })) && !c.skip)
+        fresh.push(c);
     const send = new Deliverer(
       {
         repo,
@@ -309,14 +316,16 @@ export async function runPushTick(
     // later in this tick can't leave them deduped but never caught up. Only the one being queued can be: a
     // kill or a throw between its dedup write and its misses (one per device).
     if (gapFrom !== null && gapFrom < now - REMINDER_WINDOW_MS)
-      for (const c of (await find(gapFrom, now - REMINDER_WINDOW_MS - 1, true)).filter(missable))
+      for (const c of (await find(gapFrom, now - REMINDER_WINDOW_MS - 1, true)).filter(
+        (c) => missable(c) && !c.skip,
+      ))
         if (await repo.putPushSentIf({ fireAt: c.fireAt, key: c.key, sentAt: now }))
           await send.queueMisses(send.subIds(), [c], now);
     const guard = () => takeGuard(repo, now);
-    // The reminders as one notification; each ritual as its own (its tap opens Home, not a task).
+    // The reminders as one notification; each nudge as its own (its tap opens its page, not a task).
     const batches = [
-      fresh.filter((c) => !isRitual(c.kind)),
-      ...fresh.filter((c) => isRitual(c.kind)).map((c) => [c]),
+      fresh.filter((c) => !isNudge(c.kind)),
+      ...fresh.filter((c) => isNudge(c.kind)).map((c) => [c]),
     ].filter((b) => b.length > 0);
     for (const batch of batches) {
       if (!(await guard())) {

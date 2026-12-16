@@ -95,6 +95,28 @@ import type {
   SetFinanceBucketInput,
   UpsertFinanceRuleInput,
 } from './finance';
+import type {
+  Food,
+  FoodDay,
+  FoodDayPatch,
+  FoodEntry,
+  FoodEntryPatch,
+  FoodInput,
+  FoodSearch,
+  FuelDayView,
+  FuelDaySummary,
+  FuelImportChunk,
+  FuelImportResult,
+  FuelWarning,
+  FuelWriteResult,
+  LogFoodInput,
+  NutritionProfile,
+  NutritionTargets,
+  ParseFoodResult,
+  ProfileInput,
+  StepsDay,
+  TargetsInput,
+} from './fuel/types';
 
 export interface CreateTaskInput {
   title: string;
@@ -335,6 +357,13 @@ export interface ExportBundle {
   financeTransactions: FinanceTransaction[];
   financeRules: FinanceRule[];
   gcalSyncStates: GcalSyncState[]; // calendar two-way sync cursors (no credentials — those stay in SSM)
+  // Fuel (docs/areas/fuel): the library, entries, day rows, steps, target versions and the profile. Live rows only.
+  foods: Food[];
+  foodEntries: FoodEntry[];
+  foodDays: FoodDay[];
+  stepsDays: StepsDay[];
+  nutritionTargets: NutritionTargets[];
+  nutritionProfile: NutritionProfile | null;
   settings: Settings; // always materialised — never the stub's nullable storage state
 }
 
@@ -362,6 +391,8 @@ export const SETTINGS_PATCH_KEYS = [
   'remindPlanned',
   'nudgeMorning',
   'nudgeNight',
+  'nudgeFuelLog',
+  'nudgeFuelProtein',
   'coachAiPick',
   'coachPlanMode',
 ] as const satisfies readonly (keyof Settings)[];
@@ -802,6 +833,34 @@ export interface ApiClient {
   // refresh=false: sync what Plaid already has. refresh=true: ask the bank for new data first (cooldown
   // FINANCE_REFRESH_COOLDOWN_MS; a refused request returns accepted:false + when to retry).
   requestFinanceSync(input: { refresh: boolean }): Promise<RequestFinanceSyncResult>;
+
+  // Fuel (docs/areas/fuel, packages/shared/src/fuel/engine.ts holds every rule, once). A day is derived from
+  // its entries; each entry keeps its own macro snapshot. Entry writes take (day, id): the key needs the day.
+  // Writes answer the day after the write, the ids made, and warnings (allergen, duplicate) — never a refusal
+  // for an allergen.
+  getFuelDay(input?: { day?: string; stats?: boolean }): Promise<FuelDayView>; // day defaults to the app day
+  listFuelDays(range: DateRange): Promise<FuelDaySummary[]>; // days with a row, oldest first, ≤ 92 days
+  logFood(input: LogFoodInput): Promise<FuelWriteResult>; // put-if-absent on each item's id
+  updateFoodEntry(day: string, id: string, patch: FoodEntryPatch): Promise<FuelWriteResult>;
+  deleteFoodEntry(day: string, id: string): Promise<FuelWriteResult>; // soft; a second delete changes nothing
+  setFoodDay(day: string, patch: FoodDayPatch): Promise<FuelWriteResult>; // steps: a number sets, null clears
+  searchFoods(q?: FoodSearch): Promise<Food[]>; // usuals first
+  upsertFood(input: FoodInput): Promise<{ food: Food; created: boolean; warnings: FuelWarning[] }>;
+  deleteFood(id: string): Promise<void>; // soft
+  listUsuals(): Promise<Food[]>;
+  parseFood(text: string): Promise<ParseFoodResult>; // deterministic, never writes
+  getNutritionTargets(
+    day?: string,
+  ): Promise<{ live: NutritionTargets | null; versions: NutritionTargets[] }>;
+  // Append-only: a set adds a version (unset macros carry from the one live at effectiveFrom).
+  setNutritionTargets(
+    input: TargetsInput & { id?: string },
+  ): Promise<{ targets: NutritionTargets; created: boolean }>;
+  deleteNutritionTargets(id: string): Promise<void>; // soft
+  getNutritionProfile(): Promise<NutritionProfile>;
+  setNutritionProfile(input: ProfileInput): Promise<NutritionProfile>;
+  // One chunk of an import (≤ 200 rows; the app chunks with chunkFuelImport). Idempotent on the stable ids.
+  importFuel(chunk: FuelImportChunk): Promise<FuelImportResult>;
 
   // Full data export (JSON) — the user owns their data. A snapshot of every entity.
   exportData(): Promise<ExportBundle>;

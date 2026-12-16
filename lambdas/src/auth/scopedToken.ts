@@ -8,6 +8,7 @@ import {
   SCOPED_TOKEN_PREFIX,
 } from '@aperture/shared';
 import type { TokenScope } from '@aperture/shared';
+import { backoff, CasBusyError } from '../ddb/casRetry';
 import { ConditionFailedError } from '../ddb/DocClient';
 import type { ScopedTokenRow, ScopedTokenStore } from '../ddb/scopedTokens';
 import { bearerOf } from './placeToken';
@@ -17,18 +18,12 @@ import { bearerOf } from './placeToken';
 // server keeps only its SHA-256, as the key of a lookup row that names the user and the token's row. No
 // 'local' fallback: a missing, malformed, unknown or revoked token is 401 on every stage.
 
-// A lost race re-reads and tries again after a full-jitter backoff (25 ms doubling, at most 200 ms a wait —
-// under a second in all): several captures at once through one token all land (F224). Past the last, busy.
+// A lost race re-reads and tries again after a full-jitter backoff (ddb/casRetry — under a second in all):
+// several captures at once through one token all land (F224). Past the last, busy.
 const CAS_ATTEMPTS = 8;
 // After the task is saved, the row's bookkeeping gets a short try: its miss is logged, never the user's, and
 // the Lambda's tail stays well inside its 15 s.
 const CAS_TAIL_ATTEMPTS = 3;
-const CAS_BACKOFF_MS = 25;
-const CAS_BACKOFF_MAX_MS = 200;
-const backoff = (attempt: number) =>
-  new Promise<void>((r) =>
-    setTimeout(r, Math.random() * Math.min(CAS_BACKOFF_MAX_MS, CAS_BACKOFF_MS * 2 ** attempt)),
-  );
 const tokenRe = (scope: TokenScope) =>
   new RegExp(`^${SCOPED_TOKEN_PREFIX[scope]}[A-Za-z0-9_-]{43}$`);
 
@@ -83,7 +78,7 @@ export class CaptureCapError extends Error {
 
 // Every retry of the token row's write lost: nothing this step wrote landed. The route answers 409 with a
 // spoken "say it again" (CAPTURE_SAY.busy), never a generic 500.
-export class CaptureBusyError extends Error {
+export class CaptureBusyError extends CasBusyError {
   readonly code = 'CAPTURE_BUSY';
   constructor(options?: { cause?: unknown }) {
     super('Capture token busy — try again', options);
@@ -158,6 +153,32 @@ export function reserveCapture(
       ? { kind: 'duplicate', taskId: row.lastTaskId }
       : { kind: 'new' };
     return { next, out };
+  });
+}
+
+// A scope's per-token daily cap (steps: STEPS_DAILY_CAP) → 429 at the edge.
+export class TokenCapError extends Error {
+  readonly code = 'TOKEN_CAP';
+  constructor() {
+    super('Daily token cap reached');
+    this.name = 'TokenCapError';
+  }
+}
+
+// Count one request through a token that has no duplicate guard (steps): at the cap it throws
+// (TokenCapError) and writes nothing; a lost race retries like capture's, then CaptureBusyError.
+export function reserveUse(
+  store: ScopedTokenStore,
+  auth: ScopedAuth,
+  now: number,
+  cap: number,
+): Promise<void> {
+  return casRow(store, auth, (row) => {
+    if (usesToday(row, now) >= cap) throw new TokenCapError();
+    return {
+      next: { ...bump(row, now), uses: usesToday(row, now) + 1, lastUsedAt: now },
+      out: undefined,
+    };
   });
 }
 

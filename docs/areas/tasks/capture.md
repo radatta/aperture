@@ -88,13 +88,15 @@ token counts.
 ## 3. Token
 
 A **scoped token** — a single-purpose device credential, the fourth class beside the Cognito JWT, the env
-device/agent tokens and the place token. `scope: 'capture'` is the only one; a later one (an Apple Health
-ingest, a client error beacon) adds a scope, a prefix and its own route — never an RPC method.
+device/agent tokens and the place token. Two scopes: `capture` (`apc_`, this route) and `health` (`aph_`, the
+steps Shortcut's `POST /api/steps`, [fuel](../fuel/index.md) → _Steps_), minted in Settings › Fuel. A token
+answers only its own scope's route. A later one (a client error beacon) adds a scope, a prefix and its own
+route — never an RPC method.
 
 - **Named, several per scope** (at most 5): one for the phone, one for Raycast, revocable separately.
   Minted in Settings › Capture, shown once. Unlike the place token there is no rotate — make a new one,
   revoke the old.
-- **Format:** `apc_` + 32 random bytes, base64url. Anything else is refused before any read (a JWT or a
+- **Format:** the scope's prefix (`apc_`, `aph_`) + 32 random bytes, base64url. Anything else is refused before any read (a JWT or a
   place token sent here costs nothing).
 - **Storage, two rows, neither holding the token:**
   - `stoken#<sha256> / stoken` — the lookup, outside every user partition: `{userId, tokenId, scope}`.

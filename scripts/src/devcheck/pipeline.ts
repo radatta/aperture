@@ -7,6 +7,9 @@ import {
   REMINDER_KEYS,
   coachSlotOf,
   financeRowOf,
+  fuelFoodId,
+  fuelRowOf,
+  fuelTargetsId,
   ledgerKind,
   type ApiClient,
 } from './api';
@@ -29,7 +32,13 @@ import { earlierOrphans, orphanIntents, pendingIds, type Ledger, type LedgerEntr
 import { coverageOf } from './matrix';
 import type { McpClient } from './mcp';
 import { mcpToken, type McpSession } from './mcp-login';
-import { CREATE_METHODS, idsFromCreateResponse, isCreateRequest, methodOf } from './recorder';
+import {
+  CREATE_METHODS,
+  idsFromCreateResponse,
+  isCreateRequest,
+  metaIdsOfImport,
+  methodOf,
+} from './recorder';
 import type { RunPhases, RunResult, StepResult } from './report';
 import type { PwPage, PwRequest, PwResponse, PwRoute } from './pw-types';
 import {
@@ -50,6 +59,16 @@ import { nearExpiry, type Session } from './token';
 
 // A slow step's own wait is at most ~45 min (sitting-auto-close's idle wait): it starts with at least this long.
 const SLOW_STEP_MCP_MIN_MS = 50 * 60_000;
+
+// The nonce a run's names carry (Ctx.nonce): the run id's last 10 letters and digits.
+const runNonce = (runId: string) => runId.replace(/[^a-z0-9]/gi, '').slice(-10);
+// The most a food search answers (shared FUEL_LIMITS.searchLimit).
+const FOOD_PAGE = 50;
+// The library's food ids, or undefined when they fill a search page (a food past it can't be seen).
+async function fuelFoodIds(api: ApiClient): Promise<Set<string> | undefined> {
+  const page = await api.reads.searchFoods('', FOOD_PAGE);
+  return page.length < FOOD_PAGE ? new Set(page.map((f) => f.id)) : undefined;
+}
 
 export interface BrowserSession {
   page: PwPage;
@@ -243,6 +262,8 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
   let placeBaseline: Set<string> | undefined; // and its place ids
   let categoryBaseline: Set<string> | undefined; // and its category ids
   let tokenBaseline: Set<string> | undefined; // and its capture tokens' ids
+  let foodBaseline: Set<string> | undefined; // and its Fuel foods' ids (unset when they fill a search page)
+  let targetsBaseline: Set<string> | undefined; // and its Fuel targets versions' ids
   let browser: BrowserSession | undefined;
   let session: Session | undefined;
   let api: ApiClient | undefined;
@@ -303,8 +324,16 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
         method &&
         (CREATE_METHODS as readonly string[]).includes(method) &&
         isCreateRequest(method, req.postData())
-      )
+      ) {
+        // A Settings import's day meta and profile, before it lands: cleanup blanks them by these ids.
+        if (method === 'importFuel')
+          for (const id of metaIdsOfImport(d.runId, req.postData())) {
+            if (runIds.includes(id) || d.ledger.has(id)) continue; // a step may have recorded it already
+            runIds.push(id);
+            d.ledger.append({ run: d.runId, op: 'created', id, via: 'ui:importFuel' });
+          }
         pendingRecords.push(awaitCreate(req, method));
+      }
     });
     // Chromium's console line for a failed load names no URL ("status of 400 ()"): record each one's method, status
     // and URL, in order, so the report can name it. Informational only — the console line is what fails a row.
@@ -375,7 +404,9 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
     baseline = new Set((await api.reads.listTasks()).map((t) => t.id));
     placeBaseline = new Set((await api.reads.listPlaces()).map((p) => p.id));
     categoryBaseline = new Set((await api.reads.listCategories()).map((c) => c.id));
-    tokenBaseline = new Set((await api.reads.listScopedTokens()).map((t) => t.id));
+    tokenBaseline = new Set((await api.reads.listAllScopedTokens()).map((t) => t.id));
+    foodBaseline = await fuelFoodIds(api);
+    targetsBaseline = new Set((await api.reads.getNutritionTargets()).versions.map((t) => t.id));
     // After the sweep (whose writes use the checked app session), before any step: the MCP token is the
     // test user's — WRONG_USER otherwise — before a step can write through it.
     const opened = browser;
@@ -412,7 +443,7 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
       mcp,
       testUser: d.testUser ?? TEST_USER_EMAIL,
       ui,
-      nonce: d.runId.replace(/[^a-z0-9]/gi, '').slice(-10),
+      nonce: runNonce(d.runId),
       dates: datesFor(new Date(d.now())),
       shot,
       createdIds: () => [...runIds],
@@ -739,7 +770,46 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
         return REMINDER_KEYS.some((k) => st[k] === false);
       }
       case 'scopedToken':
-        return (await client.reads.listScopedTokens()).some((t) => t.id === id);
+        return (await client.reads.listAllScopedTokens()).some((t) => t.id === id);
+      // Fuel (api/core.ts FUEL_VIA): an entry while its day lists it live; a food while a search lists it — first
+      // by the nonce every run's food names carry, then the whole first page, and a full page proves nothing (a
+      // food past it would read gone and never be deleted), so it throws; targets while a live version; a day's
+      // meta while any flag, note, hunger or steps is set; the profile while anything is set.
+      case 'fuelEntry': {
+        const { day, id: entry } = fuelRowOf(id);
+        return (await client.reads.getFuelDay(day)).entries.some((e) => e.id === entry);
+      }
+      case 'fuelFood': {
+        const food = fuelRowOf(id).id;
+        const run = d.ledger.read().find((e) => e.id === id && e.op === 'created')?.run;
+        if (run) {
+          // Every run's food names carry its nonce: a search short of a page that lacks the food proves it gone.
+          const mine = await client.reads.searchFoods(runNonce(run), FOOD_PAGE);
+          if (mine.some((f) => f.id === food)) return true;
+          if (mine.length < FOOD_PAGE) return false;
+        }
+        const page = await client.reads.searchFoods('', FOOD_PAGE);
+        if (page.some((f) => f.id === food)) return true;
+        if (page.length >= FOOD_PAGE)
+          throw new Error(
+            `${id}: the library fills a search page, so a missing food proves nothing`,
+          );
+        return false;
+      }
+      case 'fuelTargets':
+        return (await client.reads.getNutritionTargets()).versions.some(
+          (t) => t.id === fuelRowOf(id).id,
+        );
+      case 'fuelMeta': {
+        const v = await client.reads.getFuelDay(fuelRowOf(id).day);
+        return (
+          v.partial.flag !== null || v.note !== '' || v.hunger !== null || v.steps.count !== null
+        );
+      }
+      case 'fuelProfile': {
+        const p = await client.reads.getNutritionProfile();
+        return p.allergens.length > 0 || p.allergenNotes !== '' || p.dietNotes !== '';
+      }
       case 'task':
         return (await client.reads.getTask(id)) !== null;
     }
@@ -817,6 +887,21 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
         return true;
       case 'scopedToken':
         await client.writes.revokeScopedToken(id);
+        return true;
+      case 'fuelEntry':
+        await client.writes.deleteFoodEntry(id);
+        return true;
+      case 'fuelFood':
+        await client.writes.deleteFood(id);
+        return true;
+      case 'fuelTargets':
+        await client.writes.deleteNutritionTargets(id);
+        return true;
+      case 'fuelMeta':
+        await client.writes.clearFuelDay(id);
+        return true;
+      case 'fuelProfile':
+        await client.writes.blankFuelProfile(id);
         return true;
       case 'task':
         return safeDelete(client, id);
@@ -982,13 +1067,29 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
     const cats = (await api.reads.listCategories()).map((c) => c.id).filter((id) => !known.has(id));
     r.unrecorded.push(...cats.filter((id) => !categoryBaseline || categoryBaseline.has(id)));
     if (categoryBaseline) r.appeared.push(...cats.filter((id) => !categoryBaseline!.has(id)));
-    // And capture tokens (Settings › Capture's Make token): one minted by a path the recorder missed would stay
-    // live, opening the capture route, until someone revoked it by hand.
-    const toks = (await api.reads.listScopedTokens())
+    // And scoped tokens, every scope (Settings › Capture's and › Fuel's Make token): one minted by a path the
+    // recorder missed would stay live, opening its route, until someone revoked it by hand.
+    const toks = (await api.reads.listAllScopedTokens())
       .map((t) => t.id)
       .filter((id) => !known.has(id));
     r.unrecorded.push(...toks.filter((id) => !tokenBaseline || tokenBaseline.has(id)));
     if (tokenBaseline) r.appeared.push(...toks.filter((id) => !tokenBaseline!.has(id)));
+    // And Fuel's foods and targets versions (ledgered kind-prefixed): one a browser write made that the recorder
+    // missed would sit in the library or the targets history unseen. Foods only while they fit one search page
+    // (fuelFoodIds). Entries have no account-wide list — a day at a time only — so they get no sweep.
+    const foods = await fuelFoodIds(api);
+    if (foods) {
+      const unknownFoods = [...foods].map(fuelFoodId).filter((id) => !known.has(id));
+      const was = foodBaseline;
+      r.unrecorded.push(...unknownFoods.filter((id) => !was || was.has(fuelRowOf(id).id)));
+      if (was) r.appeared.push(...unknownFoods.filter((id) => !was.has(fuelRowOf(id).id)));
+    }
+    const versions = (await api.reads.getNutritionTargets()).versions
+      .map((t) => fuelTargetsId(t.id))
+      .filter((id) => !known.has(id));
+    const wasT = targetsBaseline;
+    r.unrecorded.push(...versions.filter((id) => !wasT || wasT.has(fuelRowOf(id).id)));
+    if (wasT) r.appeared.push(...versions.filter((id) => !wasT.has(fuelRowOf(id).id)));
     if (r.appeared.length)
       fail('LEFTOVERS', `appeared during the run, not in the ledger: ${r.appeared.join(', ')}`);
     // Sessions aren't ledgered: a timer a run leaves running breaks every later timer scenario (and, on dev,

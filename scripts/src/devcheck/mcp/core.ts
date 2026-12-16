@@ -202,6 +202,8 @@ export interface DevLogPage {
 // What get_day answers — the fields the scenario reads.
 export interface DevDayView {
   day: string;
+  // Fuel's block (lambdas/src/mcp/fuelTools.ts fuelDayOut) — the same shape get_fuel_day answers.
+  fuel: { day: string; totals: { cal: number; proteinG: number }; entries: { id: string }[] };
   today: string;
   window: { start: string; end: string };
   dayPlan: { intent: string | null } | null;

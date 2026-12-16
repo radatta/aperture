@@ -37,6 +37,7 @@ import { VoicePicker } from '../../modules/flux/VoicePicker';
 import { NotificationsSection } from './NotificationsSection';
 import { CaptureTokensSection } from './CaptureTokensSection';
 import { PlacesSection } from './PlacesSection';
+import { FuelSection } from './FuelSection';
 import { extensionRow } from './extensionRow';
 import {
   useConnectGoogle,
@@ -66,6 +67,7 @@ export function SettingsPage() {
       <CaptureTokensSection />
       <CalendarSection />
       <NotificationsSection />
+      <FuelSection />
       <PreferencesSection />
       <FinancesSection />
       <FluxSection />

@@ -1,16 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { PUSH_DAILY_GUARD, PUSH_TITLE_MAX, userDueEpoch } from '@aperture/shared';
+import {
+  FUEL_NUDGE_TIMES,
+  inNudgeQuietHours,
+  PUSH_DAILY_GUARD,
+  PUSH_TITLE_MAX,
+  userDueEpoch,
+} from '@aperture/shared';
 import type { PushSub, Settings, Task, TaskPlan } from '@aperture/shared';
 import { InMemoryDoc, SK_END } from '../ddb/DocClient';
 import type { DocClient } from '../ddb/DocClient';
 import { gsi1, pk, sk } from '../ddb/keys';
 import { entityItem, taskItem } from '../ddb/mapping';
+import { DynamoFuelStore } from '../ddb/fuelStore';
 import { PushRegistry } from '../ddb/pushRegistry';
 import { Repo } from '../ddb/repo';
 import { liveWrites, noopWrites } from '../ddb/writes';
 import { InMemoryPush, noopPush } from './gateway';
 import type { PushTarget } from './gateway';
+import { BackendClient } from '../backend';
 import { ritualSource } from './rituals';
+import { fuelNudgeSource } from './fuelNudges';
 import {
   DEFAULT_SOURCES,
   PSENT_KEEP_MS,
@@ -92,7 +101,7 @@ const sub = (id: string, over: Partial<PushSub> = {}): PushSub => ({
 
 // The ritual nudges (08:30, 21:30) sit in many of these windows; the reminder tests leave them out, and
 // the nudge tests (below) put them back.
-const REMINDER_SOURCES = DEFAULT_SOURCES.filter((s) => s !== ritualSource);
+const REMINDER_SOURCES = DEFAULT_SOURCES.filter((s) => s !== ritualSource && s !== fuelNudgeSource);
 
 function world(doc: DocClient = new InMemoryDoc(), { rituals = false } = {}) {
   const writes = liveWrites(doc);
@@ -1643,6 +1652,209 @@ describe('push dispatch — ritual nudges', () => {
       'Plan your day',
       'Close the day',
     ]);
+  });
+});
+
+// Fuel's nudges (docs/areas/fuel → Nudges) — T26. Rows go in through the engine, as the app writes them.
+describe('push dispatch — Fuel nudges', () => {
+  const LOG_AT = AT(TODAY, '19:00');
+  const PROTEIN_AT = AT(TODAY, '20:30');
+  const fuel = (w: ReturnType<typeof world>, at: number) =>
+    new BackendClient(w.repo(), { userId: U, now: () => at });
+  async function target(w: ReturnType<typeof world>) {
+    await fuel(w, AT(TODAY, '08:00')).setNutritionTargets({
+      effectiveFrom: '2026-01-01',
+      cal: 2000,
+      proteinG: 120,
+      fatG: 60,
+      carbsG: 220,
+    });
+  }
+  const eat = (w: ReturnType<typeof world>, hhmm: string, proteinG: number) =>
+    fuel(w, AT(TODAY, hhmm)).logFood({
+      day: TODAY,
+      items: [
+        {
+          name: 'Fixture meal',
+          cal: 600,
+          proteinG,
+          fatG: 20,
+          carbsG: 60,
+          eatenAt: AT(TODAY, hhmm),
+        },
+      ],
+    });
+
+  it('19:00 with nothing since 2 PM: its own notification beside a reminder, opening /fuel, once', async () => {
+    const w = world(undefined, { rituals: true });
+    await w.device();
+    await target(w);
+    await eat(w, '12:30', 30);
+    await w.repo().putTask(task({ dueDay: TODAY, dueTime: '19:00' }));
+    w.set(LOG_AT);
+    expect((await w.tick()).notifications).toBe(2);
+    w.set(LOG_AT + MIN);
+    await w.tick();
+    expect(w.notes()).toEqual([
+      expect.objectContaining({ tag: 'T1' }),
+      expect.objectContaining({
+        title: 'Log food',
+        body: 'Nothing logged since 2pm',
+        navigate: `${APP}/fuel`,
+        tag: 'fuelLog',
+      }),
+    ]);
+  });
+
+  it('19:00 stays quiet after a meal since 2 PM, and with no target at all', async () => {
+    const w = world(undefined, { rituals: true });
+    await w.device();
+    await target(w);
+    await eat(w, '15:10', 30);
+    w.set(LOG_AT);
+    await w.tick();
+    const w2 = world(undefined, { rituals: true });
+    await w2.device();
+    await eat(w2, '12:00', 30);
+    w2.set(LOG_AT);
+    await w2.tick();
+    expect([...w.notes(), ...w2.notes()]).toEqual([]);
+  });
+
+  it('20:30 says how much protein is left at 30 g short or more; quiet under that, or on a day marked partial', async () => {
+    const short = world(undefined, { rituals: true });
+    await short.device();
+    await target(short);
+    await eat(short, '15:00', 50);
+    short.set(PROTEIN_AT);
+    await short.tick();
+    expect(short.notes()).toEqual([
+      expect.objectContaining({
+        title: 'Protein',
+        body: '70 g protein to go today',
+        navigate: `${APP}/fuel`,
+        tag: 'fuelProtein',
+      }),
+    ]);
+
+    const close = world(undefined, { rituals: true });
+    await close.device();
+    await target(close);
+    await eat(close, '15:00', 91); // 29 g short
+    close.set(PROTEIN_AT);
+    await close.tick();
+
+    const partial = world(undefined, { rituals: true });
+    await partial.device();
+    await target(partial);
+    await eat(partial, '15:00', 10);
+    await fuel(partial, AT(TODAY, '16:00')).setFoodDay(TODAY, { partial: true });
+    partial.set(PROTEIN_AT);
+    await partial.tick();
+
+    const empty = world(undefined, { rituals: true });
+    await empty.device();
+    await target(empty);
+    empty.set(PROTEIN_AT);
+    await empty.tick();
+    expect([...close.notes(), ...partial.notes(), ...empty.notes()]).toEqual([]);
+  });
+
+  it('each toggle silences its own nudge only; never caught up past the window', async () => {
+    const w = world(undefined, { rituals: true });
+    await w.device();
+    await target(w);
+    await eat(w, '12:00', 10);
+    await w.repo().putSettings({ nudgeFuelLog: false } as Settings);
+    w.set(LOG_AT);
+    await w.tick();
+    w.set(PROTEIN_AT);
+    await w.tick();
+    expect(w.notes().map((n) => n.tag)).toEqual(['fuelProtein']);
+
+    const late = world(undefined, { rituals: true });
+    await late.device();
+    await target(late);
+    late.set(LOG_AT - 2 * MIN);
+    await late.tick(); // the poller ran, then stopped
+    late.set(LOG_AT + 45 * MIN);
+    await late.tick();
+    expect(late.notes()).toEqual([]);
+  });
+
+  it('the first tick decides: a quiet 19:00 stays quiet after a later delete, and later ticks read no Fuel rows', async () => {
+    const w = world(undefined, { rituals: true });
+    await w.device();
+    await target(w);
+    const { created } = await eat(w, '15:10', 30);
+    w.set(LOG_AT);
+    await w.tick();
+    await fuel(w, LOG_AT + 10 * MIN).deleteFoodEntry(TODAY, created[0]!);
+    w.set(LOG_AT + 11 * MIN);
+    w.mem.queries.length = 0;
+    await w.tick();
+    expect(w.notes()).toEqual([]);
+    expect(w.mem.queries.some((q) => q.prefix.startsWith('fuel#'))).toBe(false);
+  });
+
+  it('a first target set inside the window does not fire that window’s nudge', async () => {
+    const w = world(undefined, { rituals: true });
+    await w.device();
+    w.set(LOG_AT);
+    await w.tick(); // no target yet: decided quiet
+    await fuel(w, LOG_AT + 5 * MIN).setNutritionTargets({
+      effectiveFrom: '2026-01-01',
+      cal: 2000,
+      proteinG: 120,
+      fatG: 60,
+      carbsG: 220,
+    });
+    w.set(LOG_AT + 6 * MIN);
+    await w.tick();
+    expect(w.notes()).toEqual([]);
+  });
+
+  it('a toggle switched back on after its fire time stays quiet that day (the arm stamp)', async () => {
+    for (const [kind, at] of [
+      ['nudgeFuelLog', LOG_AT],
+      ['nudgeFuelProtein', PROTEIN_AT],
+    ] as const) {
+      const w = world(undefined, { rituals: true });
+      await w.device();
+      await target(w);
+      await eat(w, '12:00', 10);
+      await w.repo().putPushArm({ [kind]: at + 5 * MIN, updatedAt: 1 });
+      w.set(at + 10 * MIN);
+      await w.tick();
+      expect(w.push.sends).toHaveLength(0);
+    }
+  });
+
+  it('both fire times sit outside the quiet hours, so the source needs no quiet-hours check', () => {
+    for (const hhmm of Object.values(FUEL_NUDGE_TIMES)) expect(inNudgeQuietHours(hhmm)).toBe(false);
+  });
+
+  it('a Fuel read that throws costs only the nudges: the task reminder in the same tick still goes', async () => {
+    const w = world(undefined, { rituals: true });
+    await w.device();
+    await target(w);
+    await w.repo().putTask(task({ dueDay: TODAY, dueTime: '19:00' }));
+    const spy = vi
+      .spyOn(DynamoFuelStore.prototype, 'targets')
+      .mockRejectedValueOnce(
+        Object.assign(new Error('throttled'), { name: 'ThrottlingException' }),
+      );
+    try {
+      w.set(LOG_AT);
+      await w.tick();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(w.notes().map((n) => n.tag)).toEqual(['T1']);
+    expect(w.logs.map((l) => JSON.parse(l) as Record<string, unknown>)).toContainEqual({
+      event: 'fuel_nudge_error',
+      error: 'ThrottlingException',
+    });
   });
 });
 

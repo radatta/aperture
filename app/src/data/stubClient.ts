@@ -369,6 +369,27 @@ import {
   inRange,
 } from '@aperture/shared/flux';
 import { heuristicParse, takeStubParseFailure } from './stubParse';
+import {
+  emptyFuelTables,
+  fuelFoodFixtures,
+  newFoodRow,
+  FuelEngine,
+  MemoryFuelStore,
+  type Food,
+  type FoodDay,
+  type FoodDayPatch,
+  type FoodEntry,
+  type FoodEntryPatch,
+  type FoodInput,
+  type FoodSearch,
+  type FuelImportChunk,
+  type LogFoodInput,
+  type NutritionProfile,
+  type NutritionTargets,
+  type ProfileInput,
+  type StepsDay,
+  type TargetsInput,
+} from '@aperture/shared';
 import { forgetStubBlob } from './attachmentTransport';
 import { seedStore } from './seed';
 
@@ -474,6 +495,13 @@ export interface Store {
   financeTransactions: FinanceTransaction[];
   financeRules: FinanceRule[];
   gcalSyncStates: GcalSyncState[];
+  // Fuel: the tables the shared engine's in-memory store keeps (packages/shared/src/fuel/memoryStore.ts).
+  foods: Food[];
+  foodEntries: FoodEntry[];
+  foodDays: FoodDay[];
+  stepsDays: StepsDay[];
+  nutritionTargets: NutritionTargets[];
+  nutritionProfile: NutritionProfile | null;
   settings: Settings | null;
 }
 
@@ -523,6 +551,7 @@ export function emptyStore(): Store {
     financeTransactions: [],
     financeRules: [],
     gcalSyncStates: [],
+    ...emptyFuelTables(),
     settings: null,
   };
 }
@@ -623,6 +652,9 @@ class StubClient implements ApiClient {
   private readonly now: () => number;
   private readonly key: string;
   private readonly ulid: () => string;
+  // Fuel's rules live once in the shared engine; the stub supplies its tables. The engine's store writes
+  // the tables and persists (memoryStore.ts) — Fuel's one write path here, as the `writes` seam is for the rest.
+  private readonly fuel: FuelEngine;
 
   constructor(opts: StubOptions) {
     this.now = opts.now ?? (() => Date.now());
@@ -636,6 +668,7 @@ class StubClient implements ApiClient {
       if (opts.seed !== false) {
         seedStore(this.store, this.now(), this.ulid);
         this.seedFinance();
+        this.seedFuel();
       }
       this.persist();
     }
@@ -643,6 +676,20 @@ class StubClient implements ApiClient {
       this.store.legacyLeetcodeAttempts = opts.legacy;
       this.persist();
     }
+    this.fuel = new FuelEngine(
+      new MemoryFuelStore(
+        () => this.store,
+        () => this.persist(),
+        () => this.store.fluxSets,
+      ),
+      {
+        now: this.now,
+        newId: this.ulid,
+        userId: USER_ID,
+        timeZone: USER_TIME_ZONE,
+        dayStartHour: async () => this.dayStartHour(),
+      },
+    );
   }
 
   // --- persistence ---------------------------------------------------------
@@ -3201,6 +3248,23 @@ class StubClient implements ApiClient {
     this.syncItem(item.id);
     return item;
   }
+  // Dev seed: the synthetic Fuel library (three usuals) and one targets version from long ago, so /fuel and
+  // Home's card have something to show. Rows, not engine calls: the constructor is synchronous.
+  private seedFuel(): void {
+    const now = this.now();
+    for (const input of fuelFoodFixtures())
+      this.store.foods.push(newFoodRow(input, { id: this.ulid(), userId: USER_ID, now }));
+    this.store.nutritionTargets.push({
+      ...this.base(),
+      effectiveFrom: '2020-01-01',
+      cal: 2000,
+      proteinG: 120,
+      fatG: 60,
+      carbsG: 220,
+      steps: 8000,
+      note: '',
+    });
+  }
   // Dev seed: a linked fixture bank with three rules, both card payments marked, older history sorted, and
   // the recent weeks mostly not.
   private seedFinance(): void {
@@ -3516,6 +3580,60 @@ class StubClient implements ApiClient {
     return calibrationPoints(tasks, this.alive(this.store.categories), this.dayStartHour(), range);
   }
 
+  // --- Fuel (the shared engine: packages/shared/src/fuel/engine.ts) ---------
+  getFuelDay(input?: { day?: string; stats?: boolean }) {
+    return this.fuel.getFuelDay(input);
+  }
+  listFuelDays(range: DateRange) {
+    return this.fuel.listFuelDays(range);
+  }
+  logFood(input: LogFoodInput) {
+    return this.fuel.logFood(input);
+  }
+  updateFoodEntry(day: string, id: string, patch: FoodEntryPatch) {
+    return this.fuel.updateFoodEntry(day, id, patch);
+  }
+  deleteFoodEntry(day: string, id: string) {
+    return this.fuel.deleteFoodEntry(day, id);
+  }
+  setFoodDay(day: string, patch: FoodDayPatch) {
+    return this.fuel.setFoodDay(day, patch);
+  }
+  searchFoods(q?: FoodSearch) {
+    return this.fuel.searchFoods(q);
+  }
+  async upsertFood(input: FoodInput) {
+    const { food, created, warnings } = await this.fuel.upsertFood(input);
+    return { food, created, warnings };
+  }
+  deleteFood(id: string) {
+    return this.fuel.deleteFood(id);
+  }
+  listUsuals() {
+    return this.fuel.listUsuals();
+  }
+  parseFood(text: string) {
+    return this.fuel.parseFood(text);
+  }
+  getNutritionTargets(day?: string) {
+    return this.fuel.getNutritionTargets(day);
+  }
+  setNutritionTargets(input: TargetsInput & { id?: string }) {
+    return this.fuel.setNutritionTargets(input);
+  }
+  deleteNutritionTargets(id: string) {
+    return this.fuel.deleteNutritionTargets(id);
+  }
+  getNutritionProfile() {
+    return this.fuel.getNutritionProfile();
+  }
+  setNutritionProfile(input: ProfileInput) {
+    return this.fuel.setNutritionProfile(input);
+  }
+  importFuel(chunk: FuelImportChunk) {
+    return this.fuel.importFuel(chunk);
+  }
+
   // Enumerated, not spread. The spread silently tracked whatever Store happened to hold — which hid
   // two divergences from the backend: soft-deleted rows leaked in, and a virgin store exported
   // `settings: null`. Both are resolved here, and ExportBundle makes the key set a compile error.
@@ -3567,6 +3685,7 @@ class StubClient implements ApiClient {
       financeTransactions: this.alive(this.store.financeTransactions),
       financeRules: this.alive(this.store.financeRules),
       gcalSyncStates: this.alive(this.store.gcalSyncStates),
+      ...(await this.fuel.exportAll()),
       settings: this.ensureSettings(),
     };
     // Store is the source of truth for what a full snapshot holds, so this is where a new collection

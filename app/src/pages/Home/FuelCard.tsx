@@ -1,0 +1,93 @@
+import { Link } from 'react-router';
+import { toGoText } from '@aperture/shared';
+import type { FuelDayView } from '@aperture/shared';
+import { LoadError } from '../../components/LoadError';
+import { Text } from '../../components/Text';
+import { useFuelDay } from '../../data/hooks/useFuel';
+import { CardLink, HomeCard } from './HomeCard';
+
+const n = (x: number) => Math.round(x).toLocaleString('en-US');
+
+const calText = (v: FuelDayView) =>
+  v.target ? `${n(v.totals.cal)} / ${n(v.target.cal)} cal` : `${n(v.totals.cal)} cal`;
+const proteinText = (v: FuelDayView) =>
+  v.target
+    ? `${n(v.totals.proteinG)} / ${n(v.target.proteinG)} g protein`
+    : `${n(v.totals.proteinG)} g protein`;
+const stepsText = (v: FuelDayView) =>
+  v.steps.count == null
+    ? null
+    : v.steps.target != null
+      ? `${n(v.steps.count)} / ${n(v.steps.target)} steps`
+      : `${n(v.steps.count)} steps`;
+const fluxText = (v: FuelDayView) =>
+  v.daysSinceFlux === null
+    ? 'no Flux in 60 days'
+    : v.daysSinceFlux === 0
+      ? 'Flux today'
+      : `${v.daysSinceFlux}d since Flux`;
+
+// Fuel on the home. Day and night: a compact card (cal and protein against target, steps, days since Flux).
+// Morning is at its element cap (PRODUCT §3), so there it is one line in FinanceGlance's posture.
+// A failed read says so — never a confident "0 cal".
+export function FuelCard({ today, mode }: { today: string; mode: 'morning' | 'day' | 'night' }) {
+  const q = useFuelDay(today);
+  const v = q.data;
+  if (mode === 'morning') {
+    if (q.isError && !v)
+      return (
+        <Link to="/fuel" className="flex items-center justify-between gap-2 px-1 text-sm">
+          <Text size="sm" tone="danger">
+            Fuel · couldn’t load
+          </Text>
+          <Text size="sm" tone="muted" aria-hidden>
+            Fuel →
+          </Text>
+        </Link>
+      );
+    if (!v) return null;
+    return (
+      <Link
+        to="/fuel"
+        className="flex items-start justify-between gap-2 px-1 text-sm hover:text-ink"
+      >
+        <Text size="sm" tone="muted" tabular>
+          {v.target
+            ? `Fuel · ${n(v.target.cal)} cal, ${n(v.target.proteinG)} g protein today`
+            : 'Fuel'}{' '}
+          · {fluxText(v)}
+        </Text>
+        <Text size="sm" tone="muted" aria-hidden className="shrink-0 whitespace-nowrap">
+          Fuel →
+        </Text>
+      </Link>
+    );
+  }
+  return (
+    <HomeCard title="Fuel" aside={<CardLink to="/fuel">Log food</CardLink>}>
+      {q.isError && !v ? (
+        <LoadError onRetry={() => void q.refetch()}>Couldn’t load today’s food.</LoadError>
+      ) : !v ? (
+        <Text size="sm" tone="muted">
+          Loading…
+        </Text>
+      ) : (
+        <div className="flex flex-col gap-1">
+          <div className="flex items-baseline justify-between gap-2">
+            <Text size="lg" weight="semibold" tabular>
+              {calText(v)}
+            </Text>
+            {v.remaining && (
+              <Text size="sm" tone={v.remaining.cal < 0 ? 'danger' : 'muted'} tabular>
+                {toGoText(v.remaining.cal)}
+              </Text>
+            )}
+          </div>
+          <Text size="sm" tone="muted" tabular>
+            {[proteinText(v), stepsText(v), fluxText(v)].filter(Boolean).join(' · ')}
+          </Text>
+        </div>
+      )}
+    </HomeCard>
+  );
+}

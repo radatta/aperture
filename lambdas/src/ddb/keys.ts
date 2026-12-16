@@ -106,6 +106,19 @@ export const sk = {
   // The weekly note (D62): one row per ISO week, rebuilt when the week's sets change.
   fluxNote: (weekStart: string) => `fluxnote#${weekStart}`,
 
+  // Fuel (docs/areas/fuel): a day's entries, its meta row and its steps row share `fuel#d#<day>#`, so a day is
+  // one Query and a run of days one bounded Query. The library, the target versions and the profile sit beside.
+  fuelDay: (day: string) => `fuel#d#${day}#`,
+  fuelEntry: (day: string, id: string) => `fuel#d#${day}#e#${id}`,
+  fuelMeta: (day: string) => `fuel#d#${day}#m`,
+  fuelSteps: (day: string) => `fuel#d#${day}#s`,
+  fuelDaysPrefix: () => `fuel#d#`,
+  fuelFood: (id: string) => `fuel#food#${id}`,
+  fuelFoodPrefix: () => `fuel#food#`,
+  fuelTarget: (effectiveFrom: string, id: string) => `fuel#target#${effectiveFrom}#${id}`,
+  fuelTargetPrefix: () => `fuel#target#`,
+  fuelProfile: () => `fuel#profile`,
+
   task: (id: string) => `task#${id}`,
   taskPrefix: () => `task#`,
 

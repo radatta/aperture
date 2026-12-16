@@ -14,6 +14,9 @@ import { attachmentsReads, attachmentsWrites } from './api/attachments';
 import { placesReads, placesWrites } from './api/places';
 import { financeReads, financeWrites } from './api/finance';
 import { pushReads, pushWrites } from './api/push';
+import { fuelReads, fuelWrites } from './api/fuel';
+export * from './api/fuel';
+export { TOKEN_SCOPES, type TokenScope } from './api/push';
 
 export function createApiClient(deps: ApiDeps) {
   const c = makeCore(deps);
@@ -25,6 +28,7 @@ export function createApiClient(deps: ApiDeps) {
     ...placesReads(c),
     ...financeReads(c),
     ...pushReads(c),
+    ...fuelReads(c),
   };
   const writes = {
     ...tasksWrites(c, reads),
@@ -34,6 +38,7 @@ export function createApiClient(deps: ApiDeps) {
     ...placesWrites(c),
     ...financeWrites(c),
     ...pushWrites(c),
+    ...fuelWrites(c),
   };
   return { reads, writes, throttles: c.throttles };
 }
@@ -44,6 +49,7 @@ export type Reads = ReturnType<typeof tasksReads> &
   ReturnType<typeof attachmentsReads> &
   ReturnType<typeof placesReads> &
   ReturnType<typeof financeReads> &
-  ReturnType<typeof pushReads>;
+  ReturnType<typeof pushReads> &
+  ReturnType<typeof fuelReads>;
 
 export type ApiClient = ReturnType<typeof createApiClient>;
