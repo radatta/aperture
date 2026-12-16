@@ -5,12 +5,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from '../../test/deferred';
 import { countCalls, QUIET_CAP_MS, QUIET_MS } from '../../data/calls';
 import { PomodoroContext, type PomodoroContextValue } from '../pomodoro/pomodoro-context';
-import { reloadPage } from './reload';
-import { ARM_MS, UpdateBar } from './UpdateBar';
-import { useUpdateReady } from './updateCheck';
+import { page } from './reload';
+import { ARM_MS, UpdateBarView } from './UpdateBar';
 
-vi.mock('./updateCheck', () => ({ useUpdateReady: vi.fn() }));
-vi.mock('./reload', () => ({ reloadPage: vi.fn() }));
+// What the check last found; a rerender picks it up.
+let found: { shell: string | null; ready: boolean; hours: number };
+const UpdateBar = ({ paused }: { paused: boolean }) => <UpdateBarView paused={paused} {...found} />;
 
 let timers: { paused: boolean }[] = [];
 const render = (ui: ReactElement) => {
@@ -30,7 +30,7 @@ const bar = () => screen.queryByText('A new version is ready.');
 const update = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Update now' });
 const later = () => screen.getByRole('button', { name: 'Later' });
 const setShell = (shell: string | null, ready = true, hours = 0) =>
-  vi.mocked(useUpdateReady).mockReturnValue({ shell, ready, hours });
+  void (found = { shell, ready, hours });
 const hideAndReturn = () => {
   const v = vi.spyOn(document, 'visibilityState', 'get');
   for (const state of ['hidden', 'visible'] as const) {
@@ -41,7 +41,7 @@ const hideAndReturn = () => {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.mocked(reloadPage).mockClear();
+  vi.spyOn(page, 'reload').mockImplementation(() => {});
   timers = [];
   setShell('new');
 });
@@ -165,7 +165,7 @@ describe('the tap', () => {
       hideAndReturn();
     }
     expect(bar()).not.toBeNull();
-    expect(reloadPage).not.toHaveBeenCalled();
+    expect(page.reload).not.toHaveBeenCalled();
   });
 
   it('reloads at once when nothing would be lost, a second tap adding nothing', async () => {
@@ -173,7 +173,7 @@ describe('the tap', () => {
     press('Update now');
     fireEvent.click(screen.getByRole('button', { name: /Updat/ }));
     await wait(QUIET_MS);
-    expect(reloadPage).toHaveBeenCalledTimes(1);
+    expect(page.reload).toHaveBeenCalledTimes(1);
   });
 
   it('asks over unsaved text; Show me goes to it, and the next tap asks again', async () => {
@@ -185,12 +185,12 @@ describe('the tap', () => {
     act(() => field.blur());
     press('Show me');
     expect(document.activeElement).toBe(field);
-    expect(reloadPage).not.toHaveBeenCalled();
+    expect(page.reload).not.toHaveBeenCalled();
     await wait(ARM_MS);
     press('Update now');
     await wait(QUIET_MS);
     expect(says()).toContain('may not be saved');
-    expect(reloadPage).not.toHaveBeenCalled();
+    expect(page.reload).not.toHaveBeenCalled();
   });
 
   it('Update anyway reloads, but not from the same double tap', async () => {
@@ -200,11 +200,11 @@ describe('the tap', () => {
     await wait(QUIET_MS);
     press('Update anyway');
     await wait(QUIET_MS);
-    expect(reloadPage).not.toHaveBeenCalled();
+    expect(page.reload).not.toHaveBeenCalled();
     await wait(ARM_MS);
     press('Update anyway');
     await wait(QUIET_MS);
-    expect(reloadPage).toHaveBeenCalledTimes(1);
+    expect(page.reload).toHaveBeenCalledTimes(1);
   });
 
   it('Later drops the question as well', async () => {
@@ -223,11 +223,11 @@ describe('the tap', () => {
     await open();
     press('Update now');
     await wait(1000);
-    expect(reloadPage).not.toHaveBeenCalled();
+    expect(page.reload).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Updating…' })).toBeTruthy();
     s.resolve();
     await wait(QUIET_MS + 100);
-    expect(reloadPage).toHaveBeenCalledTimes(1);
+    expect(page.reload).toHaveBeenCalledTimes(1);
   });
 
   it('asks when the save fails, and when it is still going at the cap', async () => {
@@ -246,12 +246,12 @@ describe('the tap', () => {
     press('Update now');
     await wait(QUIET_CAP_MS);
     expect(says()).toContain('still saving or loading');
-    expect(reloadPage).not.toHaveBeenCalled();
+    expect(page.reload).not.toHaveBeenCalled();
     // Told of it, "Update anyway" doesn't wait for it a second time.
     await wait(ARM_MS);
     press('Update anyway');
     await wait(0);
-    expect(reloadPage).toHaveBeenCalledTimes(1);
+    expect(page.reload).toHaveBeenCalledTimes(1);
   });
 
   it('a paused timer is named; a running one isn’t', async () => {
@@ -261,7 +261,7 @@ describe('the tap', () => {
     await wait(QUIET_MS);
     expect(says()).toBe('Your paused timer won’t stay paused. Updating reloads the app.');
     expect(screen.queryByRole('button', { name: 'Show me' })).toBeNull();
-    expect(reloadPage).not.toHaveBeenCalled();
+    expect(page.reload).not.toHaveBeenCalled();
   });
 
   it('a running timer alone doesn’t ask', async () => {
@@ -269,7 +269,7 @@ describe('the tap', () => {
     await open();
     press('Update now');
     await wait(QUIET_MS);
-    expect(reloadPage).toHaveBeenCalledTimes(1);
+    expect(page.reload).toHaveBeenCalledTimes(1);
   });
 
   it('does nothing once the bar is gone: the Flux stage was opened during the wait', async () => {
@@ -279,6 +279,6 @@ describe('the tap', () => {
     rerender(tree(true));
     s.resolve();
     await wait(1000);
-    expect(reloadPage).not.toHaveBeenCalled();
+    expect(page.reload).not.toHaveBeenCalled();
   });
 });

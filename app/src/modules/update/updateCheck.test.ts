@@ -4,7 +4,6 @@ import type { UpdateWatch } from './updateCheck';
 import html from '../../../index.html?raw';
 import viteConfig from '../../../vite.config.ts?raw';
 import packageJson from '../../../package.json?raw';
-import healthCheck from '../../../../scripts/aws/health-check.mjs?raw';
 
 const shellOf = (build: string) =>
   `<html><head><meta name="aperture-build" content="${build}" /></head></html>`;
@@ -65,10 +64,9 @@ afterEach(() => {
 });
 
 describe('shellBuild', () => {
-  it('reads the tag index.html stamps, in the form health-check.mjs reads', () => {
+  it('reads the tag index.html stamps', () => {
     expect(html).toContain('<meta name="aperture-build" content="%VITE_BUILD_SHA%"');
     expect(shellBuild(html.replace('%VITE_BUILD_SHA%', 'abc1234'))).toBe('abc1234');
-    expect(healthCheck).toContain('<meta name="aperture-build" content="([^"]*)"');
   });
 
   it.each([

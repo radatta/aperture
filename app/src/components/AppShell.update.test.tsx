@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { deferred } from '../test/deferred';
@@ -6,21 +6,36 @@ import { realWait } from '../test/realWait';
 import { renderApp } from '../test/utils';
 import { countCalls } from '../data/calls';
 import { createStubClient } from '../data/stubClient';
-import { reloadPage } from '../modules/update/reload';
+import { page } from '../modules/update/reload';
 import { setFluxEngineFactory } from '../modules/flux/engine/engine';
 import { createFakeEngine } from '../modules/flux/engine/fakeEngine';
 
-// The update bar in the real shell, with a newer build always ready.
-vi.mock('../modules/update/updateCheck', () => ({
-  useUpdateReady: () => ({ shell: 'new', ready: true, hours: 0 }),
-}));
-vi.mock('../modules/update/reload', () => ({ reloadPage: vi.fn() }));
+// The update bar in the real shell, with a newer build always ready: a stand-in service worker whose cached shell
+// carries another build.
+const newBuildReady = () => {
+  const worker = Object.assign(new EventTarget(), {
+    installing: null,
+    waiting: null,
+    update: async () => {},
+  });
+  const container = Object.assign(new EventTarget(), {
+    controller: {},
+    ready: Promise.resolve(worker),
+    getRegistration: async () => undefined,
+  });
+  Object.defineProperty(navigator, 'serviceWorker', { value: container, configurable: true });
+  vi.spyOn(globalThis, 'fetch').mockImplementation(
+    async () => new Response('<meta name="aperture-build" content="0ther00">'),
+  );
+};
 
 beforeAll(() => import('../pages/Flux/flux-pages')); // a lazy chunk: not inside a findBy's timeout
 beforeEach(() => {
   globalThis.localStorage?.clear();
-  vi.mocked(reloadPage).mockClear();
+  vi.spyOn(page, 'reload').mockImplementation(() => {});
+  newBuildReady();
 });
+afterEach(() => void delete (navigator as { serviceWorker?: unknown }).serviceWorker);
 
 const MESSAGE = 'A new version is ready.';
 
@@ -30,7 +45,7 @@ describe('dock: the update bar', () => {
     renderApp({ path: '/settings' });
     await user.click(await screen.findByTitle('Start a 25-minute focus block'));
     const pause = await screen.findByRole('button', { name: 'Pause' });
-    const bar = screen.getByText(MESSAGE);
+    const bar = await screen.findByText(MESSAGE);
     expect(bar.closest('[data-dock]')).not.toBeNull();
     const follows = (el: Element) =>
       Boolean(bar.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -44,6 +59,7 @@ describe('dock: the update bar', () => {
     await api.updateSettings({ fluxDisclaimerAckAt: 1 });
     const user = userEvent.setup();
     renderApp({ api, path: '/flux' });
+    await screen.findByText(MESSAGE); // up before the stage, so its absence there means something
     await user.click(await screen.findByText('Chin Tuck (Cervical Retraction)'));
     await screen.findByRole('button', { name: 'Start camera' });
     expect(screen.queryByText(MESSAGE)).toBeNull();
@@ -76,7 +92,7 @@ describe('the update tap over a real save', () => {
     await act(async () => reject(new Error('down')));
     await screen.findByText(/Something didn’t go through\. You have text here/);
     expect(field.value).toBe('called the bank');
-    expect(reloadPage).not.toHaveBeenCalled();
+    expect(page.reload).not.toHaveBeenCalled();
   });
 
   it('a task headed for today waits for every step: create, read the day, plan it', async () => {
@@ -104,9 +120,9 @@ describe('the update tap over a real save', () => {
     await user.click(button);
     await realWait(600); // twice the quiet window
     expect(planned).not.toHaveBeenCalled();
-    expect(reloadPage).not.toHaveBeenCalled();
+    expect(page.reload).not.toHaveBeenCalled();
     await act(async () => gate.resolve());
-    await waitFor(() => expect(reloadPage).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(page.reload).toHaveBeenCalledTimes(1));
     expect(planned).toHaveBeenCalled();
   });
 
@@ -122,8 +138,8 @@ describe('the update tap over a real save', () => {
     await user.click(await screen.findByRole('button', { name: 'Stop' }));
     await user.click(button);
     await realWait(600);
-    expect(reloadPage).not.toHaveBeenCalled();
+    expect(page.reload).not.toHaveBeenCalled();
     await act(async () => gate.resolve());
-    await waitFor(() => expect(reloadPage).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(page.reload).toHaveBeenCalledTimes(1));
   });
 });

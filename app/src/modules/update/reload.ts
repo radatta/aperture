@@ -1,3 +1,3 @@
-// The app's one way onto the new version, called only from a tap on the bar. Its own module so tests can watch it:
-// jsdom's `location.reload` can't be replaced.
-export const reloadPage = (): void => window.location.reload();
+// The app's one way onto the new version, called only from a tap on the bar. An object, so a test can spy on it:
+// jsdom's own `location.reload` can't be replaced.
+export const page = { reload: (): void => window.location.reload() };

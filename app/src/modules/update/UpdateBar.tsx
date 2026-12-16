@@ -8,7 +8,7 @@ import { cx } from '../../lib/cx';
 import { revealFocus } from '../../lib/focus';
 import { usePomodoro } from '../pomodoro/pomodoro-context';
 import { atStake, type Stake } from './atStake';
-import { reloadPage } from './reload';
+import { page } from './reload';
 import { trackTyping, unsavedSpot } from './typedFields';
 import { useUpdateReady } from './updateCheck';
 
@@ -26,7 +26,15 @@ const WHY: Record<Stake, string> = {
 // "A new version is ready", as the top panel of the bottom dock (AppShell). It never reloads by itself: typing, a
 // Flux set or a focus timer may be going. `paused` (the Flux stage) drops it and stops the checks.
 export function UpdateBar({ paused }: { paused: boolean }) {
-  const { shell, ready, hours } = useUpdateReady(paused);
+  return <UpdateBarView paused={paused} {...useUpdateReady(paused)} />;
+}
+
+export function UpdateBarView({
+  paused,
+  shell,
+  ready,
+  hours,
+}: { paused: boolean } & ReturnType<typeof useUpdateReady>) {
   const qc = useQueryClient();
   const { timers } = usePomodoro();
   const [dismissed, setDismissed] = useState<string | null>(null); // the offer "Later" was tapped on
@@ -73,7 +81,7 @@ export function UpdateBar({ paused }: { paused: boolean }) {
     }
   };
   const reload = () => {
-    if (now.current.shown) reloadPage(); // gone meanwhile (the Flux stage): not now
+    if (now.current.shown) page.reload(); // gone meanwhile (the Flux stage): not now
   };
   const update = () =>
     whileWorking(async () => {
