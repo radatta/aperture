@@ -50,6 +50,7 @@ function itemOf(it: ParsedFoodItem, fix: Fix | undefined, id: string): LogFoodIt
   const m = fix!.manual;
   return {
     ...base,
+    fractionEaten: 1, // the typed numbers are for what was eaten: "half a burrito" is already in them
     name: it.name,
     cal: Number(m.cal),
     proteinG: Number(m.proteinG),
@@ -224,7 +225,17 @@ function ParsedRow({
         <span className="mr-1 inline-block align-[-2px] text-gold">
           <WarningIcon size={13} />
         </span>
-        “{it.name}” — not in your library
+        “{it.name}”
+        {amountOf(it) && (
+          <Text size="sm" tone="muted">
+            {' '}
+            · {amountOf(it)}
+          </Text>
+        )}{' '}
+        — not in your library
+      </Text>
+      <Text size="xs" tone="muted">
+        Type the numbers for what you ate.
       </Text>
       <div className="grid grid-cols-4 gap-2">
         {MACROS.map(([k, label]) => (

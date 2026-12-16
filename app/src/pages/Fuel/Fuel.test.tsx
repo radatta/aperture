@@ -139,6 +139,34 @@ describe('Fuel page — quick add (T32)', () => {
     ).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
+
+  it('an unknown food with a share: typed numbers count as typed', async () => {
+    const { api } = await open();
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Quick add'), 'half a mystery burrito');
+    await user.click(within(addForm()).getByRole('button', { name: 'Check' }));
+    await screen.findByText(/not in your library/);
+    for (const [label, v] of [
+      ['Cal', '400'],
+      ['Protein g', '20'],
+      ['Fat g', '15'],
+      ['Carbs g', '45'],
+    ] as const)
+      await user.type(screen.getByLabelText(label), v);
+    await user.click(within(addForm()).getByRole('button', { name: 'Log' }));
+    await waitFor(async () => expect((await api.getFuelDay()).totals.cal).toBe(400));
+    expect((await api.getFuelDay()).entries[0]).toMatchObject({ cal: 400, fractionEaten: 1 });
+  });
+
+  it('an unknown food’s row shows the amount words and says what its numbers are for', async () => {
+    await open();
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Quick add'), 'half a mystery burrito');
+    await user.click(within(addForm()).getByRole('button', { name: 'Check' }));
+    const row = (await screen.findByText(/not in your library/)).closest('li')!;
+    expect(row.textContent).toMatch(/mystery burrito.*· half/);
+    expect(row.textContent).toMatch(/what you ate/);
+  });
 });
 
 describe('Fuel page — the entry sheet', () => {
