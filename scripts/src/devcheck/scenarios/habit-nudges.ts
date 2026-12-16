@@ -15,6 +15,7 @@ const HOURS_ERROR = 'Nudge hours must start before they end';
 const FUEL_OUTSIDE = 'Outside your nudge hours, so it won’t go.';
 const TOGGLE_LOG = 'Log after a quiet stretch';
 const TOGGLE_FLUX = 'Flux toward a daily target';
+const TOGGLES_FUEL = ['Log food at 7pm', 'Protein at 8:30pm'];
 const PICKS = ['Nudge hours from', 'Nudge hours until', 'Log gap', 'Flux sessions a day'] as const;
 const toggle = (ctx: Ctx, name: string) => ctx.page.getByRole('checkbox', { name, exact: true });
 const pick = (ctx: Ctx, name: string) => ctx.page.getByRole('combobox', { name, exact: true });
@@ -81,7 +82,7 @@ export const habitNudges: Scenario = {
       id: 'ui-fuel-outside',
       entry: 'ui',
       kind: 'edge',
-      what: 'Nudge hours ending at 7pm: “Log food at 7pm” and “Protein at 8:30pm” say they’re outside the hours and won’t go; back inside, no note',
+      what: 'Nudge hours ending at 7pm: “Log food at 7pm” and “Protein at 8:30pm” say they’re outside the hours and won’t go; switched off, or back inside, no note',
     },
     {
       id: 'api-invalid',
@@ -347,28 +348,48 @@ export const habitNudges: Scenario = {
       id: 'fuel-outside-ui',
       entry: 'ui',
       proves: ['ui-fuel-outside'],
-      title: 'From 9am until 7pm: both Fuel toggles say they won’t go; until 10pm, neither does',
+      title:
+        'From 9am until 7pm: both Fuel toggles say they won’t go, and nothing while off; until 10pm, neither does',
       async run(ctx) {
         const notes = ctx.page.getByText(FUEL_OUTSIDE, { exact: true });
-        const savedUntil = async (option: string, hour: number, count: number) => {
+        const shows = (count: number) =>
+          until(
+            `${count} Fuel notes`,
+            () => notes.count(),
+            (n) => n === count,
+            10_000,
+          );
+        const savedUntil = async (option: string, hour: number) => {
           await pick(ctx, PICKS[1]).selectOption({ label: option });
           await until(
             `hours ending at ${option}`,
             () => ctx.api.reads.getSettings(),
             (s) => s.nudgeStartHour === 9 && s.nudgeEndHour === hour,
           );
+        };
+        const bothFuel = async (on: boolean) => {
+          for (const name of TOGGLES_FUEL)
+            if ((await toggle(ctx, name).isChecked()) !== on) await toggle(ctx, name).click();
           await until(
-            `${count} Fuel notes`,
-            () => notes.count(),
-            (n) => n === count,
-            10_000,
+            `both Fuel nudges ${on ? 'on' : 'off'}`,
+            () => ctx.api.reads.getSettings(),
+            (s) => (s.nudgeFuelLog !== false) === on && (s.nudgeFuelProtein !== false) === on,
           );
         };
+        // Set here, not assumed: in a full run an earlier scenario leaves both off.
+        const { nudgeFuelLog, nudgeFuelProtein } = await ctx.api.reads.getSettings();
+        ctx.api.writes.recordReminderToggles();
         // The step before left 10pm on screen, refused: 9am is the saved start.
         await pick(ctx, PICKS[0]).selectOption({ label: '9am' });
-        await savedUntil('7pm', 19, 2);
+        await savedUntil('7pm', 19);
+        await bothFuel(false);
+        await shows(0);
+        await bothFuel(true);
+        await shows(2);
         await ctx.shot('fuel-outside');
-        await savedUntil('10pm', 22, 0);
+        await savedUntil('10pm', 22);
+        await shows(0);
+        await ctx.api.writes.setReminderSettings({ nudgeFuelLog, nudgeFuelProtein });
       },
     },
     {
