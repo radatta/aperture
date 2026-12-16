@@ -686,11 +686,11 @@ export const fuelBody: Scenario = {
         expect(same(saved), 'the API’s row equals the taps', saved.checkin);
         await ctx.page.reload();
         await ctx.page.getByRole('button', { name: 'Night', exact: true }).click();
-        const summary = ctx.page.getByText(/^Check-in · Slept 7 h/);
+        const summary = ctx.page.getByText(/^Check-in\s·\sSlept\s7\sh/); // \s: its spaces don't break
         await summary.waitFor({ timeout: 15_000 });
         expect(
-          /quality 4 · energy 3 · neck 2 · stomach OK/.test(
-            ((await summary.textContent()) ?? '').replace(/\s+/g, ' '),
+          /quality\s4\s· energy\s3\s· neck\s2\s· stomach\sOK/.test(
+            (await summary.textContent()) ?? '',
           ),
           'the reloaded summary has every answer',
           await summary.textContent(),
