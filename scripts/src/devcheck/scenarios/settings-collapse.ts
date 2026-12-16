@@ -1,11 +1,11 @@
-// Settings sections collapse (F387, docs/product/CONVENTIONS.md → Settings sections): ten headers, closed on a
+// Settings sections collapse (F387, docs/product/CONVENTIONS.md → Settings sections): every header closed on a
 // fresh device, each one's open state kept per device in local storage, a `#<id>` link opening its section for
 // the visit, and an alert in a closed section shown in its header. Order 45: early, right after the iOS
 // scenarios; it starts by removing every `aperture.settings.open.` key, so what earlier scenarios opened can't
 // make "fresh device" pass, and it removes them again at the end. Every other scenario reaches a Settings control
 // through `ui.openSettings`, which only opens, so nothing depends on this one's order. Writes nothing to the
 // server: a typed place name and a bad budget are never saved, and the read failures are injected by the
-// harness. Not rows here: the iOS stamp read (ios-standalone's `launch` and `relaunch`) and the 37 helper sites
+// harness. Not rows here: the iOS stamp read (ios-standalone's `launch` and `relaunch`) and the `openSettings` sites
 // (their own scenarios' rows).
 import { PHONE } from '../browser';
 import {
@@ -91,7 +91,7 @@ export const settingsCollapse: Scenario = {
       id: 'fresh-440',
       entry: 'ui',
       kind: 'nominal',
-      what: 'A fresh device at 440 shows ten closed headers and no section controls',
+      what: 'A fresh device at 440 shows every header closed and no section controls',
     },
     {
       id: 'fresh-390',
@@ -109,7 +109,7 @@ export const settingsCollapse: Scenario = {
       id: 'summary-counts',
       entry: 'ui',
       kind: 'nominal',
-      what: 'Closed, Categories, Places and Capture show their loaded counts in the header',
+      what: 'Closed, Categories, Places and Capture show their loaded counts, and Fuel its calorie target or “No targets”',
     },
     {
       id: 'open-one',
@@ -169,7 +169,7 @@ export const settingsCollapse: Scenario = {
       id: 'arrival',
       entry: 'ui',
       kind: 'nominal',
-      what: 'A link to /settings#leetcode opens LeetCode, scrolled to, without remembering it',
+      what: 'A link to /settings#leetcode opens LeetCode, scrolled to, and #fuel opens Fuel, without remembering either',
     },
     {
       id: 'google-return',
@@ -187,7 +187,7 @@ export const settingsCollapse: Scenario = {
       id: 'settings-failed',
       entry: 'ui',
       kind: 'edge',
-      what: 'A failed settings read leaves the five sections that need it out, the other five there',
+      what: 'A failed settings read leaves the five sections that need it out, the other six there',
     },
     {
       id: 'stamp',
@@ -205,7 +205,7 @@ export const settingsCollapse: Scenario = {
       id: 'all-open-390',
       entry: 'ui',
       kind: 'edge',
-      what: 'All ten open at 390: nothing scrolls sideways and the stamp is reached by scrolling',
+      what: 'All open at 390: nothing scrolls sideways and the stamp is reached by scrolling',
     },
     {
       id: 'blocked-store',
@@ -233,10 +233,10 @@ export const settingsCollapse: Scenario = {
       id: 'settings-pending',
       entry: 'ui',
       kind: 'edge',
-      what: 'While settings load, all ten headers show and an opened one says Loading…',
+      what: 'While settings load, every header shows and an opened one says Loading…',
       offDev: {
         file: TEST,
-        test: 'ten headers show while settings are still loading',
+        test: 'every header shows while settings are still loading',
         why: 'dev answers settings in well under a second and the harness can fail a call but not hold one open',
       },
     },
@@ -244,7 +244,7 @@ export const settingsCollapse: Scenario = {
       id: 'one-read-each',
       entry: 'ui',
       kind: 'edge',
-      what: 'Closed, Places and Capture read their lists once each: the count shares the body’s query',
+      what: 'Closed, Places, Capture and Fuel read once each: the header shares the body’s query',
     },
     {
       id: 'back-to-arrival',
@@ -267,7 +267,7 @@ export const settingsCollapse: Scenario = {
   steps: [
     {
       id: 'fresh',
-      title: 'Keys removed: ten closed headers with their counts, at 440 and 390',
+      title: 'Keys removed: every header closed, with its summary, at 440 and 390',
       entry: 'ui',
       proves: ['fresh-440', 'fresh-390', 'attributes', 'summary-counts'],
       async run(ctx) {
@@ -294,7 +294,13 @@ export const settingsCollapse: Scenario = {
           const c = await headerText(ctx, 'categories');
           const p = await headerText(ctx, 'places');
           const t = await headerText(ctx, 'capture');
-          return /\d+ categor(y|ies)/.test(c) && /\d+ places?/.test(p) && /\d+ tokens?/.test(t);
+          const f = await headerText(ctx, 'fuel');
+          return (
+            /\d+ categor(y|ies)/.test(c) &&
+            /\d+ places?/.test(p) &&
+            /\d+ tokens?/.test(t) &&
+            /\d cal$|No targets$/.test(f)
+          );
         });
         await ctx.shot('fresh');
         await at390(ctx, async () => {
@@ -310,28 +316,31 @@ export const settingsCollapse: Scenario = {
     },
     {
       id: 'one-read',
-      title: 'Closed Places and Capture read their lists once each',
+      title: 'Closed Places, Capture and Fuel read once each',
       entry: 'ui',
       proves: ['one-read-each'],
       async run(ctx) {
         // Pass-through routes (times 0) that count; a live route turns the HTTP cache off, so every read is seen.
         const places = await ctx.intercept('listPlaces', { times: 0 });
-        const tokens = await ctx.intercept('listScopedTokens', { times: 0 });
+        const tokens = await ctx.intercept('listScopedTokens', { times: 0 }); // Capture's and Fuel's lists
+        const targets = await ctx.intercept('getNutritionTargets', { times: 0 });
         try {
           await load(ctx);
           await until('the closed headers’ counts', async () => {
             const p = await headerText(ctx, 'places');
             const t = await headerText(ctx, 'capture');
-            return /\d+ places?/.test(p) && /\d+ tokens?/.test(t);
+            const f = await headerText(ctx, 'fuel');
+            return /\d+ places?/.test(p) && /\d+ tokens?/.test(t) && /\d cal$|No targets$/.test(f);
           });
           await ctx.ui.settle();
-          if (places.passed() !== 1 || tokens.passed() !== 1)
+          if (places.passed() !== 1 || tokens.passed() !== 2 || targets.passed() !== 1)
             throw new Error(
-              `reads: places ${places.passed()}, tokens ${tokens.passed()} (expected 1 each)`,
+              `reads: places ${places.passed()} (expected 1), tokens ${tokens.passed()} (2, one per scope), targets ${targets.passed()} (1)`,
             );
         } finally {
           await places.release();
           await tokens.release();
+          await targets.release();
         }
       },
     },
@@ -410,6 +419,7 @@ export const settingsCollapse: Scenario = {
           ['categories', 'New category'],
           ['places', 'New place'],
           ['capture', 'New token for'],
+          ['fuel', 'Cal'],
         ];
         try {
           for (const [id, label] of fields) {
@@ -464,7 +474,7 @@ export const settingsCollapse: Scenario = {
     },
     {
       id: 'arrival',
-      title: '/settings#leetcode and ?google= open their section for the visit only',
+      title: '/settings#leetcode, #fuel and ?google= open their section for the visit only',
       entry: 'ui',
       proves: ['arrival', 'google-return'],
       async run(ctx) {
@@ -481,6 +491,12 @@ export const settingsCollapse: Scenario = {
         if ((await stored(ctx, 'leetcode')) !== null)
           throw new Error('arrival stored the open state');
         await ctx.shot('arrival-leetcode');
+        await load(ctx, '/settings#fuel');
+        await until('Fuel open on arrival', () => isOpen(ctx, 'fuel'));
+        await expectOnly(ctx, ['fuel'], 'arrival on #fuel');
+        if ((await stored(ctx, 'fuel')) !== null) throw new Error('#fuel stored the open state');
+        await ctx.ui.settle();
+        await ctx.shot('arrival-fuel');
         await load(ctx);
         await expectOnly(ctx, [], 'plain load after arrival');
 
@@ -552,7 +568,7 @@ export const settingsCollapse: Scenario = {
     },
     {
       id: 'settings-failed',
-      title: 'A failed settings read: five headers, not ten',
+      title: 'A failed settings read: six headers, the five that need it left out',
       entry: 'ui',
       proves: ['settings-failed'],
       async run(ctx) {
@@ -561,7 +577,7 @@ export const settingsCollapse: Scenario = {
           await load(ctx);
           await ctx.ui.expectText(/Couldn.t load your settings/, 20_000);
           for (const id of SETTINGS_SECTION_IDS) {
-            const want = ['categories', 'places', 'capture', 'notifications', 'data'].includes(id);
+            const want = !['calendar', 'preferences', 'finances', 'flux', 'leetcode'].includes(id);
             if ((await header(ctx, id).count()) !== (want ? 1 : 0))
               throw new Error(`${id}: ${want ? 'missing' : 'shown'} after a failed settings read`);
           }
@@ -603,7 +619,7 @@ export const settingsCollapse: Scenario = {
     },
     {
       id: 'all-open',
-      title: 'All ten open at 390',
+      title: 'Every section open at 390',
       entry: 'ui',
       proves: ['all-open-390'],
       async run(ctx) {

@@ -28,6 +28,7 @@ export const SETTINGS_SECTIONS = [
   'capture',
   'calendar',
   'notifications',
+  'fuel',
   'preferences',
   'finances',
   'flux',

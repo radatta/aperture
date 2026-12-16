@@ -847,7 +847,7 @@ export const fuel: Scenario = {
       async run(ctx) {
         await ready(ctx);
         const S = await shared();
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('notifications');
         ctx.api.writes.recordReminderToggles(); // before the click: cleanup switches every toggle back on
         const logToggle = ctx.page.getByRole('checkbox', { name: /^Log food at/ });
         const proteinToggle = ctx.page.getByRole('checkbox', { name: /^Protein at/ });
@@ -870,6 +870,7 @@ export const fuel: Scenario = {
         );
 
         // Targets: a version from today adds (the recorder files it), reads back, and Remove takes it out.
+        await ctx.ui.openSettings('fuel');
         const section = ctx.page.locator('#fuel');
         const form = section.getByRole('form', { name: 'New targets' });
         await form.getByLabel('Cal', { exact: true }).fill('2345');

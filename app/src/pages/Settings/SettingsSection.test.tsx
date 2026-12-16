@@ -28,7 +28,7 @@ async function page(path = '/settings', api: ApiClient = stub()) {
 }
 
 describe('Settings sections: collapsed by default, remembered per device', () => {
-  it('a fresh device shows ten closed headers, each a button in a heading', async () => {
+  it('a fresh device shows every header closed, each a button in a heading', async () => {
     await page();
     // In page order, and the list the seed and the devcheck helper key on is the same one.
     expect(headers().map((b) => b.getAttribute('aria-controls'))).toEqual(
@@ -255,6 +255,35 @@ describe('Settings sections: attention shows in the header', () => {
     await waitFor(() => expect(header('calendar')!.textContent).toContain('Not connected'));
   });
 
+  it('Fuel’s summary: today’s calories, never a later version’s; “No targets” only once read', async () => {
+    const api = createStubClient({ seed: false, storageKey: `s-${Math.random()}` });
+    const macros = { proteinG: 150, fatG: 60, carbsG: 200 };
+    await api.setNutritionTargets({ effectiveFrom: '2099-01-01', cal: 2500, ...macros });
+    const later = await page('/settings', api);
+    await waitFor(() => expect(header('fuel')!.textContent).toBe('FuelNo targets'));
+    expectSectionFlagsMatch(); // setup.ts's guard only sees the last render
+    later.unmount();
+
+    await api.setNutritionTargets({ effectiveFrom: '2026-01-01', cal: 2000, ...macros });
+    const set = await page('/settings', api);
+    await waitFor(() => expect(header('fuel')!.textContent).toBe('Fuel2,000 cal'));
+    expectSectionFlagsMatch();
+    set.unmount();
+
+    const pending = stub();
+    pending.getNutritionTargets = () => new Promise(() => {});
+    const loading = await page('/settings', pending);
+    await waitFor(() => expect(header('categories')!.textContent).toMatch(/\d+ categor/));
+    expect(header('fuel')!.textContent).toBe('Fuel');
+    expectSectionFlagsMatch();
+    loading.unmount();
+
+    const failed = stub();
+    failed.getNutritionTargets = () => Promise.reject(new Error('503'));
+    await page('/settings', failed);
+    await waitFor(() => expect(header('fuel')!.textContent).toBe('FuelDidn’t load'));
+  });
+
   it('a summary counts loaded data only — none while the read is pending or failed', async () => {
     const api = stub();
     api.listPlaces = () => new Promise(() => {});
@@ -271,12 +300,16 @@ describe('Settings sections: attention shows in the header', () => {
     const cats = vi.spyOn(api, 'listCategories');
     const places = vi.spyOn(api, 'listPlaces');
     const tokens = vi.spyOn(api, 'listScopedTokens');
+    const targets = vi.spyOn(api, 'getNutritionTargets');
     await page('/settings', api);
     await waitFor(() => expect(header('places')!.textContent).toMatch(/\d+ place/));
     await waitFor(() => expect(header('capture')!.textContent).toMatch(/\d+ token/));
     expect(cats).toHaveBeenCalledTimes(1);
     expect(places).toHaveBeenCalledTimes(1);
-    expect(tokens).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(header('fuel')!.textContent).toMatch(/ cal$|No targets$/));
+    // One list per scope: Capture's, and Fuel's health tokens.
+    expect(tokens.mock.calls.map(([scope]) => scope).sort()).toEqual(['capture', 'health']);
+    expect(targets).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -285,7 +318,7 @@ describe('Settings sections: links open their section', () => {
     delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   });
 
-  it.each(['flux', 'notifications', 'leetcode', 'calendar', 'places'] as const)(
+  it.each(['flux', 'notifications', 'leetcode', 'calendar', 'places', 'fuel'] as const)(
     '/settings#%s opens that section for the visit, without storing it',
     async (id) => {
       Element.prototype.scrollIntoView = vi.fn();
@@ -350,7 +383,7 @@ describe('Settings sections: links open their section', () => {
 });
 
 describe('Settings sections: while settings load, and when they fail', () => {
-  it('ten headers show while settings are still loading', async () => {
+  it('every header shows while settings are still loading', async () => {
     const api = stub();
     api.getSettings = () => new Promise(() => {});
     await page('/settings', api);
@@ -365,7 +398,7 @@ describe('Settings sections: while settings load, and when they fail', () => {
     await screen.findByText(/Couldn.t load your settings/);
     await waitFor(() =>
       expect(headers().map((b) => b.getAttribute('aria-controls'))).toEqual(
-        ['categories', 'places', 'capture', 'notifications', 'data'].map(
+        ['categories', 'places', 'capture', 'notifications', 'fuel', 'data'].map(
           (id) => `settings-panel-${id}`,
         ),
       ),
@@ -418,6 +451,30 @@ describe('Settings sections: every alert reaches its header', () => {
       'Didn’t load',
       (api) => {
         api.listRolls = () => Promise.reject(new Error('503'));
+      },
+    ],
+    [
+      'Fuel targets failed',
+      ['fuel'],
+      'Didn’t load',
+      (api) => {
+        api.getNutritionTargets = () => Promise.reject(new Error('503'));
+      },
+    ],
+    [
+      'food rules failed',
+      ['fuel'],
+      'Didn’t load',
+      (api) => {
+        api.getNutritionProfile = () => Promise.reject(new Error('503'));
+      },
+    ],
+    [
+      'token lists failed',
+      ['capture', 'fuel'],
+      'Didn’t load',
+      (api) => {
+        api.listScopedTokens = () => Promise.reject(new Error('503'));
       },
     ],
   ];

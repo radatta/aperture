@@ -3,10 +3,14 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { fuelLibraryFixtureMd, fuelSeedFixture, FX_ALLERGEN } from '@aperture/shared';
 import { createStubClient } from '../../data/stubClient';
+import { openAllSettingsSections } from '../../test/settingsSections';
 import { renderWithProviders } from '../../test/utils';
 import { FuelSection } from './FuelSection';
 
-beforeEach(() => globalThis.localStorage?.clear());
+beforeEach(() => {
+  globalThis.localStorage?.clear();
+  openAllSettingsSections();
+});
 
 const stub = () => createStubClient({ seed: false, storageKey: `fuel-settings-${Math.random()}` });
 const alerts = () =>
@@ -14,6 +18,13 @@ const alerts = () =>
     .getAllByRole('alert')
     .map((a) => a.textContent)
     .join(' ');
+// Closed by its header, as a collapse leaves it: what went wrong must still show there.
+async function closedHeader(user: ReturnType<typeof userEvent.setup>) {
+  const b = screen.getByRole('button', { name: /^Fuel/ });
+  await user.click(b);
+  expect(b.getAttribute('aria-expanded')).toBe('false');
+  return b.textContent;
+}
 
 describe('Settings › Fuel: targets', () => {
   it('first targets need all four macros: says so inline and keeps the numbers', async () => {
@@ -26,6 +37,7 @@ describe('Settings › Fuel: targets', () => {
     await waitFor(() => expect(alerts()).toMatch(/cal, proteinG, fatG and carbsG/));
     expect(screen.getByLabelText<HTMLInputElement>('Cal').value).toBe('2000');
     expect((await api.getNutritionTargets()).versions).toHaveLength(0);
+    expect(await closedHeader(user)).toBe('FuelNot saved');
   });
 
   it('refuses a non-number before sending', async () => {
@@ -93,6 +105,24 @@ describe('Settings › Fuel: targets', () => {
     expect((await api.getNutritionTargets()).versions).toHaveLength(0);
   });
 
+  it('a failed remove says so in the row and the closed header', async () => {
+    const api = stub();
+    await api.setNutritionTargets({
+      effectiveFrom: '2026-01-01',
+      cal: 2000,
+      proteinG: 150,
+      fatG: 60,
+      carbsG: 200,
+    });
+    vi.spyOn(api, 'deleteNutritionTargets').mockRejectedValue(new Error('Server said no'));
+    const user = userEvent.setup();
+    renderWithProviders(<FuelSection />, { api });
+    await user.click(await screen.findByRole('button', { name: 'Remove targets from 2026-01-01' }));
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    await screen.findByText(/Couldn’t remove — Server said no/);
+    expect(await closedHeader(user)).toBe('FuelNot done');
+  });
+
   it('a failed read shows the load error, never "no targets"', async () => {
     const api = stub();
     vi.spyOn(api, 'getNutritionTargets').mockRejectedValue(new Error('down'));
@@ -126,6 +156,7 @@ describe('Settings › Fuel: food rules', () => {
     await user.click(screen.getByRole('button', { name: 'Save rules' }));
     await waitFor(() => expect(alerts()).toMatch(/Server said no/));
     expect(screen.getByLabelText<HTMLTextAreaElement>('Diet notes').value).toBe('Keep me');
+    expect(await closedHeader(user)).toBe('FuelNot saved');
   });
 });
 
@@ -147,6 +178,8 @@ describe('Settings › Fuel: import', () => {
     expect(check.textContent).toMatch(/1 row skipped/);
     expect(check.textContent).toMatch(/a macro is missing/);
     expect(await api.searchFoods({ query: 'Sample' })).toHaveLength(0);
+    expect(await closedHeader(user)).toMatch(/^FuelCheck the import/);
+    await user.click(screen.getByRole('button', { name: /^Fuel/ }));
 
     await user.click(screen.getByRole('button', { name: 'Import' }));
     const done = await screen.findByRole('region', { name: 'Import result' });
@@ -188,6 +221,7 @@ describe('Settings › Fuel: import', () => {
     await waitFor(() => expect(alerts().length).toBeGreaterThan(0));
     expect(screen.getByLabelText<HTMLTextAreaElement>('Or paste it').value).toBe('not json at all');
     expect(imp).not.toHaveBeenCalled();
+    expect(await closedHeader(user)).toBe('FuelImport problem');
   });
 
   it('a chunk that fails mid-import says where it stopped and keeps what landed', async () => {
