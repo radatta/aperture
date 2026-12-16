@@ -213,7 +213,7 @@ SK (type-prefixed range keys):
                                 Send-test candidates, this user's last send / error, when each reminder or
                                 nudge was last switched back on or re-paced, the send queue: a device's retry
                                 of a transient failure and its misses waiting for a catch-up, and the habit
-                                nudges' state (first sight, each kind's cached due time, hold and drop;
+                                nudges' state (first sight, each kind's cached last activity, hold and drop;
                                 written by the poller only, tasks/reminders.md §2b)
   (task# / plan# rows on the remind index also carry remindArmedAt — table-only, never on the entity: when
   their current fire time was set, for the armed-before-it-fires rule)

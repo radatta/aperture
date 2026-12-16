@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import {
   DAY_REMINDER_TIME,
   FUEL_LOG_SINCE,
@@ -7,13 +7,10 @@ import {
   HABIT_DAILY_CAP,
   NUDGE_HOLD_MAX_MIN,
   NUDGE_RANGES,
-  NUDGE_SETTING_KEYS,
-  nudgeSettingsOf,
   RITUAL_TIMES,
   fmtClock12,
   fmtHour12,
   inNudgeWindow,
-  nudgeSettingsError,
   nudgeWindow,
   PUSH_NO_DEVICE_ERROR,
   PUSH_UNCONFIGURED_ERROR,
@@ -34,7 +31,7 @@ import { LoadError } from '../../components/LoadError';
 import { Select } from '../../components/Select';
 import { Text } from '../../components/Text';
 import { useNow } from '../../lib/useNow';
-import { useSettings, useUpdateSettings } from '../../data/hooks/useSettings';
+import { useSettings } from '../../data/hooks/useSettings';
 import {
   usePushStamp,
   usePushStatus,
@@ -57,6 +54,8 @@ import {
 import { deviceLines, pollerLines, testPending } from '../../modules/push/health';
 import type { HealthLine } from '../../modules/push/health';
 import { SectionFlag, SettingsSection } from './SettingsSection';
+import { useSettingChoices } from './useSettingChoices';
+import type { SettingChoices } from './useSettingChoices';
 
 // "Removed from another device", worded for what this browser can do next — never pointing at an Enable
 // button the state doesn't show.
@@ -137,10 +136,14 @@ const range = (key: NudgeSettingKey, label: (n: number) => string) => {
 };
 const PICKS: Record<
   NudgeSettingKey,
-  { label: string; options: { value: string; label: string }[] }
+  { label: string; name?: string; options: { value: string; label: string }[] }
 > = {
   nudgeStartHour: { label: 'Nudge hours from', options: range('nudgeStartHour', hourLabel) },
-  nudgeEndHour: { label: 'until', options: range('nudgeEndHour', hourLabel) },
+  nudgeEndHour: {
+    label: 'until',
+    name: 'Nudge hours until',
+    options: range('nudgeEndHour', hourLabel),
+  },
   nudgeJournalGapHours: {
     label: 'Log gap',
     options: range('nudgeJournalGapHours', (n) => `${n} h`),
@@ -150,10 +153,6 @@ const PICKS: Record<
     options: range('nudgeFluxTarget', String),
   },
 };
-const HOUR_KEYS: readonly NudgeSettingKey[] = ['nudgeStartHour', 'nudgeEndHour'];
-
-// Both cards save through one scope, so their saves go in the order they were tapped.
-const SAVE_SCOPE = 'notifications';
 
 // Settings › Notifications (docs/areas/tasks/reminders.md): which reminders ping, which devices get them,
 // and whether it's all working — the poller's heartbeat, its last send or error, each device's (D6).
@@ -171,31 +170,26 @@ export function NotificationsSection() {
 }
 
 function RemindersCard({ settings }: { settings: Settings }) {
-  const update = useUpdateSettings(SAVE_SCOPE);
+  const choices = useSettingChoices(settings);
   return (
     <Card className="flex flex-col gap-3">
       <Text size="sm" tone="muted">
         Remind me about:
       </Text>
       {REMINDERS.map((k) => (
-        <KindToggle key={k.key} kind={k} settings={settings} update={update} />
+        <KindToggle key={k.key} kind={k} choices={choices} />
       ))}
-      <ToggleNotSaved update={update} />
     </Card>
   );
 }
 
-type Update = ReturnType<typeof useUpdateSettings>;
-
 function KindToggle({
   kind: k,
-  settings,
-  update,
+  choices,
   note,
 }: {
   kind: Kind;
-  settings: Settings;
-  update: Update;
+  choices: SettingChoices;
   note?: string | null;
 }) {
   const id = useId();
@@ -205,11 +199,9 @@ function KindToggle({
       <label className="flex items-center gap-2">
         <input
           type="checkbox"
-          // A row from before the toggles reads undefined: on (reminderEnabled).
-          checked={settings[k.key] !== false}
-          disabled={update.isPending}
+          checked={choices.shown[k.key]}
           aria-describedby={id}
-          onChange={(e) => update.mutate({ [k.key]: e.target.checked })}
+          onChange={(e) => choices.choose(k.key, e.target.checked)}
         />
         <Text size="sm">{k.label}</Text>
       </label>
@@ -223,82 +215,21 @@ function KindToggle({
           </Text>
         )}
       </div>
+      <NotSaved error={choices.toggleError(k.key)} className="pl-6" />
     </div>
   );
 }
 
-const ToggleNotSaved = ({ update }: { update: Update }) =>
-  update.isError && (
-    <div role="alert">
+// Under the control it speaks for, so it's on screen where the tap was.
+const NotSaved = ({ error, className }: { error: string | null; className?: string }) =>
+  error && (
+    <div role="alert" className={className}>
       <SectionFlag tone="danger" label="Not saved" />
-      <Text size="xs" tone="danger">
-        Couldn&apos;t save that — try again.
+      <Text size="xs" tone="danger" className="break-words">
+        {error}
       </Text>
     </div>
   );
-
-// The hours and pace as chosen here but not (yet) saved. A choice stays on screen until it's saved or changed, and
-// each key keeps its own refusal: the mutation's `isError` only speaks for its newest save.
-function useNudgePicks(saved: NudgeSettings) {
-  const update = useUpdateSettings(SAVE_SCOPE);
-  const [picked, setPicked] = useState<Partial<NudgeSettings>>({});
-  const [refused, setRefused] = useState<Partial<Record<NudgeSettingKey, string>>>({});
-  // Each key's newest save still on its way; an older one's answer no longer matters.
-  const saving = useRef(new Map<NudgeSettingKey, symbol>());
-  const shown: NudgeSettings = { ...saved, ...picked };
-
-  function choose(key: NudgeSettingKey, value: number) {
-    // Back on the saved value with no save on its way: nothing of this key's left to send.
-    const back = value === saved[key] && !saving.current.has(key);
-    const pickIn = (p: Partial<NudgeSettings>) =>
-      back ? without(p, [key]) : { ...p, [key]: value };
-    const next = pickIn(picked);
-    setPicked(pickIn);
-    setRefused((r) => without(r, [key]));
-    const isHour = HOUR_KEYS.includes(key);
-    const invalid = isHour && nudgeSettingsError({ ...saved, ...next });
-    if (invalid) {
-      if (!back) setRefused((r) => ({ ...r, [key]: invalid }));
-      return;
-    }
-    // The hours are checked as a pair, so the other one goes along if it's still unsaved.
-    const keys = (isHour ? HOUR_KEYS : [key]).filter(
-      (k) => next[k] !== undefined && (k === key || !saving.current.has(k)),
-    );
-    if (keys.length) save(keys, Object.fromEntries(keys.map((k) => [k, next[k]])));
-  }
-
-  function save(keys: NudgeSettingKey[], patch: Partial<NudgeSettings>) {
-    const mine = Symbol();
-    for (const k of keys) saving.current.set(k, mine);
-    setRefused((r) => without(r, keys));
-    const settle = () => {
-      const own = keys.filter((k) => saving.current.get(k) === mine);
-      for (const k of own) saving.current.delete(k);
-      return own;
-    };
-    update.mutateAsync(patch).then(
-      () => {
-        const own = settle();
-        setPicked((p) => without(p, own));
-      },
-      (e: unknown) => {
-        const own = settle();
-        setRefused((r) => ({ ...r, ...Object.fromEntries(own.map((k) => [k, errText(e)])) }));
-      },
-    );
-  }
-
-  const invalid = nudgeSettingsError(shown);
-  const why = NUDGE_SETTING_KEYS.map((k) => refused[k]).find((m) => m !== undefined);
-  const error = invalid ? `${invalid} — not saved.` : why ? `Couldn’t save that: ${why}` : null;
-  return { shown, choose, error };
-}
-const without = <T extends object>(o: T, keys: readonly (keyof T)[]): T => {
-  const out = { ...o };
-  for (const k of keys) delete out[k];
-  return out;
-};
 
 // When the hours start before the day does, when nudges really begin (nudgeWindow's floor).
 function dayStartNote({ nudgeStartHour, nudgeEndHour }: NudgeSettings, dayStartHour: number) {
@@ -310,37 +241,42 @@ function dayStartNote({ nudgeStartHour, nudgeEndHour }: NudgeSettings, dayStartH
 }
 
 function NudgesCard({ settings }: { settings: Settings }) {
-  const update = useUpdateSettings(SAVE_SCOPE);
-  // Read here too: the render that drops a saved choice then already has the value it saved as.
-  const now = useSettings().data ?? settings;
-  const saved = nudgeSettingsOf(now);
-  const { shown, choose, error } = useNudgePicks(saved);
-  const today = todayKey(now.dayStartHour);
-  const hours = nudgeWindow(today, saved, userDueEpoch, now.dayStartHour);
-  const startNote = dayStartNote(saved, now.dayStartHour);
-  const toggle = (kind: Kind, note?: string | null) => (
-    <KindToggle key={kind.key} kind={kind} settings={now} update={update} note={note} />
-  );
+  const choices = useSettingChoices(settings);
+  const { saved, shown, choose } = choices;
+  const { dayStartHour } = settings;
+  const today = todayKey(dayStartHour);
+  const hours = nudgeWindow(today, saved, userDueEpoch, dayStartHour);
+  const startNote = dayStartNote(saved, dayStartHour);
   const pick = (key: NudgeSettingKey) => (
     <Select
       label={PICKS[key].label}
+      aria-label={PICKS[key].name}
       value={String(shown[key])}
       options={PICKS[key].options}
       onChange={(e) => choose(key, Number(e.target.value))}
       className="w-32"
     />
   );
+  const pace = (key: NudgeSettingKey) => (
+    <div className="flex flex-col gap-1 pl-6">
+      {pick(key)}
+      <NotSaved error={choices.paceError(key)} />
+    </div>
+  );
   return (
     <Card className="flex flex-col gap-3">
       <Text size="sm" tone="muted">
         Nudges:
       </Text>
-      {RITUALS.map((k) => toggle(k))}
+      {RITUALS.map((k) => (
+        <KindToggle key={k.key} kind={k} choices={choices} />
+      ))}
       <div className="flex flex-col gap-1">
         <div className="flex flex-wrap gap-3">
           {pick('nudgeStartHour')}
           {pick('nudgeEndHour')}
         </div>
+        <NotSaved error={choices.hoursError} />
         <Text size="xs" tone="muted">
           The four below keep to these hours. The two above keep their own times.
         </Text>
@@ -350,30 +286,25 @@ function NudgesCard({ settings }: { settings: Settings }) {
           </Text>
         )}
       </div>
-      {FUEL.map((k) =>
-        toggle(
-          k,
-          inNudgeWindow(userDueEpoch(today, k.time), hours)
-            ? null
-            : 'Outside your nudge hours, so it won’t go.',
-        ),
-      )}
-      {toggle(LOG)}
-      <div className="pl-6">{pick('nudgeJournalGapHours')}</div>
-      {toggle(FLUX)}
-      <div className="pl-6">{pick('nudgeFluxTarget')}</div>
+      {FUEL.map((k) => (
+        <KindToggle
+          key={k.key}
+          kind={k}
+          choices={choices}
+          note={
+            shown[k.key] && !inNudgeWindow(userDueEpoch(today, k.time), hours)
+              ? 'Outside your nudge hours, so it won’t go.'
+              : null
+          }
+        />
+      ))}
+      <KindToggle kind={LOG} choices={choices} />
+      {pace('nudgeJournalGapHours')}
+      <KindToggle kind={FLUX} choices={choices} />
+      {pace('nudgeFluxTarget')}
       <Text size="xs" tone="muted">
         {`Log and Flux: never more than ${HABIT_DAILY_CAP} of each a day. One due during a calendar event waits for it to end, up to ${NUDGE_HOLD_MAX_MIN} min.`}
       </Text>
-      <ToggleNotSaved update={update} />
-      {error && (
-        <div role="alert">
-          <SectionFlag tone="danger" label="Not saved" />
-          <Text size="xs" tone="danger" className="break-words">
-            {error}
-          </Text>
-        </div>
-      )}
     </Card>
   );
 }

@@ -322,12 +322,12 @@ describe('habit nudges — Log', () => {
   it('a gap shortened mid-day: the next Log nudge is a full gap after the change', async () => {
     const w = world({ ...LOG_ONLY, nudgeJournalGapHours: 8 });
     await w.seen();
-    const app = new BackendClient(w.repo(), { userId: U, now: () => AT('13:00') });
-    await app.updateSettings({ nudgeJournalGapHours: 1 }); // 09:00 would have been due long ago
-    await w.tick(AT('13:00'));
-    await w.tick(AT('13:59'));
+    const app = new BackendClient(w.repo(), { userId: U, now: () => AT('09:30') });
+    await app.updateSettings({ nudgeJournalGapHours: 1 }); // from the hours' start, 09:00 would be overdue now
+    await w.tick(AT('09:30'));
+    await w.tick(AT('10:29'));
     expect(w.push.sends).toHaveLength(0);
-    await w.tick(AT('14:00'));
+    await w.tick(AT('10:30'));
     expect(w.push.sends).toHaveLength(1);
   });
 

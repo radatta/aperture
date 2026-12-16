@@ -35,8 +35,8 @@ Notifications:
 | `habitFlux`     | toward a daily Flux target, in nudge hours    | `nudgeFlux`     |
 
 Fuel adds two evening nudges, `fuelLog` (19:00) and `fuelProtein` (20:30), with toggles `nudgeFuelLog` and
-`nudgeFuelProtein`; their rules are in [Fuel](../fuel/index.md) → _Nudges_. A nudge (a ritual or Fuel's) is
-about the day, not a task: never batched, never caught up, and its tap opens its own page.
+`nudgeFuelProtein`; their rules are in [Fuel](../fuel/index.md) → _Nudges_. A nudge (a ritual, Fuel's, Log's or
+Flux's) is about the day, not a task: never batched, never caught up, and its tap opens its own page.
 
 - Times are the user's zone (`userDueEpoch`), DST-safe. Only open tasks ping: not done, not cancelled, not
   tombstoned. Errands and parts ping like any task.
@@ -135,14 +135,24 @@ hours**, so doing the thing resets it.
   dropped at once, so a reload doesn't repeat it (on iPhone, iOS raises the keyboard on one tap: WebKit doesn't
   let programmatic focus open it). Flux opens `/flux`.
 - **State:** one row per user, `pq#n`, inside the poller's one range read (`pq#` … `ptest#`), so a quiet tick
-  reads nothing more. It caches each kind's due time; the activity reads (one Log or Flux range query) and the
-  Google read run only when a cached due time has come. Written with a condition on its `updatedAt`.
+  reads nothing more. It caches each kind's last activity (Flux: the day's count too), hold and drop, which give the due time; the activity reads (one Log or Flux range query) and the
+  Google read run only when that due time has come. Written with a condition on its `updatedAt`.
 - **Settings › Notifications:** the task reminders keep their card; the "Nudges" card holds the two rituals (their own
   times), the nudge hours, then Fuel, Log and Flux, the four the hours bound. A muted line under a Fuel toggle says
   when its time is outside the hours, and one under the hours says when a start before the day start really begins.
-  Each choice saves at once, in order, as its own key. One that isn't saved — hours that end before they start, a
-  refused save — stays on screen with its reason and the header's "Not saved". The BFF refuses the same hours, by
+  Each choice saves at once, in order, as its own key; nothing is disabled meanwhile, and an offline save fails rather
+  than waiting unsaid. A choice that isn't saved — hours that end before they start, a refused save — says why under its
+  own control, with the header's "Not saved": a select keeps the choice on screen, a toggle goes back, so one more tap
+  tries again. The BFF refuses the same hours, by
   name, on the merged settings.
+
+- **Known limits** (to fix with the changeable Fuel times, which touch the same code):
+  - Moving the day start to an earlier hour isn't a pace change, so it stamps no arm time: when the day starts later than
+    the nudge hours do, a Log nudge can go at once.
+  - Deleting the newest Log entry or Flux set moves the last activity back: the next nudge can then count as over 75 min
+    late and be dropped, and a Flux count that had reached the target isn't read again that day.
+  - The busy read's 3 s is per due nudge: Log and Flux due in one tick with Google hanging is 6 s before any send, so a
+    task reminder in that tick can go a minute later.
 
 ## 3. Delivery
 
@@ -317,7 +327,7 @@ proves the whole chain. The BFF never holds the private key.
     stuck-tick bound below. Users are taken in an order rotated each
     minute, so one whose device keeps timing out can't delay the others every tick. The nudges add a plan read twice a day. The habit nudges add nothing to a quiet tick (their row is in
     the range); a due one adds a Log or Flux range Query and, for a user with Google, at most one busy read of
-    up to 3 s — at most 12 a day, under a cent a month. A quiet tick writes no log line of its own; Lambda's START/END/REPORT lines come to about 17 MB a month
+    up to 3 s — one per due time, so at most the nudge hours ÷ the gap a kind a day, under a cent a month. A quiet tick writes no log line of its own; Lambda's START/END/REPORT lines come to about 17 MB a month
     per stage, against CloudWatch's free 5 GB.
   - Worst case is a tick stuck at the 20 s timeout every minute: 1,440 × 20 s × 0.25 GB = 7,200 GB-s, about
     **$0.12/day of compute**, about $0.15/day with DynamoDB and logs, with pushes capped by the guard.
@@ -387,8 +397,7 @@ Answers from 2026-11-03/04 (the branch `localNotes/decisions.md` has the full lo
   a session = sets within 30 min, Flux tap opens the library.
 - **D28 Busy never silences a nudge:** held to the event's end, at most 45 min, never past the window; a
   lapsed Google sign-in or any read failure reads as free. The poller reads Google itself — its role gains
-  `ssm:GetParameter` on `google/client_id`, `google/client_secret` and `google/tokens/*`, read only (INFRA §5) —
-  rather than calling the BFF.
+  a read-only grant on Google's SSM credentials (INFRA §4) — rather than calling the BFF.
 - **D29 Missed nudges are dropped, never caught up,** and first sight anchors the gap.
 - **D30 Copy is facts and counts,** never "missed" or "you haven't" (PRODUCT.md).
 - **D31 Dev proof:** a devcheck run of its own (~65–75 min, owed when a branch touches the nudge code: DEV-CHECK.md →

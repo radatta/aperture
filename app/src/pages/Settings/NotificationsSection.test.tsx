@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
+import { onlineManager } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import { PUSH_NO_DEVICE_ERROR, PUSH_UNCONFIGURED_ERROR } from '@aperture/shared';
 import type { PushStatus } from '@aperture/shared';
+import { qk } from '../../data/queryKeys';
 import { createStubClient } from '../../data/stubClient';
 import { renderWithProviders } from '../../test/utils';
 import { openAllSettingsSections } from '../../test/settingsSections';
@@ -101,7 +103,7 @@ describe('Settings › Notifications: the toggles', () => {
     renderWithProviders(<NotificationsSection />, { api });
     const timed = await toggle(/^Timed deadlines$/);
     await user.click(timed);
-    expect((await screen.findByRole('alert')).textContent).toMatch(/Couldn't save that/);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Couldn’t save that/);
     expect(timed.checked).toBe(true);
     expect((await api.getSettings()).remindTimed).toBe(true);
   });
@@ -110,7 +112,7 @@ describe('Settings › Notifications: the toggles', () => {
 describe('Settings › Notifications: the Nudges card', () => {
   const pick = (name: RegExp) => screen.findByRole<HTMLSelectElement>('combobox', { name });
   const FROM = /^Nudge hours from$/;
-  const UNTIL = /^until$/;
+  const UNTIL = /^Nudge hours until$/;
   const GAP = /^Log gap$/;
   const TARGET = /^Flux sessions a day$/;
   const OUTSIDE = 'Outside your nudge hours, so it won’t go.';
@@ -220,7 +222,7 @@ describe('Settings › Notifications: the Nudges card', () => {
     const realUpdate = api.updateSettings.bind(api);
     const calls = heldSaves(api);
     const user = userEvent.setup();
-    renderWithProviders(<NotificationsSection />, { api });
+    const { client } = renderWithProviders(<NotificationsSection />, { api });
     const gap = await pick(GAP);
     const target = await pick(TARGET);
     await user.selectOptions(gap, '5');
@@ -246,7 +248,7 @@ describe('Settings › Notifications: the Nudges card', () => {
     expect([gap.value, target.value]).toEqual(['5', '4']);
     // Once saved it's the server's again: a change made elsewhere shows.
     await act(() => realUpdate({ nudgeJournalGapHours: 7 }).then(() => undefined));
-    act(() => void window.dispatchEvent(new Event('visibilitychange')));
+    await act(() => client.refetchQueries({ queryKey: qk.settings() }));
     await waitFor(() => expect(gap.value).toBe('7'));
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -268,6 +270,126 @@ describe('Settings › Notifications: the Nudges card', () => {
     expect(gap.value).toBe('3');
   });
 
+  it('an hour changed again while its first save is on its way, to one that can’t be saved yet: kept with why, and it goes once the pair is fixed', async () => {
+    const api = stub();
+    const calls = heldSaves(api);
+    const user = userEvent.setup();
+    renderWithProviders(<NotificationsSection />, { api });
+    const from = await pick(FROM);
+    await user.selectOptions(from, '9');
+    await user.selectOptions(from, '22');
+    await waitFor(() => expect(calls).toHaveLength(1));
+    calls[0]!.ok();
+    await waitFor(async () => expect((await api.getSettings()).nudgeStartHour).toBe(9));
+    expect(from.value).toBe('22');
+    expect(screen.getByRole('alert').textContent).toContain('must start before they end');
+    await user.selectOptions(await pick(UNTIL), '23');
+    await waitFor(() => expect(calls).toHaveLength(2));
+    calls[1]!.ok();
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(calls[1]!.patch).toEqual({ nudgeStartHour: 22, nudgeEndHour: 23 });
+    expect(from.value).toBe('22');
+  });
+
+  it('the same, with the pair fixed before that first save answers: both new hours go', async () => {
+    const api = stub();
+    const calls = heldSaves(api);
+    const user = userEvent.setup();
+    renderWithProviders(<NotificationsSection />, { api });
+    await user.selectOptions(await pick(FROM), '9');
+    await user.selectOptions(await pick(FROM), '22');
+    await user.selectOptions(await pick(UNTIL), '23');
+    await waitFor(() => expect(calls).toHaveLength(1));
+    calls[0]!.ok();
+    await waitFor(() => expect(calls).toHaveLength(2));
+    calls[1]!.ok();
+    await waitFor(async () =>
+      expect(await api.getSettings()).toMatchObject({ nudgeStartHour: 22, nudgeEndHour: 23 }),
+    );
+    expect((await pick(FROM)).value).toBe('22');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a toggle keeps the focus and takes a second tap while its save is on the way; both go, in order', async () => {
+    const api = stub();
+    const calls = heldSaves(api);
+    const user = userEvent.setup();
+    renderWithProviders(<NotificationsSection />, { api });
+    const box = await toggle(/^Flux toward a daily target$/);
+    await user.click(box);
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(box.checked).toBe(false);
+    expect(document.activeElement).toBe(box);
+    await user.keyboard(' ');
+    expect(box.checked).toBe(true);
+    calls[0]!.ok();
+    await waitFor(() => expect(calls).toHaveLength(2));
+    calls[1]!.ok();
+    await waitFor(async () => expect((await api.getSettings()).nudgeFlux).toBe(true));
+    expect(calls.map((c) => c.patch)).toEqual([{ nudgeFlux: false }, { nudgeFlux: true }]);
+    expect(box.checked).toBe(true);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it('each error sits with its own control: a refused toggle goes back and one more tap saves it; a refused gap stays under Log gap; the hours’ stays with the hours', async () => {
+    const api = stub();
+    vi.spyOn(api, 'updateSettings')
+      .mockRejectedValueOnce(new Error('updateSettings failed (503)'))
+      .mockRejectedValueOnce(new Error('updateSettings failed (503)'));
+    const user = userEvent.setup();
+    renderWithProviders(<NotificationsSection />, { api });
+    const box = await toggle(/^Plan your day/);
+    const alertBy = (el: HTMLElement) =>
+      within(el.closest('label')!.parentElement!).findByRole('alert');
+    await user.click(box);
+    expect((await alertBy(box)).textContent).toBe('Couldn’t save that — try again.');
+    expect(box.checked).toBe(true);
+    const gap = await pick(GAP);
+    await user.selectOptions(gap, '2');
+    expect((await alertBy(gap)).textContent).toContain('503');
+    const from = await pick(FROM);
+    await user.selectOptions(from, '22');
+    const hours = from.closest('label')!.parentElement!.parentElement!;
+    expect((await within(hours).findByRole('alert')).textContent).toContain('must start before');
+    expect(screen.getAllByRole('alert')).toHaveLength(3);
+    await user.click(box);
+    await waitFor(async () => expect((await api.getSettings()).nudgeMorning).toBe(false));
+    expect(box.checked).toBe(false);
+    expect(screen.getAllByRole('alert')).toHaveLength(2);
+  });
+
+  it('offline, a choice fails and says so, never held back looking saved', async () => {
+    const api = stub();
+    const update = vi.spyOn(api, 'updateSettings').mockRejectedValue(new Error('Load failed'));
+    const user = userEvent.setup();
+    renderWithProviders(<NotificationsSection />, { api });
+    const gap = await pick(GAP);
+    onlineManager.setOnline(false);
+    try {
+      await user.selectOptions(gap, '5');
+      expect((await screen.findByRole('alert')).textContent).toContain('Load failed');
+      expect(update).toHaveBeenCalledTimes(1);
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it('a save that landed but whose answer was lost: the error goes once settings read back that choice', async () => {
+    const api = stub();
+    const real = api.updateSettings.bind(api);
+    vi.spyOn(api, 'updateSettings').mockImplementationOnce(async (patch) => {
+      await real(patch);
+      throw new Error('Load failed');
+    });
+    const user = userEvent.setup();
+    const { client } = renderWithProviders(<NotificationsSection />, { api });
+    await user.selectOptions(await pick(GAP), '5');
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    await act(() => client.refetchQueries({ queryKey: qk.settings() }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect((await pick(GAP)).value).toBe('5');
+  });
+
   it('hours ending at 7pm: the Log food toggle says it is outside the nudge hours; inside, no note', async () => {
     const api = stub();
     await api.updateSettings({ nudgeEndHour: 19 });
@@ -280,6 +402,11 @@ describe('Settings › Notifications: the Nudges card', () => {
     expect(described(await toggle(/^Log after a quiet stretch$/))).not.toContain(OUTSIDE);
     await user.selectOptions(await pick(UNTIL), '20');
     await waitFor(() => expect(described(food)).not.toContain(OUTSIDE));
+    expect(described(protein)).toContain(OUTSIDE);
+    // Switched off, it goes nowhere anyway: no note.
+    await user.click(protein);
+    expect(described(protein)).not.toContain(OUTSIDE);
+    await user.click(protein);
     expect(described(protein)).toContain(OUTSIDE);
     await user.selectOptions(await pick(UNTIL), '21');
     await waitFor(() => expect(screen.queryByText(OUTSIDE)).toBeNull());
@@ -345,11 +472,11 @@ describe('Settings › Notifications: the Nudges card', () => {
   it('a value changed elsewhere shows once settings refetch, unless this one has an unsaved choice', async () => {
     const api = stub();
     const user = userEvent.setup();
-    renderWithProviders(<NotificationsSection />, { api });
+    const { client } = renderWithProviders(<NotificationsSection />, { api });
     const from = await pick(FROM);
     await user.selectOptions(from, '22'); // refused: the saved hours end at 9pm
     await api.updateSettings({ nudgeJournalGapHours: 6, nudgeStartHour: 10, nudgeEndHour: 23 });
-    act(() => void window.dispatchEvent(new Event('visibilitychange'))); // back to the app: it refetches
+    await act(() => client.refetchQueries({ queryKey: qk.settings() }));
     await waitFor(async () => expect((await pick(GAP)).value).toBe('6'));
     expect((await pick(UNTIL)).value).toBe('23');
     expect(from.value).toBe('22');

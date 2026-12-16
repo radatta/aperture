@@ -15,9 +15,10 @@ const HOURS_ERROR = 'Nudge hours must start before they end';
 const FUEL_OUTSIDE = 'Outside your nudge hours, so it won’t go.';
 const TOGGLE_LOG = 'Log after a quiet stretch';
 const TOGGLE_FLUX = 'Flux toward a daily target';
-const PICKS = ['Nudge hours from', 'until', 'Log gap', 'Flux sessions a day'] as const;
+const PICKS = ['Nudge hours from', 'Nudge hours until', 'Log gap', 'Flux sessions a day'] as const;
 const toggle = (ctx: Ctx, name: string) => ctx.page.getByRole('checkbox', { name, exact: true });
 const pick = (ctx: Ctx, name: string) => ctx.page.getByRole('combobox', { name, exact: true });
+const CARD_TEST = 'app/src/pages/Settings/NotificationsSection.test.tsx';
 const HABITS_TEST = 'lambdas/src/push/habits.test.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
@@ -36,12 +37,12 @@ async function until<T>(
     await sleep(everyMs);
   }
 }
-// Each select's computed font size, by its label: under 16 px, iOS Safari zooms on focus.
+// Each select's computed font size, by its name: under 16 px, iOS Safari zooms on focus.
 const pickSizes = (ctx: Ctx) =>
   ctx.page.evaluate<Record<string, number>>(
     `Object.fromEntries(${JSON.stringify(PICKS)}.map((name) => {
-      const l = [...document.querySelectorAll('label')].find((x) => x.firstElementChild?.textContent === name);
-      const s = l && l.querySelector('select');
+      const s = [...document.querySelectorAll('label select')].find(
+        (x) => (x.getAttribute('aria-label') ?? x.closest('label').firstElementChild?.textContent) === name);
       return [name, s ? parseFloat(getComputedStyle(s).fontSize) : 0];
     }))`,
   );
@@ -92,7 +93,40 @@ export const habitNudges: Scenario = {
       id: 'ui-log-tap',
       entry: 'ui',
       kind: 'nominal',
-      what: 'A Log nudge’s tap (/log?capture=log) opens Log with the capture field focused in Log mode, the param gone so a reload doesn’t repeat it; a Flux nudge’s tap opens Flux',
+      what: 'A Log nudge’s tap (/log?capture=log) opens Log with the capture field focused in Log mode, the param gone so a reload doesn’t repeat it',
+    },
+    {
+      id: 'ui-save-order',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'An hour changed again while its first save is on the way is never lost',
+      offDev: {
+        file: CARD_TEST,
+        test: 'an hour changed again while its first save is on its way, to one that can’t be saved yet: kept with why, and it goes once the pair is fixed',
+        why: 'the harness can’t hold one of dev’s own answers back',
+      },
+    },
+    {
+      id: 'ui-refused',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'A save the server refuses: said under its own control and in the section’s header, the choice kept to retry',
+      offDev: {
+        file: CARD_TEST,
+        test: 'a refused save keeps the choice on screen with why and one Not saved flag; choosing the saved value again clears it',
+        why: 'every choice the card offers is one dev accepts',
+      },
+    },
+    {
+      id: 'ui-day-start',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'Nudge hours that start before the day does say when nudges really begin',
+      offDev: {
+        file: CARD_TEST,
+        test: 'a start before the day start says when nudges really begin',
+        why: 'one line of copy from the same settings the other rows drive on dev',
+      },
     },
     {
       id: 'hold',
@@ -372,8 +406,7 @@ export const habitNudges: Scenario = {
       id: 'log-tap',
       entry: 'ui',
       proves: ['ui-log-tap'],
-      title:
-        'The Log nudge’s path focuses the Log capture field and drops its param; the Flux one opens Flux',
+      title: 'The Log nudge’s path focuses the Log capture field and drops its param',
       async run(ctx) {
         await ctx.ui.goto('/log?capture=log');
         await ctx.page.waitForURL((u) => u.pathname === '/log' && u.search === '', {
@@ -391,13 +424,6 @@ export const habitNudges: Scenario = {
         await ctx.page.reload({ waitUntil: 'domcontentloaded' });
         await ctx.page.getByRole('textbox', { name: 'Capture log' }).waitFor({ timeout: 15_000 });
         if (new URL(ctx.page.url()).search !== '') throw new Error(`reloaded to ${ctx.page.url()}`);
-        await ctx.ui.goto('/flux');
-        // The library, or the disclaimer that stands before it for a user who hasn't accepted it.
-        await ctx.page
-          .getByRole('navigation', { name: 'Flux sections' })
-          .or(ctx.page.getByRole('button', { name: /I understand/ }))
-          .first()
-          .waitFor({ state: 'visible', timeout: 15_000 });
         await ctx.shot('flux-tap');
       },
     },

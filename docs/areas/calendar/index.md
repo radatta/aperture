@@ -47,20 +47,18 @@ token in SSM; the connected-account list + email live in `Settings`.
 External side-effects are gated exactly like the DDB `Writes` seam, so a smoke/testMode run touches
 nothing real (no SSM token read, no Google fetch, no burned refresh token):
 
-| Effect          | Seam            | Live                         | testMode     |
-| --------------- | --------------- | ---------------------------- | ------------ |
-| DynamoDB writes | `Writes`        | `liveWrites`                 | `noopWrites` |
-| Google + SSM    | `GoogleGateway` | `LiveGoogle` (index.ts only) | `noopGoogle` |
+| Effect          | Seam            | Live                                    | testMode     |
+| --------------- | --------------- | --------------------------------------- | ------------ |
+| DynamoDB writes | `Writes`        | `liveWrites`                            | `noopWrites` |
+| Google + SSM    | `GoogleGateway` | `LiveGoogle` (Lambda entry points only) | `noopGoogle` |
 
 `GoogleGateway` (`lambdas/src/google/gateway.ts`) is account-aware — every method takes the `sub`. Three
 impls: `LiveGoogle` (real `fetch` + SSM, rolled by hand — no `googleapis` lib), `noopGoogle`
 (testMode), `InMemoryGoogle` (stateful test fake). Both seams are switched together in `handleRpc`.
 
-**A second busy reader: the push poller.** The habit nudges' calendar hold ([reminders §2b](../tasks/reminders.md))
-reads busy time the Day view's way (Day-shape calendars; declined, free, focus-time and all-day events don't
-hold) through its own `LiveGoogle`, read only: SSM `google/client_id`, `client_secret` and `tokens/*`, never a
-write. One read of [due, due + 45 min], capped at 3 s; any failure, a lapsed sign-in included, reads as free.
-Send test's testMode never reads Google.
+**A second busy reader: the push poller.** The Log and Flux nudges' calendar hold reads busy time the Day view's way
+through the poller's own `LiveGoogle`, never a write. What holds a nudge and for how long:
+[reminders §2b](../tasks/reminders.md#log-and-flux); the grant: [INFRA §4](../../arch/INFRA.md).
 
 **Blast-radius safety rule:** the `calendar.events` scope can touch any event, but Aperture only ever
 patches/deletes an event whose `eventId` it stored (`task.gcalEventId`, on `gcalAccountId` +

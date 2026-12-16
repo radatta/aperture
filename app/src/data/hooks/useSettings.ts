@@ -8,12 +8,13 @@ export function useSettings() {
   return useQuery({ queryKey: qk.settings(), queryFn: () => api.getSettings() });
 }
 
-// Saves that share a `scope` run one at a time, in the order they were made.
+// Saves that share a `scope` run one at a time, in the order they were made. Offline they fail and say so: the default
+// would hold them back, looking saved, until the app is closed and they are lost.
 export function useUpdateSettings(scope?: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    ...(scope ? { scope: { id: scope } } : {}),
+    ...(scope ? { scope: { id: scope }, networkMode: 'always' as const } : {}),
     mutationFn: (patch: SettingsPatch) => api.updateSettings(patch),
     onSuccess: (next, patch) => {
       qc.setQueryData(qk.settings(), next);

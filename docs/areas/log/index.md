@@ -39,7 +39,7 @@ Logged in the branch's `localNotes/decisions.md`; the ones that shape behaviour:
 
 ## The Log nudge
 
-A push nudge after a quiet stretch with no entry, inside the user's nudge hours ([reminders §2b](../tasks/reminders.md)). Any alive entry in today's or yesterday's bucket resets it, by its `createdAt` — a private one too. The poller reads only times and the count, never an entry's text. Its tap opens `/log?capture=log`: the capture bar in Log mode with its field focused (the private pill and any held nudge reset); the param is dropped at once, so a reload or Back doesn't repeat it.
+A push nudge after a quiet stretch with no entry, inside the user's nudge hours ([reminders §2b](../tasks/reminders.md)). Any alive entry in today's or yesterday's bucket resets it, by its `createdAt` — a private one too. The poller reads only times and the count, never an entry's text. Its tap opens the capture bar in Log mode, the private pill and any held nudge reset.
 
 ## Dev check
 

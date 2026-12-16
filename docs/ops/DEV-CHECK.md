@@ -622,7 +622,9 @@ leaves them **owed** instead: the start of the run says so, the status line read
 ordinary deferral.
 
 **An owed row is unproven, not covered:** the all-clear needs its own run's report too. That run may come first, and
-its proof carries over to a later head while nothing since has touched the scenario's `slowPaths`. Take the lock for
+its proof carries over to another head, a sibling branch's included, while the two heads' `slowPaths` files are
+identical (a `git diff` of the two shas over those paths prints nothing); the PR body names the proved sha. The feature's full run
+names the own run in `--feature` beside its sibling scenario, so the owed rows sit under _This feature_. Take the lock for
 it just before, only with no main Deploy run checking, queued or waiting, and ask the hub to hold the merge line from
 the last fetch before the push until (the run's length − 60 min) into the hold: a merge before that reaches its cap
 mid-run and deploys over the slot. Renew the lock midway.
@@ -631,8 +633,9 @@ Own runs today: `habit-nudges-fire`, its chain `chain-setup` through `log-fire` 
 nudge ~35 min after the arm time, then a Log nudge at an hour; the maintainer's pick, 2026-12-16). It refuses at once,
 never waits, when less than 73 min of LA's day is left or the test user's day hasn't started. Its `slowPaths` name the
 nudges' own files (shared `nudges.ts` and `habitNudges.ts`; `nudges.ts`, `habits.ts` and `fuelNudges.ts` in
-`lambdas/src/push/`; `pushDispatch.ts`, cdk `push-dispatch.ts`, the scenario itself), not `dispatch.ts` or `backend.ts`; the
-rules are covered off dev by the tests beside those files. One Flux and one Log send a run, against a cap of 6 a
+`lambdas/src/push/`; `pushDispatch.ts`, cdk `push-dispatch.ts`, the scenario itself), not `dispatch.ts`, `deliver.ts`, `backend.ts` or the ddb
+repo, which change for other reasons: `nudges.test.ts` and `habits.test.ts` drive the real tick through all four off
+dev. A change there to how a nudge is armed, gathered or sent asks for the chain by name. One Flux and one Log send a run, against a cap of 6 a
 kind a day on the test user: about six chain runs a day.
 
 Walk the plan's matrix through **the edge-case checklist**: empty / max / invalid input; cancel; repeat
