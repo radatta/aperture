@@ -8,7 +8,8 @@ nothing loads it on its own, so `pnpm lanes start --kickoff`'s first prompt open
 ## Talking to the user: through the hub only
 
 The rule — no phone pings, no asking in the pane, every need as `[ask-maintainer]`, the user's pane words relayed
-as `[info]` — and its message shapes live in `docs/ops/HUB.md` → _Messages_, _Checkpoints_. What it means here: in a
+as `[info]` — and its message shapes live in `docs/ops/HUB.md` → _Messages_, _Checkpoints_. The one other shape is an
+autonomous lane's decision choice, an `[ask-hub]` (_Two modes_). What the rule means here: in a
 lane, "ask the user", "tell the user" and "hand the user" anywhere in the docs mean an `[ask-maintainer]` to the
 hub, with the options and the lane's pick or the exact one-line Mac command; the answer comes back as `[relay]`.
 Which hub messages count as the user's approval, and where a go no relay can give is typed — the hub's pane for a
@@ -23,13 +24,55 @@ The user names the mode; collaborative is the default.
   that need a product call or add scope, the review's stop-and-ask, a review item only
   live state can settle or a lens that couldn't run, an effort above `high`, and the dev all-clear.
   Each is one `[ask-maintainer]` (findings as a list), and the lane waits for the hub's `[relay]`.
-- **Autonomous (only when the user says so).** Claude makes every decision itself — it never stops or hands
-  one back, bar the review's stop-and-ask, a review item only live state can settle or a lens that couldn't run, and an effort
-  above `high` (each an `[ask-maintainer]`: `docs/ops/REVIEW.md` → _Round 2 and later_, _Merge_, _Launching_). Make the best call from `PRODUCT.md`, the plan, and real day-to-day use
-  (`docs/product/EvaluatingChanges.md`), then act; for new scope that may be building it or deciding "not now" as a
-  noted follow-up. Log **every** decision — Plan answers included — in the worktree's `localNotes/decisions.md`: what
-  came up, what was chosen, why, and how to undo it. Present the log at the end of development; the PR body
-  summarises it. Parking is only allowed _as_ a logged decision, never a quiet "ask later".
+- **Autonomous (only when the user says so).** The lane never stops for the user or hands a decision back, bar a large
+  design choice, an important product call and the asks no hub can settle (all below). It decides what is already
+  settled, or cheap to undo and unseen, and talks the other choices through with the hub, which settles them or puts a
+  large one to the maintainer with a phone ping. The mode's name alone means all of this (the maintainer, 2026-12-16;
+  until then the lane made every decision itself).
+  - **Sort a choice in this order:** the maintainer's, then the lane's, then the hub's. Where two fit, the earlier one
+    wins; in doubt whether it is the maintainer's, it is marked `large`; what fits none is the hub's.
+  - **The maintainer decides** a large design choice — one costly to reverse once merged: a stored shape or key, an
+    API, MCP or extension contract, a new dependency, service or recurring cost, a design other than the kickoff's —
+    and an important product call — one that changes a flow the user already uses, drops or reshapes what the
+    kickoff asked for, or sets a default the user meets daily that `PRODUCT.md` doesn't settle. What the kickoff or a
+    `[relay]` already decided isn't asked again; what only the plan settled is, so phase 3's ask lists the plan's
+    large choices too, open or not. The lane sends `[ask-hub]` with that question marked `large` and which of these
+    it is; the hub judges it (in doubt it is one) and puts it to the maintainer with a phone ping, and the answer
+    comes back as `[relay]` (`docs/ops/HUB.md` → _The hub's duties_ → _An autonomous lane's asks_).
+  - **The lane decides, with no message,** what the plan, a doc, a convention or the surrounding code already
+    answers, and any choice that is cheap to undo and changes nothing the user sees or another lane builds on: a
+    name, a file layout, a test's shape, the order of work, a finding that is a real bug or a convention break (fix
+    it), a false one (drop it, with the reason) or a real S3 not worth fixing (the same), the lenses and the Plan
+    model as `docs/ops/REVIEW.md` → _Picking lenses_ and phase 2 fix them. It makes the best call from `PRODUCT.md`,
+    the plan, and real day-to-day use (`docs/product/EvaluatingChanges.md`), then acts. A dropped S1 or S2 still gets
+    its second reader (`docs/ops/REVIEW.md` → _Merge_ 6).
+  - **The hub settles** a choice with two or more defensible answers that none of those settle, when it changes
+    what ships (behaviour, scope, a contract) or departs from the plan: Plan's open questions, a review's product
+    calls and added scope, a real S1 or S2 left unfixed, new scope (build it now, or "not now" as a noted follow-up),
+    a change of approach mid-build. The lane sends `[ask-hub] <branch> — <choice>` with the options, its pick (made
+    the same way) and why, and what waits on it. The hub may ask back; its answer is `[settled]`, the hub's own
+    decision and never the user's approval (`docs/ops/HUB.md` → _Approval_).
+  - **Asks are batched at the natural points:** Plan's open questions as one `[ask-hub]` (phase 3), a review round's
+    product calls and added scope as one list (phase 6), anything else when it comes up if work waits on it, else
+    with the next of those. A list of questions at one point is one message, but each question is settled on its
+    own: the hub answers the rest without waiting for the `large` ones.
+  - **While an ask is open** the lane carries on with whatever doesn't depend on it and builds nothing that does:
+    its pick is not an answer. One with unbuilt work behind it holds phase 6, so round 1 reads the whole build; any
+    open one holds phases 7 and 10, and a review's list is answered before its round closes. With nothing left to do
+    the lane releases a dev lock it holds (→ hub `[lock]`; it redeploys on the answer), then writes
+    `pnpm board lane blocked --step "waiting: <two or three plain words>"` — never the ask's own text, which stays in
+    `decisions.md` (COI and the shell read a Bash line) — with no `--needs` (a hub ask doesn't need the user, and one
+    the hub passes on shows from the hub's `asks[]`), then its phase again on the answer, unless a `[hold]` still
+    stands. A `[hold]` leaves the ask open. A maintainer who doesn't answer changes nothing: the lane stays blocked on
+    that piece, and neither it nor the hub makes the call for being slow.
+  - **No hub can settle** the review's stop-and-ask, a review item only live state can settle or a lens that
+    couldn't run, and an effort above `high`: each stays an `[ask-maintainer]` (`docs/ops/REVIEW.md` → _Round 2 and
+    later_, _Merge_, _Launching_), as does a go only a pane can give (`docs/ops/HUB.md` → _Approval_).
+  - **Log every decision** — the lane's own, Plan answers, each ask as it is sent, each `[settled]` and `[relay]`
+    on receipt and before acting on it — in the worktree's `localNotes/decisions.md`: what came up, what was
+    chosen, who settled it (lane, hub or maintainer), why, and how to undo it. Present the log at the end of
+    development; the PR body summarises it. Parking is only allowed _as_ a logged decision, never a quiet "ask
+    later".
   - **"Build it, autonomous" is the execute.** The review takes no round count: its lenses come from what the diff
     touches and its rechecks from what it finds (phase 6). Lenses or a recheck named in the kickoff are added, never
     taken away.
@@ -37,7 +80,8 @@ The user names the mode; collaborative is the default.
     / at dev test / at PR / at Cleanup (a `.github/workflows/` branch's push, which the bot can't do, and a
     `.github/` branch's admission to the `dev` environment, only when Claude asks for them — phase 8; its removal at
     Cleanup — phase 11). The pause before Build is the only planned one.
-  - **Blocked anyway** (a user-only command, an undecidable call): `[ask-maintainer] <branch> — <need>` to the
+  - **Blocked anyway** on what only the user can give (a user-only command, a fact only they have; an undecidable
+    call is an `[ask-hub]` first, above): `[ask-maintainer] <branch> — <need>` to the
     hub, with the command or the options and a pick, and the lane file's `--needs … --cmd|--link`. A block the
     user isn't needed for (another lane, a stuck environment) is `[blocked]` instead — one message per block,
     never both. Carry on with whatever doesn't depend on it.
@@ -117,8 +161,9 @@ hub message (the checkpoints stay).
    around, and the `[kickoff]` leads with it (`docs/ops/HUB.md` → _Checkpoints_).
    **→ hub:** `[kickoff]` — what, areas
    touched, open questions, the Unknowns, mode, the step plan, the usage estimate (its inputs, point and range).
-3. **Questions** — collaborative: `[ask-maintainer]` with each question's options and a pick. Autonomous: answer and
-   log them.
+3. **Questions** — collaborative: `[ask-maintainer]` with each question's options and a pick. Autonomous: answer the
+   lane's own, send the rest as one `[ask-hub]` with each question's options and a pick, and log every answer with
+   who settled it (_Two modes_).
 4. **Build** — only on the user's "execute". When asking for it, give a rough estimate of how many files the change
    will touch — a gauge of size, not a commitment — and the lenses the review will run. While building, after each
    section run the touched files' tests (`vitest run <file>`) and a typecheck.
@@ -149,7 +194,7 @@ hub message (the checkpoints stay).
    - **One list, one pass, one gate.** Merge every lens's findings into one deduped list ranked S1–S3
      (`localNotes/review/round-<n>.md`), trace each suspected serious one, fix real bugs and convention breaks in one
      pass, run the gate once, commit. Findings that need a product call or add scope: collaborative → one
-     `[ask-maintainer]` with the list; autonomous → decide and log.
+     `[ask-maintainer]` with the list; autonomous → one `[ask-hub]` with the list (_Two modes_).
    - **Round 2 and later** recheck only the fix diff, and run while a round finds something serious or leaves an
      S1/S2 unfixed, or when its fixes bring a lens back (when, and which lenses rerun: `docs/ops/REVIEW.md` → _Round 2 and later_). Serious again
      (unless the review stops and asks, below) → fix, gate, commit, next round on that fix. Minor only → fix, gate,
@@ -160,7 +205,7 @@ hub message (the checkpoints stay).
      sent to the hub (`docs/ops/REVIEW.md` → _Lens gaps_).
 
 7. **Ready for dev** — once the review has stopped with no serious finding open (or the stop-and-ask is answered),
-   every picked lens ran, and nothing is held open (`docs/ops/REVIEW.md` → _Merge_ 1 and 5): committed on the feature branch (one commit after the build, one
+   every picked lens ran, and nothing is held open (`docs/ops/REVIEW.md` → _Merge_ 1 and 5; an autonomous lane's open ask: _Two modes_): committed on the feature branch (one commit after the build, one
    per round's fixes), `gate:fast` green, PR body current. An agent-rule patch is asked for here, before phase 8
    (`docs/ops/HUB.md` → _Agent-rule edits_).
 8. **Dev test** — first make sure the branch sits on the latest `origin/main`; if main moved, read the merged PRs and

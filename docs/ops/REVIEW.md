@@ -186,7 +186,8 @@ Then `Not checked:`, `Other lenses:`, and the last line `lens=<name> S1=<n> S2=<
    nothing (the prompt says so) — and `review-infra` beside it for one of an infra kind (`iam`, `cdk`, `deploy`, `cost`, `workflow`,
    `slots`): an unfixed finding ships, so its own lens reads the reason.
 
-Product calls and added scope: collaborative → one `[ask-maintainer]` with the list; autonomous → decide and log.
+Product calls and added scope: collaborative → one `[ask-maintainer]` with the list; autonomous → one `[ask-hub]`
+with the list (`docs/ops/FEATURE-WORKFLOW.md` → _Two modes_).
 
 **A hold stops the lane where it is**: in the review, before phase 7; after a dev fix or a rebase, before the
 next push or deploy, and phase 10.
@@ -345,7 +346,7 @@ owns it. Kinds no lens can own are listed last. "Also" lenses see the kind from 
 | `sibling`     | another call site the fix missed                                                     | fix recheck | correctness        |
 
 Not a lens's to own: real-device, Simulator and model-variance behaviour (the dev check and _Needs you_), and
-product calls (the decision log or `[ask-maintainer]`).
+product calls (the decision log, `[ask-hub]` or `[ask-maintainer]`).
 
 ## Follow-ups: findings that should become machinery
 

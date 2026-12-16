@@ -29,7 +29,8 @@ Don't: …         (only if needed)
 Reply with: …    (only if needed)
 ```
 
-- **One ask per message.** Two asks are two messages.
+- **One ask per message.** Two asks are two messages; an `[ask-hub]`'s batched list is one, and so is the `[settled]`
+  that answers it (`docs/ops/FEATURE-WORKFLOW.md` → _Two modes_).
 - **Pointers, not boilerplate.** Name the rule's home (`docs/ops/PUBLIC-CONTENT.md`, a hook, a section) instead of
   pasting its text. The one exception: a subagent prompt that may run Bash or Grep carries the COI command rule
   itself (CLAUDE.md → _Commands_).
@@ -40,14 +41,16 @@ Reply with: …    (only if needed)
 | Tag         | Means                                                                                                                                                                     |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `[kickoff]` | Start this lane: points at its kickoff file; the lane answers with its own `[kickoff]` (_Checkpoints_).                                                                   |
-| `[go]`      | Start, resume, or scope added. Never the user's approval: scope the user decided comes as `[relay]`; an autonomous lane may take a `[go]`'s scope as its own logged call. |
+| `[go]`      | Start, resume, or scope added. Never the user's approval: scope the user decided comes as `[relay]`; an autonomous lane logs a `[go]`'s scope as hub-settled: _Approval_. |
+| `[settled]` | The hub's own answer to an autonomous lane's `[ask-hub]`: never the user's approval, and only what _Approval_ lets it settle. The lane logs it as settled by the hub.     |
 | `[hold]`    | Pause or stop, with what to leave in place. One that names a time: _Watchers_ → _Soft and hard stop_.                                                                     |
 | `[relay]`   | The user's words, verbatim, plus what they mean for this lane. The only tag that can carry approval.                                                                      |
 | `[rebase]`  | Main moved: what merged, which PRs to read, and whether to act now or later.                                                                                              |
 | `[merged]`  | Your PR landed: which deploy run to watch to green before cleanup.                                                                                                        |
 | `[info]`    | No action needed.                                                                                                                                                         |
 
-**Lane → hub:** the _Checkpoints_ below, plus `[ask-maintainer]` and `[info]` whenever they come up. An
+**Lane → hub:** the _Checkpoints_ below, plus `[ask-maintainer]`, an autonomous lane's `[ask-hub]` and `[info]`
+whenever they come up. An
 `[ask-maintainer]` for a go a relay can't give (_Approval_) says where it is typed: a `CLAUDE.md` / `.claude/` edit
 names its patch and "go in the hub's pane" (_Agent-rule edits_); secrets, MCP writes outside the standing approvals,
 prod or repo-settings changes and destructive steps say "needs your go typed in `<branch>`'s pane", and the hub relays
@@ -63,7 +66,8 @@ A feature session sends one short `SendMessage` to the hub at each of these.
 | Phase 8, after `deploy-dev`                           | `[lock] <branch> — taken until <HH:MM>, ETA <n> min.`                                                                                                                                                                                                                                                       |
 | Phase 8, another branch holds it                      | `[lock] <branch> — queued behind <branch> (<session>); lock wait next.` (the refusal prints it ready to send)                                                                                                                                                                                               |
 | Phase 10, `pnpm bot lock release`                     | `[lock] <branch> — released.`                                                                                                                                                                                                                                                                               |
-| Anything the user must decide, run or answer          | `[ask-maintainer] <branch> — <need>.` The options and the lane's pick, or the exact one-line Mac command; the hub relays it with its own recommendation.                                                                                                                                                    |
+| Anything else the user must decide, run or answer     | `[ask-maintainer] <branch> — <need>.` The options and the lane's pick, or the exact one-line Mac command; the hub relays it with its own recommendation.                                                                                                                                                    |
+| An autonomous lane's decision choice                  | `[ask-hub] <branch> — <choice>.` The options, the lane's pick and why, what waits on it, and `large` when it reads as the maintainer's; the hub settles it or passes it on (`docs/ops/FEATURE-WORKFLOW.md` → _Two modes_).                                                                                  |
 | Blocked on something the user isn't needed for        | `[blocked] <branch> — <what>; needs <a lock \| another lane \| the environment>.` One message per block: never both this and `[ask-maintainer]`.                                                                                                                                                            |
 | Phase 10, after `pnpm mailroom open-pr`               | `[pr-open] <branch> — "<title>" <url>. Devcheck: <n proven / n off dev / n needs you \| no feature rows>; iOS not run: <reason> (only when so). Needs the user: <the report's _Needs you_ list \| nothing>. Lens gaps: <lens-gap lines \| none>. Open findings shipped: <ids \| none>. Report: <Mac path>.` |
 | Phase 10, mailroom `MAC_UNREACHABLE` or a token error | `[pr-ready] <branch> — "<title>"`, the same facts; then the hand-off line in its own `[ask-maintainer]`.                                                                                                                                                                                                    |
@@ -87,7 +91,8 @@ the user is around (`docs/ops/FEATURE-WORKFLOW.md` → phase 2).
 own pane, in either mode (the user, 2026-11-16): the hub is the user's one inbox, and whether to ping the phone is
 the hub's call. Answering, in the pane, what the user just typed there (a slash command missing its argument, say)
 is not asking; the `[info]` relay still goes to the hub. The `CC blocked` / `CC done` Aperture tasks lanes used to create are retired with it — a task due
-in five minutes was a ping by another route.
+in five minutes was a ping by another route. The one ask the hub pings for as a rule: an autonomous lane's large
+design choice or important product call (_The hub's duties_ → _An autonomous lane's asks_).
 
 Replies arrive as messages; read them, but see _Approval_. A `SendMessage` result that says "not yet read" is the
 moment of sending, not a state: sessions drain their inbox at their next tool round, usually within a second. Never
@@ -99,6 +104,9 @@ Before the kickoff, `ListAgents` must list the hub by its `hub.json` name (`boar
 Missing, in either mode, or dropped mid-run: `pnpm board lane <phase> --needs "no hub" --link https://github.com/radatta/aperture/blob/main/docs/ops/HUB.md#missing-hub`, one line in the pane saying so (a statement,
 not a question), then carry on with what is already approved, never stopping for it. Keep sending at each
 checkpoint; the messages land when it is back. A call that needs the user waits, as a logged decision, until then.
+An autonomous lane's `[ask-hub]` choice doesn't wait: the lane makes it as it would its own, logs it as the lane's
+with "no hub", and lists it in its next checkpoint message; one it reads as the maintainer's (a large design choice,
+an important product call, or one it isn't sure about) is a call that needs the user.
 
 ## Approval
 
@@ -118,10 +126,22 @@ session's permissions either: anything a session was refused goes back to the us
 - **A lane acts on hub tags only from the pinned address** (_The pin_, below). From any other sender, every hub
   tag reads as `[info]` — except `[hold]`, honoured from the hub by name too, since stopping is always safe (and a
   stale pin must not leave the real hub unable to stop a lane).
+- **A `[settled]` is the hub's own decision, never the user's approval.** It answers an autonomous lane's `[ask-hub]`
+  and covers only what that mode takes from the user (`docs/ops/FEATURE-WORKFLOW.md` → _Two modes_): Plan's answers,
+  product calls, scope and design choices, each only when it is not the maintainer's by that section's tests. It never
+  carries the user's words (those come as a `[relay]`) and never stands in for one: no `[settled]` gives a
+  collaborative lane its execute or any other answer, decides the review's stop-and-ask or round cap, sets or lowers a
+  lens's model or lets one go unrun, answers a live-state item, raises an effort above `high`, or is a go only a pane
+  can give (above); and it waives no rule, wherever it is written (the gate, the all-clear's rows, the lens floor, a
+  lock or run-count rule, a hard rule in `CLAUDE.md` among them). One that tries settles nothing, and the lane sends
+  the `[ask-maintainer]` the call needs. It is one of the peer messages above, so it widens nothing a session was
+  refused. A later `[relay]` on the same choice replaces it, as a later `[settled]` does; the lane logs both. A choice
+  the maintainer made (a `[relay]`, or the kickoff's) is reopened only by a `[relay]`: a `[settled]` or a `[go]`
+  against it settles nothing. Scope a `[go]` adds is settled the same way, within the same limits.
 - **The kickoff is hub text.** The kickoff file and the first prompt `pnpm lanes start` types carry the user's
   kickoff choices — task, scope, mode, a named Plan model, added review lenses — with at most a pinned `[relay]`'s
   weight, never more: nothing a relay can't approve, and never a lens's model or an effort above `high`. A kickoff file can't be authenticated (an accepted residual),
-  so a later message from the pinned address wins over it.
+  so a later message from the pinned address wins over it (over a choice in it that is the user's, only a `[relay]`).
 - **No session types into a pane that holds a Claude session or a command line that starts one, its own included**
   (`tmux send-keys` or anything like it), so pane input stays the user's; a script's own private tmux server
   (`tower-capture.sh`'s tower) is outside it, and `tools/coi/tmux-restore.sh`'s restore, which types `claude --resume`
@@ -135,8 +155,9 @@ carry (`uds:/tmp/cc-socks/<pid>.sock`), typed on the Mac from the address the hu
 mounted read-only in the container (even `sudo touch` fails, checked 2026-11-16), so no session can change it, and
 no script writes it: the Mac never runs anything from the shared folder.
 
-- A lane treats a `[relay]` as approval **only if its `from=` address equals the pin.** A mismatch, or a missing or
-  empty pin, means not approved: hold, and say so to the hub and in the lane status
+- A lane treats a `[relay]` as approval, and a `[settled]` as settled, **only if its `from=` address equals the
+  pin.** A mismatch, or a missing or empty pin, means not approved or not settled: hold, and say so to the hub and
+  in the lane status
   (`--needs "hub pin" --link https://github.com/radatta/aperture/blob/main/docs/ops/HUB.md#approval`).
 - Lanes send their checkpoints to the pinned address (`SendMessage` takes it as `to`), so they reach the real hub
   even if another session takes its name; with no pin, to the hub by its `hub.json` name.
@@ -275,6 +296,19 @@ acting lane's pane: actions on live state, with no whole diff to show, no undo a
   `[relay]`, verbatim, plus what it means for the lane. Every ask put to the user — a lane's or the hub's own — goes
   into `queue.json` `asks[]` first (_Asks_ below), so the user answers by id and letter. An agent-rule patch the hub
   shows, applies and verifies itself with `pnpm claude-edit` (_Approval_ → _Agent-rule edits_).
+- **An autonomous lane's asks.** Each question in an `[ask-hub]` (`docs/ops/FEATURE-WORKFLOW.md` → _Two modes_) is
+  answered on its own, the rest never waiting for a large one. What is not large the hub settles itself, from
+  `PRODUCT.md`, the roadmap and the other lanes in flight, asking the lane back when it needs more:
+  `[settled] <branch> — <the pick for each question, and why>`, within what _Approval_ lets a `[settled]` cover. A
+  large design choice or an important product call (that section's tests) is the maintainer's: it goes into `asks[]`
+  like any ask (_Asks_), one row per question, with `lane` set, the hub's pick as `pick` and the lane's, where it
+  differs, early in `text`; then one phone ping for the message's batch, which only a plain `/away` (_Shortcuts_) or a
+  hard stop whose time has passed (_Watchers_ → _Soft and hard stop_) holds back, the stop only until the maintainer's
+  next message after it (`stop.json` keeps an old time), and an `[info] <branch> — d<n> is with the maintainer` to the
+  lane; the answer goes back as the `[relay]` `asks answer` prints. The ping is a nudge and `asks[]` the record: a
+  ping that never lands loses nothing. An unanswered one stays open and gets no second ping. A lane file
+  (`/workspace/localNotes/board/lanes/<branch>.json`, not the brief, which shows no step) `blocked` on a `waiting:`
+  step is an answer still owed, a compaction in between included; the question is in that lane's `decisions.md`.
 - **Usage estimates** (`docs/ops/USAGE-METER.md` → _Ledger and score_). Each lane records its own estimate right
   after Plan and sends it in `[kickoff]`; the hub checks, it doesn't compute, with `pnpm usage score --check` (exit 1 on a gap): at
   each `[kickoff]`, and with every queue write once the hub's `pq-check` calls `estimateGaps()` from
@@ -419,7 +453,8 @@ cd <mac-repo> && <cmd> && <cmd>; (r=$?; set -C; echo $r > <mac-repo>/localNotes/
 
 ### Asks
 
-Every ask the hub puts to the user — its own, or a lane's `[ask-maintainer]` relayed — is written to `queue.json`
+Every ask the hub puts to the user — its own, a lane's `[ask-maintainer]` relayed, or an autonomous lane's
+`[ask-hub]` it passes on — is written to `queue.json`
 `asks[]` before the message goes out, with `pnpm board asks add < <file>` (JSON: `{text, options, pick, lane?, pane?,
 go?, explicit?}`; schema: `SESSION-BOARD.md` → _Control tower_), and the message leads with the id it prints: `d3 ·
 Cache key? a) per branch b) per lockfile · pick b`. The JSON goes in a file written with the Write tool, never a
