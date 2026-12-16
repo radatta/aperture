@@ -237,7 +237,7 @@ export function fuelContract(h: FuelHarness) {
     const api = h.api();
     await expect(
       api.setNutritionTargets({ effectiveFrom: '2026-08-01', cal: 2000 }),
-    ).rejects.toThrow('The first targets need cal, proteinG, fatG and carbsG');
+    ).rejects.toThrow('The first targets need cal, protein, fat and carbs');
     const v1 = await api.setNutritionTargets({
       effectiveFrom: '2026-08-01',
       cal: 2000,

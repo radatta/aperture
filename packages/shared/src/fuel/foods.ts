@@ -369,11 +369,14 @@ export function checkLogItem(it: LogFoodItem): void {
   checkTags(it.allergens);
 }
 
+// Settings shows these refusals as they are, so they name the numbers in its words, not the field keys.
+const TARGET_WORDS = { cal: 'cal', proteinG: 'protein', fatG: 'fat', carbsG: 'carbs' } as const;
+
 export function checkTargetsInput(t: TargetsInput, live: NutritionTargets | null): Macros {
   checkDay(t.effectiveFrom);
   for (const k of ['cal', 'proteinG', 'fatG', 'carbsG'] as const)
     if (t[k] != null && !(finite(t[k]) && t[k] >= 0 && t[k] <= FUEL_LIMITS.macroMax))
-      throw new Error(`${k} must be a number from 0 to ${FUEL_LIMITS.macroMax}`);
+      throw new Error(`${TARGET_WORDS[k]} must be a number from 0 to ${FUEL_LIMITS.macroMax}`);
   if (
     t.steps != null &&
     !(Number.isInteger(t.steps) && t.steps >= 0 && t.steps <= FUEL_LIMITS.stepsMax)
@@ -388,7 +391,7 @@ export function checkTargetsInput(t: TargetsInput, live: NutritionTargets | null
     carbsG: t.carbsG ?? live?.carbsG,
   };
   if (m.cal == null || m.proteinG == null || m.fatG == null || m.carbsG == null)
-    throw new Error('The first targets need cal, proteinG, fatG and carbsG');
+    throw new Error('The first targets need cal, protein, fat and carbs');
   return m as Macros;
 }
 
