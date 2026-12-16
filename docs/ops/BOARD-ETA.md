@@ -1,8 +1,8 @@
-# Board ETA — job and lane ETAs from the perf model
+# Board ETA — how long a job and a lane take
 
 `pnpm board eta` turns the fitted perf model into numbers a lane can plan with: a job's ETA, its 80% band, and the
 multipliers behind it, read from the live board. The bare form puts every lane's PR ETA beside the usage meter's
-100% moment. The model lives in one data file, `scripts/board/eta-model.json`, and a refit rewrites only that file.
+100% moment. `pnpm board eta-lane` predicts a whole lane, kickoff to PR, from finished lanes (_Lane time_). The job model lives in one data file, `scripts/board/eta-model.json`, and a refit rewrites only that file.
 
 Code: `scripts/src/board/eta.ts` (the model, pure), `eta-read.ts` (the live context), `eta-fit.ts` (refit, error
 report), `eta-lanes.ts` (the lanes view), `eta-cli.ts` (the verbs). Its origin is the 11-18 perf-factors analysis
@@ -79,11 +79,83 @@ Honesty rules:
     over 180 s (or a tick's own `gapSec`) overlaps the job.
   - Commit a refit on its own: `refitted board eta model`.
 
+## Lane time
+
+When a lane's PR opens, from its kickoff on, and the minutes per phase behind that. Code: `lane-clock.ts` (the clock),
+`lane-predict.ts` (the rule and its backtest), `lane-table.ts` (the two tables), `lane-times.ts` (measuring finished
+lanes), `lane-eta.ts` and `lane-view.ts` (the commands), all in `scripts/src/board/`.
+
+**The clock** runs from the lane's first model call to its PR's `createdAt`, and splits into two that add up to it:
+
+- **working**: a gap between two of its calls (agents included) of 10 min or less, and any longer gap one of its own
+  heavy.sh jobs covers.
+- **waiting**: the rest, under the first cause that covers it: `slot` (a dev-lock wait), `held` (its lane file said
+  `parked` or `blocked`), `quiet` (no session made a call for over 10 min: a night), `other` (GitHub's checks, the
+  hub's or the maintainer's answer, an away window).
+
+Each minute belongs to the phase the lane was in, from its `pnpm board lane` calls and the phase log; time before the
+first mark is `plan`.
+
+**The rule.** The 15 finished lanes nearest in file count (a tie goes to the newer), from lanes that also did or
+didn't run a dev check when that class has 15; with no `--holds`, from all. The usual minutes are their median. It
+learns from the newest 150 and answers with 20 or more; below that it prints no time, and why. `--ui`, `--ios`,
+`--infra` and `--stacked` are recorded for a later fit and don't move the number: a fit that used
+them did no better on unseen lanes.
+
+**The range** is how far the same rule missed whole lanes, each predicted from the others: the 10th to 90th percentile
+of actual ÷ predicted. **Phase ranges are never added up**: lanes don't hit every phase's worst case at once, and the
+sum runs hours past the truth. The phases' usual minutes are shares of the lane's, so those do add up.
+
+**Not predicted:** `held` and `quiet`. Only `slot` and `other` are in the PR time, so a lane parked for an hour opens
+its PR an hour later. A parked lane has no PR time, and is predicted again when it resumes.
+
+**While a lane runs**, the rest is what those neighbours still took from the furthest phase it has reached.
+`eta-lane` takes off the time already spent in that phase. `pnpm board lane` has no clock (it never loads the usage
+cache), so it takes off nothing: its PR time can run late by up to one phase's usual minutes, and is never early for
+a night asleep. A lane file from before this holds a window made by adding ranges; every reader predicts it again.
+
+**How good it is** (2026-12-16, 70 lanes, each predicted only from lanes whose PR opened before it started):
+
+| Predicted               | Typical miss | Range held |
+| ----------------------- | ------------ | ---------- |
+| Working minutes         | ×1.30        | 79%        |
+| Work + ordinary waiting | ×1.67        | 73%        |
+| Same number every time  | ×1.62        | —          |
+
+Those lanes picked the rule too, and used merged file counts. On the 28 newest, kept out of the choice, working time
+missed by ×1.35 with the range holding 71%; on the 22 with a file count written down at their plan, by ×1.59. A
+fitted regression with every input did no better on the 28, so the simple rule ships. The score below is the clean
+test.
+
+**Commands:**
+
+- **`pnpm board eta-lane --files <n> [--holds <n>] [--ui] [--ios] [--infra] [--stacked]`**: a lane about to start.
+  First line: the PR time if it starts now, the usual minutes, the range and how often such a range held. Then the
+  phases, then the waiting. `--holds` is how many times it will take a dev slot.
+- **`pnpm board eta-lane [<branch>]`**: a running lane, this one by default: what each phase took, what is left. It
+  needs `--files` in the lane file. Its clock stops at the newest call in the usage cache, and it says so when that is
+  over 10 min old (`pnpm usage scan`).
+- **`pnpm usage lane-times`**: measures each merged PR's lane that has no row yet. It scans, fetches the merged PRs
+  and appends; `pnpm lanes end` runs it. A lane with under 3 phase marks or 10 calls gets a row saying so. A failed
+  scan writes nothing and exits 1; with GitHub down it measures what it has and exits 1.
+- **`pnpm board eta-score`**: each lane's kickoff prediction beside what it took. `--backtest` adds the table above,
+  with each phase, from today's lanes. `--check` lists what isn't recorded, exit 1 on any: a predicted lane whose
+  merged PR has no measured time, and a lane past plan with no prediction. No scan, no fetch.
+
+`--json` on `eta-lane` and `eta-score` prints the objects.
+
+**The score.** `pnpm board lane … --files <n>` records a prediction. The first one between the lane's first call (less
+10 min) and its PR opening is the one scored; one first made after `plan` is listed and not scored.
+
+**The tables** are local and append-only: `<board>/lane-times.jsonl` and `<board>/lane-predictions.jsonl`, one row a
+line, a PR's first row winning. To measure every lane again after a change to the clock, move the first away and run
+`pnpm usage lane-times`.
+
 ## In a lane
 
-- **Step plans.** A lane building its step plan (FEATURE-WORKFLOW phase 2) takes the gate, test and devcheck
-  steps' durations from `pnpm board eta <class>`, quoting its band, rather than guessing. Review, plan and PR steps
-  have no series here; they keep the measured history behind `pnpm board lane --plan`.
+- **Step plans.** A lane building its step plan (FEATURE-WORKFLOW phase 2) takes each phase's minutes and the PR time
+  from `pnpm board eta-lane --files <n> --holds <n>` (_Lane time_), never from its own guess or from added-up ranges.
+  `pnpm board eta <class>` is for one job: how long this gate or devcheck runs now.
 - **Est vs actual, per job.** heavy.sh starts `eta-job` beside each job of a modelled class, niced, under a 2 s cap
   (`HEAVY_ETA_TIMEOUT`) and off the command's path, and logs the result as the job event's `eta` key:
   `{v, group, sec, lo, hi, applied, model}`, or `null` when the lookup gave none. A class outside the list, a load
@@ -100,8 +172,10 @@ Honesty rules:
 
 - the usage CLI's own burn header (`burnLines`, as `pnpm usage burn`);
 - the meter's projected 100% moment;
-- each unfinished lane: phase, step, next and PR ETA (from its lane file), and its open estimate from the estimate
-  ledger as `est <qu> QU (<lo>–<hi>)`.
+- each unfinished lane: phase, step, next and PR ETA (from its lane file) with the minutes left,
+  `~<n> min working + <n> waiting left`, as of the file's last write, and its open estimate from the estimate
+  ledger as `est <qu> QU (<lo>–<hi>)`;
+- how the kickoff predictions have scored so far (_Lane time_), or why there are none.
 
 Flags:
 

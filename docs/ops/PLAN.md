@@ -122,8 +122,9 @@ Proof is `dev`, a named test, `manual` or `needs-you`. `fails when:` names the c
 red; a row no change could turn red is a test that can't fail.
 
 **Step plan** — `| # | Step | Phase key | Minutes | From |`: Minutes is `<lo>–<hi>` (a trailing `?` when From is
-`no history`), From the record it came from (a gate, test or devcheck step: `pnpm board eta <class>`'s band as printed, not scaled by the file count,
-docs/ops/BOARD-ETA.md).
+`no history`), From the record it came from: `pnpm board eta-lane --files <n> --holds <n>`, quoted as printed, its first
+line (the PR time, usual minutes and range) above the table. Never add the phase ranges up (docs/ops/BOARD-ETA.md →
+_Lane time_).
 
 **Operator steps**, **Files**, **Open questions** — tables, or `none`; each open question carries a recommended
 answer.

@@ -118,9 +118,9 @@ a later wait: a hub reply that lands mid-compaction is unmeasured. How it works 
 _Self-compact_.
 
 **The lane file carries the estimate.** Right after Plan, the lane writes its step plan with
-`pnpm board lane plan --plan <step>=<lo>-<hi>[?],… --files <n>` (minutes, `?` a guess); at every phase change after,
-a plain `pnpm board lane <phase> --step …` accrues the time each step took and re-derives the ETA ranges to the next
-step and to the PR from it, and a fresh `--plan` replaces the ranges when they move (`docs/ops/TOWER.md` → _Lane
+`pnpm board lane plan --files <n> --holds <n> [--ui] [--ios] [--infra] [--stacked]`, which takes each step's range and
+the PR time from finished lanes like it; at every phase change after, a plain `pnpm board lane <phase> --step …`
+accrues the time each step took and predicts the rest again, and a fresh `--files` replaces the inputs when they move (`docs/ops/TOWER.md` → _Lane
 files_). The tower reads lane files directly — a step bar, `PR ~HH:MM–HH:MM`, the next ask — so status needs no extra
 hub message (the checkpoints stay).
 
@@ -141,10 +141,9 @@ hub message (the checkpoints stay).
    changed area and moves them in the same PR, regenerating `tools/mailroom/bench/plans.json` with
    `pnpm sim-bench:plans`; `pnpm ios-probe` is the backstop, the Simulator the proof (`docs/ops/IOS-CHECK.md` →
    _Probe check_). The plan also carries a **step plan**: build, the review (round 1 with its lenses, plus a recheck when serious findings are likely), dev test and PR, each with an
-   **ETA range** derived from measured history, never a guess: `pnpm board eta <class>`'s band, quoted as it
-   prints, for gate, test and devcheck steps (docs/ops/BOARD-ETA.md), and archived lanes' estimate-vs-actual
-   records, scaled by the file count, for the rest (guessed ETAs ran 2–4×
-   long, 2026-11-14); a step with no history says so and gets a wide range. The plan also carries an **Unknowns**
+   **ETA range** from measured history, never a guess (guessed ETAs ran 2–4× long, 2026-11-14): the phases and the PR
+   time `pnpm board eta-lane --files <n> --holds <n>` prints, quoted as printed; the PR time is never the phase ranges
+   added up (docs/ops/BOARD-ETA.md → _Lane time_). With too few finished lanes it says so, and the ranges are wide. The plan also carries an **Unknowns**
    list: every fact the work depends on about an outside tool, OS, platform, version, API, limit or price, each
    _searched_ (`search-specialist` on `sonnet`, its sources named), _probed_ (a local probe or the installed tool's
    own source settled it, how named), or marked _run-only_ with the reason neither can settle it — "none" written out

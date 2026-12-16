@@ -467,7 +467,8 @@ phase change (FEATURE-WORKFLOW.md → _Lane status and checkpoints_), from its w
 ```
 pnpm board lane <phase> [--step <text>] [--pr <n>] [--slot dev|devb] [--session <name>]
                 [--needs <what> (--link <https url> | --cmd <one-line Mac command>) [--unblocks <text>]]
-                [--plan <step>=<lo>-<hi>[?],…] [--files <n>] [--eta-next <lo>-<hi>[?]] [--eta-pr <lo>-<hi>[?]]
+                [--files <n> [--holds <n>] [--ui] [--ios] [--infra] [--stacked]]
+                [--plan <step>=<lo>-<hi>[?],…] [--eta-next <lo>-<hi>[?]] [--eta-pr <lo>-<hi>[?]]
 pnpm board lane --clear          (Cleanup)
 ```
 
@@ -481,19 +482,22 @@ pnpm board lane --clear          (Cleanup)
 - `needs` is cleared by any write without `--needs`, because a stale "needs you" is worse than none.
 - `phaseSince` is kept while the phase is unchanged.
 - An unreadable file shows as a problem row in SOURCES, never dropped.
-- **The step plan** (`--plan`, at Plan's end, again whenever the estimates move): each step of
-  `plan build gate review local dev pr` the lane will run, with its range in minutes from measured board history
-  (`pnpm board eta <class>`'s band as printed for gate, test and devcheck steps — docs/ops/BOARD-ETA.md — and archived
-  lanes' estimate-vs-actual, which the lane scales by its file count itself: `--files` records the count beside them); a trailing `?` marks
-  a guess, e.g. `--plan build=60-90,gate=3-6,review=40-70,pr=10-20? --files 37`. It carries across writes until
+- **The inputs** (`--files`, at Plan's end, again when the count moves): the rough file count, with `--holds` (how many
+  times it will take a dev slot) and `--ui`, `--ios`, `--infra`, `--stacked`. They carry across writes as `files` and
+  `basis`; a new `--files` replaces them all. `basis.reached` is the furthest phase reached, reset by `plan`. Each
+  `--files` write records a prediction for the score (docs/ops/BOARD-ETA.md → _Lane time_).
+- **The step plan**: each step of `plan build gate review local dev pr` with its range in minutes. `--files` writes it
+  from finished lanes like this one; `--plan` sets the ranges by hand instead, a trailing `?` a guess, e.g.
+  `--plan build=60-90,gate=3-6,review=40-70,pr=10-20?`. It carries across writes until
   replaced (a new one keeps each step's time so far). At each phase change the time in the phase just left accrues to
   its step (`spentMs`; `parked` and `blocked` count to none), so est vs actual records itself.
-- **The ETAs** follow from it at every write: `next` is now plus the current step's range less its time so far
-  (never before now), `pr` that plus every later step through `pr`; one `source` for both, `guess` when any step
-  behind the PR ETA is. Past `pr`
-  there are none. `--eta-next` / `--eta-pr` (minutes from now, `?` a guess) set one directly instead. No plan and no
-  flag: no ETA (a stale one is worse than none). The echo ends `· PR ~HH:MM–HH:MM`.
-- A malformed `plan`, `eta` or `files` reads as absent, never a problem row: the lane looks as it did before them.
+- **The ETAs** follow at every write: `next` is now plus the current step's range less its time so far (never before
+  now); `pr` is predicted from finished lanes at this point, never by adding the step ranges, with `left`, its working
+  and waiting minutes (docs/ops/BOARD-ETA.md → _Lane time_). With no file count, under 20 finished lanes, or the lane
+  `parked` or `blocked`, there is no `pr`, and the echo says why; a write that resumes it predicts again. Past `pr`
+  there are none. `--eta-next` / `--eta-pr` (minutes from now, `?` a guess) set one directly instead. The echo ends
+  `· PR ~HH:MM–HH:MM`.
+- A malformed `plan`, `eta`, `basis` or `files` reads as absent, never a problem row: the lane looks as it did before them.
 
 ```json
 {
@@ -509,11 +513,20 @@ pnpm board lane --clear          (Cleanup)
   "needs": { "what": "…", "link": "https://…", "cmd": null, "unblocks": "…" },
   "updatedAt": "…Z",
   "files": 37,
+  "basis": {
+    "holds": 1,
+    "ui": true,
+    "ios": false,
+    "infra": false,
+    "stacked": false,
+    "reached": "review"
+  },
   "plan": [{ "phase": "build", "lo": 60, "hi": 90, "source": "measured | guess", "spentMs": 0 }],
   "eta": {
     "next": { "lo": "…Z", "hi": "…Z" },
     "pr": { "lo": "…Z", "hi": "…Z" },
-    "source": "measured | guess"
+    "source": "measured | guess",
+    "left": { "work": 40, "wait": 5 }
   }
 }
 ```
