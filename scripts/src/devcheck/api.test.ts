@@ -22,6 +22,8 @@ import {
   MCP_SERIES_VIA,
   PUSH_SUB_VIA,
   REMINDER_TOGGLES_VIA,
+  HABIT_PACE_DEFAULTS,
+  remindersFlipped,
   SCOPED_TOKEN_VIA,
   CAPTURE_VIA,
   SERIES_VIA,
@@ -1577,6 +1579,12 @@ describe('createApiClient', () => {
                 nudgeNight: true,
                 nudgeFuelLog: true,
                 nudgeFuelProtein: true,
+                nudgeJournal: true,
+                nudgeFlux: true,
+                nudgeStartHour: 8,
+                nudgeEndHour: 21,
+                nudgeJournalGapHours: 3,
+                nudgeFluxTarget: 2,
               },
             ],
           }),
@@ -1585,12 +1593,31 @@ describe('createApiClient', () => {
       expect(ledger.entries.map((e) => e.id)).toEqual(['reminder-toggles:r1']); // no r2 entry
     });
 
-    it('writes only the three reminder toggles to settings, recording the run before the first', async () => {
+    it('keeps the habit nudges’ defaults equal to shared’s; a flip is a toggle off or a number moved', () => {
+      const src = readFileSync(
+        new URL('../../../packages/shared/src/habitNudges.ts', import.meta.url),
+        'utf8',
+      );
+      const body = Object.entries(HABIT_PACE_DEFAULTS)
+        .map(([k, v]) => `  ${k}: ${v},\n`)
+        .join('');
+      expect(src).toContain(`export const HABIT_SETTINGS_DEFAULTS: HabitSettings = {\n${body}};`);
+      expect(remindersFlipped({})).toBe(false);
+      expect(remindersFlipped({ ...HABIT_PACE_DEFAULTS, nudgeFlux: true })).toBe(false);
+      expect(remindersFlipped({ nudgeFlux: false })).toBe(true);
+      expect(remindersFlipped({ nudgeJournalGapHours: 1 })).toBe(true);
+    });
+
+    it('writes only the reminder toggles and nudge numbers to settings, recording the run before the first', async () => {
       const fetch = vi.fn<FetchLike>(async () => reply(200, {}));
       const ledger = memLedger();
       const api = createApiClient({ fetch, token: () => 't', ledger, run: 'r1' });
       api.writes.recordReminderToggles();
-      await api.writes.setReminderSettings({ remindTimed: false, remindPlanned: true });
+      await api.writes.setReminderSettings({
+        remindTimed: false,
+        remindPlanned: true,
+        nudgeStartHour: 0,
+      });
       expect(ledger.entries).toEqual([
         {
           run: 'r1',
@@ -1603,12 +1630,14 @@ describe('createApiClient', () => {
       expect(fetch).toHaveBeenLastCalledWith(
         `${DEV_ORIGIN}/api/updateSettings`,
         expect.objectContaining({
-          body: JSON.stringify({ args: [{ remindTimed: false, remindPlanned: true }] }),
+          body: JSON.stringify({
+            args: [{ remindTimed: false, remindPlanned: true, nudgeStartHour: 0 }],
+          }),
         }),
       );
       await expect(
         api.writes.setReminderSettings({ dayStartHour: 0 } as unknown as { remindTimed: boolean }),
-      ).rejects.toThrow(/reminder toggles only/);
+      ).rejects.toThrow(/reminder toggles and nudge numbers only/);
       expect(fetch).toHaveBeenCalledTimes(1);
     });
   });

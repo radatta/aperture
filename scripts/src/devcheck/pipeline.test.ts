@@ -16,6 +16,9 @@ import {
   PLACE_TOKEN_VIA,
   PUSH_SUB_VIA,
   REMINDER_TOGGLES_VIA,
+  REMINDERS_RESTORED,
+  type DevReminderSettings,
+  type DevSettings,
   SCOPED_TOKEN_VIA,
   FUEL_VIA,
   fuelEntryId,
@@ -93,17 +96,11 @@ const scopedInfo = (id: string, name: string): DevScopedToken => ({
 // A fake dev backend: a task store the API reads/deletes, and a page that "creates" by emitting a request
 // whose response arrives when `respond` says (immediately by default).
 function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[] } = {}) {
-  let settings = {
+  let settings: DevSettings = {
     dayStartHour: 4,
     pomodoroWorkMin: 25,
     fluxSets: {},
-    remindTimed: true,
-    remindDueDay: true,
-    remindPlanned: true,
-    nudgeMorning: true,
-    nudgeNight: true,
-    nudgeFuelLog: true,
-    nudgeFuelProtein: true,
+    ...REMINDERS_RESTORED,
   };
   const tasks = new Map<string, DevTask>(
     (opts.existing ?? []).map((id) => [id, { id, title: id }]),
@@ -189,15 +186,7 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
   };
   const pushDevices = new Set<string>();
   const pushRemoved: string[] = [];
-  const reminders = {
-    remindTimed: true,
-    remindDueDay: true,
-    remindPlanned: true,
-    nudgeMorning: true,
-    nudgeNight: true,
-    nudgeFuelLog: true,
-    nudgeFuelProtein: true,
-  };
+  const reminders: Required<DevReminderSettings> = { ...REMINDERS_RESTORED };
   const reminderWrites: unknown[] = [];
   const listeners: ((r: PwRequest) => void)[] = [];
   const responseListeners: ((r: PwResponse) => void)[] = [];
@@ -811,8 +800,9 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
       sendTestPush: async () => {
         throw new Error('unused');
       },
-      setReminderSettings: async () => {
-        throw new Error('unused');
+      setReminderSettings: async (patch) => {
+        reminderWrites.push(patch);
+        Object.assign(reminders, patch);
       },
       reopenSitting: async () => {
         throw new Error('unused');
@@ -853,17 +843,8 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
         throw new Error('unused');
       },
       restoreReminderToggles: async () => {
-        const on = {
-          remindTimed: true,
-          remindDueDay: true,
-          remindPlanned: true,
-          nudgeMorning: true,
-          nudgeNight: true,
-          nudgeFuelLog: true,
-          nudgeFuelProtein: true,
-        };
-        reminderWrites.push(on);
-        Object.assign(reminders, on);
+        reminderWrites.push({ ...REMINDERS_RESTORED });
+        Object.assign(reminders, REMINDERS_RESTORED);
       },
       recordReminderToggles: () => {
         throw new Error('unused');
@@ -2096,37 +2077,46 @@ describe('runPipeline', () => {
     })(w);
     const r = await runPipeline(deps(w, [sc], ledger));
     expect(r.swept).toEqual(['reminder-toggles:run0']);
+    // The sweep's restore, the run's Log and Flux nudges off before any step, cleanup's restore.
     expect(w.reminderWrites).toEqual([
-      {
-        remindTimed: true,
-        remindDueDay: true,
-        remindPlanned: true,
-        nudgeMorning: true,
-        nudgeNight: true,
-        nudgeFuelLog: true,
-        nudgeFuelProtein: true,
-      },
-      {
-        remindTimed: true,
-        remindDueDay: true,
-        remindPlanned: true,
-        nudgeMorning: true,
-        nudgeNight: true,
-        nudgeFuelLog: true,
-        nudgeFuelProtein: true,
-      },
+      REMINDERS_RESTORED,
+      { nudgeJournal: false, nudgeFlux: false },
+      REMINDERS_RESTORED,
     ]);
-    expect(w.reminders).toEqual({
-      remindTimed: true,
-      remindDueDay: true,
-      remindPlanned: true,
-      nudgeMorning: true,
-      nudgeNight: true,
-      nudgeFuelLog: true,
-      nudgeFuelProtein: true,
-    });
+    expect(w.reminders).toEqual(REMINDERS_RESTORED);
     expect(r.created.map((c) => [c.id, c.final])).toEqual([['reminder-toggles:run1', 'deleted']]);
     expect(r.status).toBe('PASS');
+  });
+
+  it('switches the Log and Flux nudges off before any step, and only when one reads on', async () => {
+    const w = world();
+    let atStep: unknown = null;
+    const sc = scenario(async (x) => {
+      atStep = { nudgeJournal: x.reminders.nudgeJournal, nudgeFlux: x.reminders.nudgeFlux };
+    })(w);
+    await runPipeline(deps(w, [sc], memLedger()));
+    expect(atStep).toEqual({ nudgeJournal: false, nudgeFlux: false });
+    const off = world();
+    Object.assign(off.reminders, { nudgeJournal: false, nudgeFlux: false });
+    await runPipeline(deps(off, [scenario(async () => {})(off)], memLedger()));
+    expect(off.reminderWrites).toEqual([]);
+  });
+
+  it('puts a habit number a run left moved back to its default', async () => {
+    const w = world();
+    const ledger = memLedger();
+    const sc = scenario(async (x) => {
+      ledger.append({
+        run: 'run1',
+        op: 'created',
+        id: 'reminder-toggles:run1',
+        via: REMINDER_TOGGLES_VIA,
+      });
+      x.reminders.nudgeJournalGapHours = 1; // every toggle still on
+    })(w);
+    const r = await runPipeline(deps(w, [sc], ledger));
+    expect(w.reminders).toEqual(REMINDERS_RESTORED);
+    expect(r.created.map((c) => [c.id, c.final])).toEqual([['reminder-toggles:run1', 'deleted']]);
   });
 
   it('a token revoked mid-run is "gone"; a crashed run’s active token is swept first', async () => {

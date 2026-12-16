@@ -4,7 +4,7 @@
 // Cleanup runs whatever happened before it. Exit: 0 PASS, 1 FAIL (any reason code), 2 CRASH.
 import {
   DEV_WORK_MIN,
-  REMINDER_KEYS,
+  remindersFlipped,
   coachSlotOf,
   financeRowOf,
   fuelFoodId,
@@ -401,6 +401,11 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
         : {}),
     };
     if (Object.keys(base).length) await api.writes.updateSettings(base);
+    // The Log and Flux nudges go off for the run (scenarios/habit-nudges.ts turns them on for its own steps):
+    // one falling due while another scenario's harness device is subscribed would land on it, and drop it.
+    // Ledgered as `reminder-toggles:<run>`, so cleanup switches them back on whatever happens.
+    if (settings.nudgeJournal !== false || settings.nudgeFlux !== false)
+      await api.writes.setReminderSettings({ nudgeJournal: false, nudgeFlux: false });
     baseline = new Set((await api.reads.listTasks()).map((t) => t.id));
     placeBaseline = new Set((await api.reads.listPlaces()).map((p) => p.id));
     categoryBaseline = new Set((await api.reads.listCategories()).map((c) => c.id));
@@ -699,7 +704,8 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
   // the row still carries what the run set, and removing it clears that, never the row.
   // A push device exists while it's among the status's alive devices (a removed one is a keyless
   // tombstone; one the poller dropped is gone).
-  // The reminder toggles, `reminder-toggles:<run>`, exist while any reads off; removing them switches all on.
+  // The reminder toggles, `reminder-toggles:<run>`, exist while any reads off or a habit number is off its
+  // default; removing them switches all on and the numbers back.
   // A capture token exists while it's listed (a revoke cut short leaves it listed but dead — revoking again
   // finishes it); removing it revokes it by its recorded id.
   // A coach attempt is read from one export per pass (`seen`, F319): the export is the whole partition, and only
@@ -766,8 +772,7 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
         return (await client.reads.getPushStatus()).devices.some((d) => d.id === id);
       case 'reminderToggles': {
         const st = await client.reads.getSettings();
-        // A row from before a toggle existed reads undefined: on.
-        return REMINDER_KEYS.some((k) => st[k] === false);
+        return remindersFlipped(st);
       }
       case 'scopedToken':
         return (await client.reads.listAllScopedTokens()).some((t) => t.id === id);
