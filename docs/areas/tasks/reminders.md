@@ -91,13 +91,14 @@ Flux, a gap after the last one, below). `packages/shared/src/nudges.ts` holds th
 and the hours; `habitNudges.ts` Log's and Flux's own rules.
 
 - **The hours:** from `nudgeStartHour` until `nudgeEndHour` of a calendar day, start inside and end outside, never
-  before the user's day starts (`dayStartHour`). Nothing here sends outside them. A Fuel nudge whose time falls outside
+  before the user's day starts (`dayStartHour`). Nothing here falls due outside them; one due just before the end
+  can land a few minutes after it (a delivery retry, or Log's and Flux's 2-min grace). A Fuel nudge whose time falls outside
   doesn't go that day — not moved, not sent late — and that is decided once, so widening the hours afterwards
   brings back only the times still to come (the maintainer, 2026-12-16). A Log or Flux nudge isn't due outside them.
 - A stored window both writers would refuse sends nothing. That and a family's throw are logged as `nudge_error`
   (`family`, the error's name).
 - **A change counts from when it is made:** a new Log gap, Flux target or either hour stamps the arm time of the Log
-  and Flux nudges it moves (`nudgeRearmKeys`), like switching one back on, so a shorter gap never makes one overdue at
+  and Flux nudges it moves, and of a Fuel nudge whose time new hours take back in (`nudgeRearmKeys`), like switching one back on, so a shorter gap never makes one overdue at
   once. The stamp is written before the settings.
 
 ### Log and Flux
@@ -105,12 +106,12 @@ and the hours; `habitNudges.ts` Log's and Flux's own rules.
 Gap-based, not clock-based: a nudge falls due only when nothing of its kind happened for a gap inside the day's **nudge
 hours**, so doing the thing resets it.
 
-| Setting                | Default | Range | Means                                                         |
-| ---------------------- | ------- | ----- | ------------------------------------------------------------- |
-| `nudgeStartHour`       | 8       | 0–23  | nudge hours start (whole hours, the user's zone)              |
-| `nudgeEndHour`         | 21      | 1–24  | and end (24 = midnight); start before end, never across a day |
-| `nudgeJournalGapHours` | 3       | 1–8   | Log: this long with no entry                                  |
-| `nudgeFluxTarget`      | 2       | 1–6   | Flux: sessions a day; gap = nudge hours / (target + 1)        |
+| Setting                | Default | Range | Means                                                            |
+| ---------------------- | ------- | ----- | ---------------------------------------------------------------- |
+| `nudgeStartHour`       | 8       | 0–23  | nudge hours start (whole hours, the user's zone)                 |
+| `nudgeEndHour`         | 21      | 1–24  | and end (24 = midnight); start before end, never across a day    |
+| `nudgeJournalGapHours` | 3       | 1–8   | Log: this long with no entry                                     |
+| `nudgeFluxTarget`      | 2       | 1–6   | Flux: sessions a day; gap = the day's nudge hours / (target + 1) |
 
 - **Due:** a gap after the latest of the window's start, the last activity and a floor — the arm time (the
   toggle's switch-on or a changed pace, the registry row), the last send of that kind, a drop, the poller's first

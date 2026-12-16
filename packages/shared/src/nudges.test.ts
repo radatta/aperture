@@ -71,6 +71,18 @@ describe('nudge settings', () => {
     expect(nudgeRearmKeys({}, { nudgeFluxTarget: 3 })).toEqual(['nudgeFlux']);
     expect(nudgeRearmKeys({}, { nudgeEndHour: 22 })).toEqual(['nudgeJournal', 'nudgeFlux']);
     expect(nudgeRearmKeys({}, { nudgeStartHour: 7 })).toEqual(['nudgeJournal', 'nudgeFlux']);
+    // A Fuel time the new hours take back in; not one that was in already, or still isn't.
+    expect(nudgeRearmKeys({ nudgeEndHour: 19 }, { nudgeEndHour: 20 })).toEqual([
+      'nudgeJournal',
+      'nudgeFlux',
+      'nudgeFuelLog',
+    ]);
+    expect(nudgeRearmKeys({ nudgeStartHour: 20 }, { nudgeStartHour: 8 })).toEqual([
+      'nudgeJournal',
+      'nudgeFlux',
+      'nudgeFuelLog',
+    ]);
+    expect(nudgeRearmKeys({}, { nudgeEndHour: 19 })).toEqual(['nudgeJournal', 'nudgeFlux']);
     // The value it already has, stored or by default, moves nothing.
     expect(nudgeRearmKeys({}, { ...S })).toEqual([]);
     expect(nudgeRearmKeys({ nudgeFluxTarget: 4 }, { nudgeFluxTarget: 4 })).toEqual([]);

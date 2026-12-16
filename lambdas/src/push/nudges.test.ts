@@ -28,6 +28,7 @@ async function world(settings: Partial<Settings> = {}) {
     doc,
     repo,
     api,
+    at: (ms: number) => void (clock = ms),
     tick: async (ms: number) => {
       clock = ms;
       await runPushTick({
@@ -135,6 +136,21 @@ describe('the nudge hours bind Fuel, Log and Flux alike', () => {
     expect(await w.sweep('19:03', '20:29')).toEqual([]);
     // The wider hours count from the next time on.
     expect(await w.sweep('20:30', '20:31')).toEqual(['20:30 fuelProtein']);
+  });
+
+  it('hours widened after a Fuel time passed outside them, before any tick decided it: it stays unsent', async () => {
+    const w = await world({
+      ...RITUALS_OFF,
+      nudgeJournal: false,
+      nudgeFlux: false,
+      nudgeEndHour: 19,
+    });
+    await w.tick(AT('18:59'));
+    w.at(AT('19:00') + 20_000);
+    await w.api.updateSettings({ nudgeEndHour: 21 });
+    await w.tick(AT('19:00') + 50_000);
+    expect(await w.sweep('19:01', '20:31')).toEqual(['20:30 fuelProtein']);
+    expect((await w.repo.listPushSent()).map((r) => r.key)).toEqual(['fuel-protein']);
   });
 
   it('a stored window both writers would refuse fires no nudge and logs nudge_error', async () => {

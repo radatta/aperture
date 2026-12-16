@@ -27,12 +27,12 @@ export const HABIT_PATH: Record<HabitKind, string> = {
   habitFlux: '/flux',
 };
 
-// Log: the gap is the setting. Flux: the window split evenly around its target — 08–21 at 2 a day nudges
-// near 12:20 and 16:40 — each pushed back by a session.
-export const habitGapMs = (kind: HabitKind, s: NudgeSettings): number =>
+// Log: the gap is the setting. Flux: the day's own window (nudgeWindow, so already floored at the day start) split
+// evenly around its target — 08–21 at 2 a day nudges near 12:20 and 16:40 — each pushed back by a session.
+export const habitGapMs = (kind: HabitKind, s: NudgeSettings, win: NudgeWindow): number =>
   kind === 'habitJournal'
     ? s.nudgeJournalGapHours * HOUR_MS
-    : Math.floor(((s.nudgeEndHour - s.nudgeStartHour) * HOUR_MS) / (s.nudgeFluxTarget + 1));
+    : Math.floor((win.end - win.start) / (s.nudgeFluxTarget + 1));
 
 export interface HabitFacts {
   activityAt: number | null; // the newest Log entry's createdAt, or the newest Flux set's completedAt
@@ -52,7 +52,7 @@ export function habitDue(
 ): number | null {
   if (f.sentToday >= HABIT_DAILY_CAP) return null;
   if (kind === 'habitFlux' && Math.max(f.sentToday, f.doneToday) >= s.nudgeFluxTarget) return null;
-  const due = Math.max(win.start, f.floor, f.activityAt ?? 0) + habitGapMs(kind, s);
+  const due = Math.max(win.start, f.floor, f.activityAt ?? 0) + habitGapMs(kind, s, win);
   return due < win.end ? due : null;
 }
 

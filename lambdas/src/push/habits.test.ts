@@ -341,7 +341,7 @@ describe('habit nudges — Log', () => {
     expect(w.push.sends).toHaveLength(0);
     await w.tick(AT('05:00'));
     expect(w.notes().map((n) => n.title)).toEqual(['Log']);
-    await w.tick(AT('12:00')); // Flux: 4am + a third of the 24 h
+    await w.tick(AT('10:40')); // Flux: 4am + a third of the 20 h left
     expect(w.notes().find((n) => n.title === 'Flux')?.body).toBe('0 of 2 today');
   });
 
@@ -528,11 +528,19 @@ describe('habit nudges — Flux', () => {
     expect(w.push.sends).toHaveLength(0);
   });
 
+  it('hours that start before the day does still nudge toward the whole target', async () => {
+    const w = world({ ...FLUX_ONLY, nudgeStartHour: 0, nudgeEndHour: 8 });
+    await w.user();
+    await w.tick(AT('00:00'));
+    for (let t = AT('04:00'); t <= AT('08:00'); t += 20 * 60_000) await w.tick(t);
+    expect(w.push.sends).toHaveLength(2); // 4am–8am: 05:20 and 06:40
+  });
+
   it('never more than the target in a day', async () => {
     const w = world({ ...FLUX_ONLY, nudgeStartHour: 0, nudgeEndHour: 24, nudgeFluxTarget: 2 });
     await w.user();
     await w.tick(AT('00:00'));
     for (let h = 1; h <= 23; h++) await w.tick(AT(`${String(h).padStart(2, '0')}:00`));
-    expect(w.push.sends).toHaveLength(2); // 12:00 and 20:00, from the 4am day start
+    expect(w.push.sends).toHaveLength(2); // 10:40 and 17:20, from the 4am day start
   });
 });

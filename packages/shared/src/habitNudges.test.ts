@@ -63,7 +63,7 @@ describe('habitDue', () => {
   });
 
   it('Flux: the window split around its target, and never past the target in sends or sessions', () => {
-    expect(habitGapMs('habitFlux', S)).toBe(Math.floor((13 * H) / 3));
+    expect(habitGapMs('habitFlux', S, WIN)).toBe(Math.floor((13 * H) / 3));
     expect(habitDue('habitFlux', S, WIN, facts())).toBe(AT(DAY, '12:20'));
     expect(habitDue('habitFlux', S, WIN, facts({ floor: AT(DAY, '12:20') }))).toBe(
       AT(DAY, '16:40'),

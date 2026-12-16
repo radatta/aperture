@@ -5,6 +5,7 @@
 import { addDays, dayKeyInZone, USER_TIME_ZONE } from './dates';
 import type { DueEpoch } from './due';
 import type { HabitKind } from './habitNudges';
+import { FUEL_NUDGE_TIMES, SETTING_OF_KIND } from './reminders';
 import type { FuelNudgeKind, ReminderSettingKey } from './reminders';
 import type { Settings } from './types';
 
@@ -65,7 +66,8 @@ export function nudgePatchError(
 }
 
 // The toggles whose nudges a patch re-paces: their arm time is stamped with it, so a shorter gap or longer
-// hours count from the change instead of firing at once for a gap that had already passed.
+// hours count from the change instead of firing at once for a gap that had already passed. A Fuel time the new hours
+// take back in counts from it too: one that has just passed outside the old hours stays unsent.
 export function nudgeRearmKeys(
   current: Partial<NudgeSettings>,
   patch: Partial<NudgeSettings>,
@@ -73,9 +75,19 @@ export function nudgeRearmKeys(
   const now = nudgeSettingsOf(current);
   const moved = (k: NudgeSettingKey) => patch[k] !== undefined && patch[k] !== now[k];
   const hours = moved('nudgeStartHour') || moved('nudgeEndHour');
+  const next = { ...now, ...patch };
+  // Whole hours, so a clock time's own hour decides.
+  const inHours = (hhmm: string, s: NudgeSettings) => {
+    const h = Number(hhmm.slice(0, 2));
+    return h >= s.nudgeStartHour && h < s.nudgeEndHour;
+  };
+  const fuelBack = (Object.keys(FUEL_NUDGE_TIMES) as FuelNudgeKind[]).filter(
+    (k) => hours && !inHours(FUEL_NUDGE_TIMES[k], now) && inHours(FUEL_NUDGE_TIMES[k], next),
+  );
   return [
     ...(hours || moved('nudgeJournalGapHours') ? (['nudgeJournal'] as const) : []),
     ...(hours || moved('nudgeFluxTarget') ? (['nudgeFlux'] as const) : []),
+    ...fuelBack.map((k) => SETTING_OF_KIND[k]),
   ];
 }
 
