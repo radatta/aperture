@@ -26,6 +26,7 @@ import {
 import { failureStatus, shownMessage } from '../rpc/failure';
 import type {
   Attachment,
+  BackfillResult,
   BackfillTaskInput,
   CalendarBusy,
   Category,
@@ -543,7 +544,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'backfill_tasks',
-    description: `Close OPEN tickets after the fact with their real minutes — the backfill: each is marked done on completedDay (the app day it shipped, never after today) with actualMin, and marked backfilled: it stays a calibration point (listed, its minutes counted apart) but never moves the estimate-vs-actual gap, because its estimate was never a forecast. Only for work the user has confirmed, with minutes from the user — never guess. Each row: id, actualMin (required, ≥ 1), estimateMin (required when the task has none, then stored as after-the-fact; else a revision, as complete_task), completedDay (YYYY-MM-DD), note (optional: appended to the ticket's notes after a blank line in the same write, never replacing them; blank is no note; if the notes would pass ${TASK_NOTES_MAX} characters the row is refused, nothing is cut). All-or-nothing on validation: one bad row (unknown id, listed twice, a future day, no estimate, a note that won't fit, or a shape with side effects — a parent, a part, an errand, a Roll rep, a recurring occurrence, a task with a calendar event, a cancelled or already-done one) refuses the whole batch, naming the row, and writes nothing; those shapes go through complete_task and then update_task backfilled: true. A row already done and backfilled comes back \`skipped\`, unchanged and its note not appended again, so rerunning a batch is safe — and an error after validation (a timeout, a throttle) may leave some rows written: send the same batch again. 1 to 100 rows. Returns [{ id, outcome: done | skipped, task }].`,
+    description: `Close OPEN tickets after the fact with their real minutes — the backfill: each is marked done on completedDay (the app day it shipped, never after today) with actualMin, and marked backfilled: it stays a calibration point (listed, its minutes counted apart) but never moves the estimate-vs-actual gap, because its estimate was never a forecast. Only for work the user has confirmed, with minutes from the user — never guess. Each row: id, actualMin (required, ≥ 1), estimateMin (required when the task has none, then stored as after-the-fact; else a revision, as complete_task), completedDay (YYYY-MM-DD), note (optional: appended to the ticket's notes after a blank line in the same write, never replacing them; blank is no note; if the notes would pass ${TASK_NOTES_MAX} characters the row is refused, nothing is cut). All-or-nothing on validation: one bad row (unknown id, listed twice, a future day, no estimate, a note that won't fit, or a shape with side effects — a parent, a part, an errand, a Roll rep, a recurring occurrence, a task with a calendar event, a cancelled or already-done one) refuses the whole batch, naming the row, and writes nothing; those shapes go through complete_task and then update_task backfilled: true. A row already done and backfilled comes back \`skipped\`, unchanged and its note not appended again, so rerunning a batch is safe — and an error after validation (a timeout, a throttle) may leave some rows written: send the same batch again. 1 to 100 rows. Returns [{ id, outcome }] in the order sent: done (closed now) or skipped. The tasks themselves are not returned, so 100 rows answer in under 6,000 characters; read one back with search_tasks or list_tasks.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -575,7 +576,7 @@ export const TOOLS: Tool[] = [
       required: ['tasks'],
       additionalProperties: false,
     },
-    run(args, ctx) {
+    async run(args, ctx) {
       const raw = args.tasks;
       if (!Array.isArray(raw) || raw.length === 0)
         throw new RpcParamError('"tasks" must be a non-empty array');
@@ -600,7 +601,10 @@ export const TOOLS: Tool[] = [
         if (note !== null) input.note = note;
         return input;
       });
-      return ctx.dispatch('backfillTasks', [inputs]);
+      // The RPC's rows carry each task (the app reads them); the answer is the outcome alone, so a full batch of
+      // tasks with long notes never passes a client's tool-result cap.
+      const rows = (await ctx.dispatch('backfillTasks', [inputs])) as BackfillResult[];
+      return rows.map(({ id, outcome }) => ({ id, outcome }));
     },
   },
   {
@@ -658,7 +662,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'delete_task',
     description:
-      'Permanently delete a task (no restore tool). Also removes its day plans and attachments (their stored file bytes too), DELETES its linked Google Calendar event if it has one, and its logged time stops counting toward calibration. Deleting a parent deletes every one of its parts the same way (the result lists them) — confirm the count with the user first. Refused for a recurring occurrence (seriesId set) — the series would just respawn it. To abandon a task while keeping its history, use update_task status=cancelled instead.',
+      'Permanently delete a task (no restore tool). Also removes its day plans and attachments (their stored file bytes too), DELETES its linked Google Calendar event if it has one, and its logged time stops counting toward calibration. Deleting a parent deletes every one of its parts the same way — confirm the count with the user first. The result carries the deleted task’s title (as last read), so you can confirm it was the right one, and the ids of any parts deleted with it: { deleted, title, parts? }. Refused for a recurring occurrence (seriesId set) — the series would just respawn it. To abandon a task while keeping its history, use update_task status=cancelled instead.',
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string' } },
@@ -678,7 +682,9 @@ export const TOOLS: Tool[] = [
       }
       const parts = partsOf((await ctx.dispatch('listTasks', [])) as Task[], id);
       await ctx.dispatch('deleteTask', [id]);
-      return parts.length ? { deleted: id, parts: parts.map((p) => p.id) } : { deleted: id };
+      // The title from the read above, never a second one; `parts` stays id strings (the dev ledger hook parses them).
+      const out = { deleted: id, title: task.title };
+      return parts.length ? { ...out, parts: parts.map((p) => p.id) } : out;
     },
   },
   {
