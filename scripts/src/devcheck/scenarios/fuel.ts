@@ -130,7 +130,7 @@ export const fuel: Scenario = {
       id: 'mcp-listed',
       entry: 'mcp',
       kind: 'nominal',
-      what: 'The 14 Fuel tools are listed; their text points at get_nutrition_profile and says cal',
+      what: 'The 14 Fuel tools are listed; their text points at get_nutrition_profile, says cal, and has the rules for logging homemade food and saving a dish',
     },
     {
       id: 'mcp-log',
@@ -226,6 +226,10 @@ export const fuel: Scenario = {
           const d = tools.find((t) => t.name === name)!.description ?? '';
           expect(d.includes('get_nutrition_profile'), `${name} names get_nutrition_profile`, d);
         }
+        const log = tools.find((t) => t.name === 'log_food')!.description ?? '';
+        expect(log.includes('one item per ingredient'), 'log_food splits homemade food', log);
+        const save = tools.find((t) => t.name === 'upsert_food')!.description ?? '';
+        expect(save.includes('as a combo'), 'upsert_food saves a dish as a combo', save);
         for (const t of tools.filter((x) =>
           (FUEL_TOOL_NAMES as readonly string[]).includes(x.name),
         ))

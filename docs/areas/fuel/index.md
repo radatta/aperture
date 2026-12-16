@@ -128,6 +128,10 @@ block.
 
 - The descriptions are static text: call `get_nutrition_profile` first, energy is "cal", amounts are metric,
   the app day rolls over at the day start, and on an error read the day before retrying.
+- `log_food` and `upsert_food` also carry the logging rules: look for a saved food first and log it by `foodId`;
+  homemade food is one item per ingredient in one call, never one combined item; a dish made often is saved as its
+  ingredients, then a combo of them; allergens are sent, or left out when unknown (a new food then stores
+  `null`, an update keeps its saved tags; a sent `null` would erase them); and the reply says what was estimated.
 - Entry tools take `(day, id)`: the key needs the day, and the caller has it from the view. There is no day
   move: delete and log again.
 - The `aperture-dev` ledger hook covers task tools only, so no Claude session calls a Fuel write on

@@ -83,6 +83,28 @@ describe('fuel MCP tools (T27)', () => {
     for (const t of FUEL_TOOLS) expect(TOOLS).toContain(t);
   });
 
+  it('log_food and upsert_food carry the logging rules', () => {
+    const tool = (name: string) => FUEL_TOOLS.find((t) => t.name === name)!;
+    expect(tool('log_food').description).toContain('one item per ingredient, all in one call');
+    expect(tool('log_food').description).toContain('never one combined item');
+    expect(tool('log_food').description).toMatch(
+      /list_usuals or search_foods first.* by its foodId/,
+    );
+    expect(tool('upsert_food').description).toContain(
+      'save each ingredient, then the dish as a combo',
+    );
+    for (const name of ['log_food', 'upsert_food']) {
+      const text = tool(name).description;
+      expect(text).toContain('if you estimated any amount or number, say which');
+      // Never "send null": an add that matches a saved food is an update, and a null there erases its tags.
+      expect(text).toContain('leave them out when unknown');
+      expect(text).not.toMatch(/null/);
+    }
+    expect(JSON.stringify(tool('upsert_food').inputSchema)).toContain(
+      'A sent list replaces the saved one; null erases it',
+    );
+  });
+
   it('descriptions point at the profile and say cal; none is built from a profile, and none names a tag', async () => {
     await setup.setNutritionProfile({
       allergens: [FX_ALLERGEN, FX_OTHER_TAG],

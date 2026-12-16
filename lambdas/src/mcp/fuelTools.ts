@@ -21,7 +21,7 @@ const RULES =
   'Call get_nutrition_profile first: it holds the user\'s allergens and food rules. Energy is "cal", never kcal. Amounts are stored metric (g, ml); convert other units before writing, or let parse_food do it. A food day is the app day: it rolls over at the user\'s day-start hour, not at midnight, so a late snack belongs to the day before.';
 // And every write.
 const WRITE =
-  'Writes to their food log. Call it for what they asked to log or change; when you assumed an amount or numbers, say so in your reply. On an error, read the day (get_fuel_day) before retrying: the write may have landed.';
+  'Writes to their food log. Call it for what they asked to log or change; if you estimated any amount or number, say which in your reply. On an error, read the day (get_fuel_day) before retrying: the write may have landed.';
 
 const READ = { readOnlyHint: true, openWorldHint: false } as const;
 const WRITES = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
@@ -90,7 +90,7 @@ const FOOD_PROPS = {
     type: ['array', 'null'],
     items: { type: 'string' },
     description:
-      'lowercase tags. Leave out (or null) when the source does not publish them; [] only when it says there are none',
+      'lowercase tags. Leave out when the source does not publish them (unknown); [] only when it says there are none. A sent list replaces the saved one; null erases it',
   },
   source: { type: 'string', enum: CALLER_SOURCES },
   sourceUrl: { type: ['string', 'null'] },
@@ -238,6 +238,8 @@ export const FUEL_TOOLS: Tool[] = [
     name: 'log_food',
     description: [
       `Logs up to ${FUEL_LIMITS.itemsPerLog} items in one write. An item is a library food (foodId, with amount and unit; no amount = its usual amount or one serving) or a named food with all four macros for the portion.`,
+      'Check list_usuals or search_foods first, and log a saved food or combo by its foodId. Other homemade food with several ingredients is one item per ingredient, all in one call, each with its own amount and unit, by foodId when saved, else with its macros: never one combined item.',
+      'Send the allergens of an item with no foodId; leave them out when unknown.',
       'A name without a foodId or macros is matched against the library; an unknown one is refused, nothing written. Allergen matches against the profile come back as warnings and the entry is still written: tell the user.',
       "day defaults to the app day of the first item's eatenAt, else today. Returns the day after the write, the created ids and warnings.",
       WRITE,
@@ -404,8 +406,9 @@ export const FUEL_TOOLS: Tool[] = [
     description: [
       'Adds a food to the library, or updates one (by id, or the same name + brand). Numbers are per the basis.',
       "A combo lists library components (one level deep); its numbers are summed on read. Use the source's published numbers when there are any and say which source. A combo's allergens come from its components; send only tags they lack.",
-      'Allergen matches with the profile come back as warnings.',
-      'Writes to their food library. Call it for what they asked to add or fix.',
+      'For a dish they make often, save each ingredient, then the dish as a combo of them (at most 12), with the amounts in one serving. Check search_foods first, so nothing is saved twice.',
+      'Send the allergens of a food that is not a combo; leave them out when unknown. Matches with the profile come back as warnings.',
+      'Writes to their food library. Call it for what they asked to add or fix; if you estimated any amount or number, say which in your reply.',
       RULES,
     ].join(' '),
     annotations: WRITES,
