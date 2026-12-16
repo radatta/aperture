@@ -338,6 +338,33 @@ describe('lane end: the nominal run', () => {
     expect(t.out().trimEnd().endsWith('tower: restart not needed (serving aaaaaaa)')).toBe(true);
   });
 
+  it("measures the lane's time before its window closes; a failure only warns", () => {
+    for (const failure of [null, 'timed out after 60 s']) {
+      const w = world();
+      lane(w);
+      const t = deps(w, script());
+      t.times.fail = failure;
+      expect(end(t.d, args())).toBe(0);
+      expect(t.times.calls).toBe(1);
+      expect(t.times.ran).toContain(`git worktree remove .claude/worktrees/${B}`);
+      expect(t.times.ran.join()).not.toMatch(/kill-window|run-shell/);
+      expect(effects(t.calls)).toContain('tmux kill-window -t @9');
+      expect(t.out()).toMatch(
+        failure
+          ? /warning: lane time not recorded \(retry: pnpm usage lane-times\): timed out/
+          : /lane-times: 1 new/,
+      );
+    }
+  });
+
+  it('an abandoned lane has no PR to measure', () => {
+    const w = world();
+    lane(w);
+    const t = deps(w, script());
+    expect(end(t.d, args({ abandon: 'dropped' }))).toBe(0);
+    expect(t.times.calls).toBe(0);
+  });
+
   it('a sync-main failure only warns: exit 0, the lane still ended', () => {
     const w = world();
     lane(w);

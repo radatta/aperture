@@ -415,6 +415,9 @@ function laneItem(r, o = null) {
       r.pr ? httpsLink(r.pr.url, `PR ${r.pr.number}: ${r.pr.title}`) : null,
       r.phase ? `phase: ${track(r.phase)?.title ?? r.phase}` : null,
       r.fileAge !== null ? `lane file updated ${ago(v_now - r.fileAge * 1000, v_now)} ago` : null,
+      r.eta?.pr && r.eta.left
+        ? `left until the PR: ~${r.eta.left.work} min working + ${r.eta.left.wait} waiting`
+        : null,
       r.eta?.next ? `next step ~${range(r.eta.next)}` : null,
       r.steps ? stepTable(r.steps) : null,
     ],

@@ -1257,6 +1257,10 @@ describe('tower-expand: pr-open, lane steps and ETAs, the plan table, heads, for
       { phase: 'pr', lo: 10, hi: 20, source: 'guess', spentMin: 0, state: 'todo' },
     ]);
     expect(r.eta).toMatchObject({ late: true, source: 'measured' });
+    // the predicted minutes left reach the page with it; a file written before them has none
+    expect(r.eta).not.toHaveProperty('left.work');
+    const left = { work: 40, wait: 5 };
+    expect(row(inputs(), { file: { ...f, eta: { ...f.eta!, left } } }).eta).toMatchObject({ left });
     // its PR open (a re-test on dev with the lock, say): the PR window is spent, none shows
     expect(row(inputs(), { file: f, pr: pr() }).eta).toMatchObject({ pr: null, late: false });
     expect(

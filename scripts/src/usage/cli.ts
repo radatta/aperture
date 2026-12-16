@@ -7,7 +7,15 @@ import { cliGuard } from '../bot/help.ts';
 import type { Spec } from '../bot/help.ts';
 import { doctor, formatDoctor } from './doctor.ts';
 import { parseMeter, type Manual, type MeterRow } from './meter.ts';
-import { cachedPRs, ghText, mergedPRs, type GhText, type PR, type Stale } from './gh.ts';
+import {
+  backfillCreated,
+  cachedPRs,
+  ghText,
+  mergedPRs,
+  type GhText,
+  type PR,
+  type Stale,
+} from './gh.ts';
 import { estimateBasis, fitModel, reportModel } from './model.ts';
 import { CHECKERS, DEFAULT_PRIORS, LENSES, mergePriors, predict, type Priors } from './estimate.ts';
 import { parsePhaseLog } from './phaselog.ts';
@@ -39,6 +47,9 @@ import {
   type LedgerRow,
 } from './ledger.ts';
 import { BRANCH_RE, isProblem, parseLane, readLanes, type LaneFile } from '../board/tower/lanes.ts';
+import { TIMES, append, readPredictions, readTimes } from '../board/lane-table.ts';
+import { buildTimes } from '../board/lane-times.ts';
+import { scored, scoredLine } from '../board/lane-view.ts';
 import { burnLines } from './burn.ts';
 import { stopAt } from '../board/away.ts';
 import { anonBytes, scan } from './scan.ts';
@@ -64,6 +75,9 @@ export const USAGE = `pnpm usage <command>   (-h / --help on any command: its us
   score --check                 the fixed step's gaps, from the ledger, lane files and cached PRs only; exit 1 on any
   score --lane <branch> --void <reason>
                                 close an abandoned lane's estimate
+  lane-times                    each newly merged lane's working and waiting minutes into <board>/lane-times.jsonl,
+                                beside what was predicted at its kickoff (docs/ops/BOARD-ETA.md → Lane time);
+                                pnpm lanes end runs it
   doctor                        is the meter logger installed and writing?`;
 
 export const FLAGS: Record<string, Spec> = {
@@ -74,6 +88,7 @@ export const FLAGS: Record<string, Spec> = {
   burn: { flags: ['at'], bare: ['no-scan'] },
   estimate: { flags: ['lines', 'lenses', 'fanout', 'lane'], bare: ['ui', 'scan'] },
   score: { flags: ['lane', 'void'], bare: ['check', 'refresh', 'no-scan'] },
+  'lane-times': {},
   doctor: {},
 };
 
@@ -454,6 +469,56 @@ async function score(
   return failed ? 1 : 0;
 }
 
+// One row per merged PR that has none yet, only ever after a whole scan: a row is never rewritten, so one built from
+// a cache missing the lane's last calls would stay short for good. 1 when something is left for the next run.
+async function laneTimes(
+  e: ReturnType<typeof env>,
+  out: (s: string) => void,
+  deps: { gh: GhText },
+): Promise<number> {
+  const left: string[] = [];
+  let prs: PR[];
+  try {
+    await scanQuiet(e, () => {});
+    const now = Date.now();
+    const r = await mergedPRs(e.cache, { since: DEFAULT_SINCE, refresh: true, now, gh: deps.gh });
+    prs = r.prs;
+    if (r.stale) left.push(`GitHub didn't answer (${r.stale.why}): the newest merges wait`);
+  } catch (err) {
+    out(`lane-times: nothing written: ${(err as Error).message}`);
+    return 1;
+  }
+  try {
+    prs = await backfillCreated(e.cache, deps.gh);
+  } catch (err) {
+    left.push(`opening times not fetched: ${(err as Error).message}`);
+  }
+  const had = readTimes(e.board);
+  const have = new Set([...had.lanes, ...had.skipped].map((r) => r.pr));
+  const rows = buildTimes(
+    {
+      loaded: loadCache(e.cache),
+      phaseLog: readPhaseLog(e.usageDir),
+      events: readEvents(e.board) as unknown as Record<string, unknown>[],
+      hub: hubName(),
+    },
+    prs,
+    ptMidnight(DEFAULT_SINCE),
+    have,
+  );
+  append(join(e.board, TIMES), rows);
+  const times = rows.flatMap((r) => ('skip' in r ? [] : [r]));
+  const skipped = rows.length - times.length;
+  out(
+    [
+      `lane-times: ${times.length} new${skipped ? `, ${skipped} without a usable clock` : ''}, ${had.lanes.length + times.length} lanes measured (${join(e.board, TIMES)})`,
+      ...scored(times, readPredictions(e.board)).map((s) => `  ${scoredLine(s)}`),
+      ...left.map((l) => `  ${l}; run it again`),
+    ].join('\n'),
+  );
+  return left.length ? 1 : 0;
+}
+
 export async function main(
   argv: string[],
   out = (s: string) => console.log(s),
@@ -667,6 +732,8 @@ export async function main(
     }
     case 'score':
       return score(flags, e, out, deps);
+    case 'lane-times':
+      return laneTimes(e, out, deps);
     case 'doctor': {
       const settings = readOr(join(e.claudeDir, 'settings.json'));
       const script = statuslineScript(settings, homedir());

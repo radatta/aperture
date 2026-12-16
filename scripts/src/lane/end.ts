@@ -11,6 +11,7 @@ import {
   EXIT,
   archivePath,
   hubName,
+  laneTimesSoft,
   lifecyclePath,
   lifecycleText,
   nameProblem,
@@ -302,6 +303,9 @@ export function end(d: Deps, a: EndArgs): number {
       );
     }
   } else if (!dest) d.log('no worktree and no archive recorded for this lane: nothing archived');
+
+  // The lane's measured time, before the window goes: in the lane's own, a later step can be cut off.
+  if (a.abandon === null) laneTimesSoft(d);
 
   // 4. The window, by its recorded id only, before the record that names it goes.
   let closed: string;

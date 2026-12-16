@@ -22,6 +22,7 @@ import { WAIT_MAX_MIN, parseWait } from './pace.ts';
 import { start } from './start.ts';
 import {
   EXIT,
+  LANE_TIMES_TIMEOUT_MS,
   activeLanes,
   describeActive,
   macRead,
@@ -110,6 +111,13 @@ function realDeps(): Deps {
       procDir: '/proc',
     },
     syncMain: () => syncMain(execRun, mainRoot, withMainLock, withRestartLock),
+    laneTimes: () =>
+      execRun(
+        'node',
+        ['scripts/src/usage/cli.ts', 'lane-times'],
+        mainRoot,
+        LANE_TIMES_TIMEOUT_MS,
+      ).trim(),
     lock: withMainLock,
   };
 }

@@ -150,14 +150,15 @@ export type Backtest = {
 };
 
 // the miss as a plain factor: the offset would flatter it
-const miss = (actual: number, point: number) =>
+export const miss = (actual: number, point: number) =>
   Math.abs(Math.log(Math.max(1, actual) / Math.max(1, point)));
 const scoreOf = (xs: { actual: number; est: Est }[]): Score => ({
   lanes: xs.length,
   factor: Math.exp(median(xs.map((x) => miss(x.actual, x.est.point)))),
   held: xs.filter(inRange).length / xs.length,
 });
-const inRange = (x: { actual: number; est: Est }) => x.actual >= x.est.lo && x.actual <= x.est.hi;
+export const inRange = (x: { actual: number; est: Est }) =>
+  x.actual >= x.est.lo && x.actual <= x.est.hi;
 
 // The lanes a prediction for `l` could have learned from: their PR opened before it started.
 export const before = (lanes: LaneTime[], l: LaneTime) => lanes.filter((x) => x.opened < l.start);

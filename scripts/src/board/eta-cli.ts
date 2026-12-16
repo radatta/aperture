@@ -17,7 +17,13 @@ import {
   type Where,
 } from './eta-read.ts';
 
-export type EtaRun = (cmd: string, args: string[], rest: string[], stdin: () => string) => string;
+export type EtaRun = (
+  cmd: string,
+  args: string[],
+  rest: string[],
+  stdin: () => string,
+  flags?: Record<string, string>,
+) => string;
 const DAY = 86_400_000;
 
 const board = () => {
@@ -78,6 +84,11 @@ function classView(words: string[], json: boolean, now: number): string {
 }
 
 export async function loadEta(verb: string): Promise<EtaRun> {
+  if (verb === 'eta-lane' || verb === 'eta-score') {
+    const { etaLane, etaScore } = await import('./lane-eta.ts');
+    return (cmd, args, _rest, _stdin, flags = {}) =>
+      cmd === 'eta-lane' ? etaLane(board(), args[0], flags, Date.now()) : etaScore(board(), flags);
+  }
   const fit = verb === 'eta-refit' || verb === 'eta-error' ? await import('./eta-fit.ts') : null;
   const lanes = verb === 'eta' ? await import('./eta-lanes.ts') : null;
   const usage = verb === 'eta' ? await import('../usage/cli.ts') : null;

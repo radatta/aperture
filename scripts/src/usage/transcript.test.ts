@@ -108,6 +108,11 @@ describe('markers', () => {
     expect(bashMarkers('pnpm board lane review --step "round 2"')).toEqual([
       { kind: 'lane-phase', phase: 'review' },
     ]);
+    expect(
+      bashMarkers(
+        'pnpm board lane plan --files 12 --holds 1 --ui --ios --infra --stacked --step "the plan"',
+      ),
+    ).toEqual([{ kind: 'lane-phase', phase: 'plan' }]);
     expect(bashMarkers('pnpm board lane --clear')).toEqual([]);
   });
 

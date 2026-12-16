@@ -105,6 +105,11 @@ export const USAGE = `node scripts/src/board/cli.ts <command>   (-h / --help on 
   eta-job                               stdin {board, owner, wrapper, class, label, cmd, cwd} → heavy.sh's eta key, or null
   eta-error [days] [--json]             est vs actual per class, from the jobs' logged estimates (default 7 days)
   eta-refit <from> [<to>] [--write]     refit the model on that history window; --write rewrites only eta-model.json
+  eta-lane [<branch>] [--json]          when a running lane's PR opens, and the minutes per phase (default: this branch)
+  eta-lane --files <n> [--holds <n>] [--ui] [--ios] [--infra] [--stacked] [--json]
+                                        the same for a lane about to start (docs/ops/BOARD-ETA.md → Lane time)
+  eta-score [--backtest] [--check] [--json]   kickoff predictions against what the lanes took; --backtest: the rule on
+                                        past lanes; --check: what isn't recorded, exit 1 on any
   retro [--since <Nd|date|ISO>] [--until <date|ISO>] [--no-gh]   what limited throughput over the window (default 3d
                                         to now), with numbers: ≤ 8 lines, the full table in localNotes/retro/`;
 
@@ -136,6 +141,12 @@ export const FLAGS: Record<string, Spec> = {
   'eta-job': {},
   'eta-error': { bare: ['json'], args: 1 },
   'eta-refit': { bare: ['write'], args: 2 },
+  'eta-lane': {
+    flags: ['files', 'holds'],
+    bare: ['ui', 'ios', 'infra', 'stacked', 'json'],
+    args: 1,
+  },
+  'eta-score': { bare: ['backtest', 'check', 'json'] },
   retro: { flags: ['since', 'until'], bare: ['no-gh'] },
 };
 
@@ -708,13 +719,20 @@ export function main(argv: string[], stdin: () => string, eta?: EtaRun, retro?: 
       if (!eta)
         throw new Error(`${cmd}: run it through the entry block (it loads the eta modules)`);
       return eta(cmd, args, rest, stdin);
+    case 'eta-lane':
+    case 'eta-score': {
+      if (!eta)
+        throw new Error(`${cmd}: run it through the entry block (it loads the eta modules)`);
+      const p = bareFlags(argv);
+      return eta(cmd, p.positional.slice(1), rest, stdin, p.flags);
+    }
     case 'retro':
       if (!retro)
         throw new Error('retro: run it through the entry block (it loads the retro modules)');
       return retro(bareFlags(argv).flags, now);
     default:
       throw new Error(
-        `usage: cli.ts decide-heavy | staleness | overlap | report | barriers | machine | budget | budget-report | lane | sync-main | stale | brief | ran | asks | wi | away | back | stop | eta | eta-job | eta-error | eta-refit | retro (got ${cmd ?? 'nothing'})`,
+        `usage: cli.ts decide-heavy | staleness | overlap | report | barriers | machine | budget | budget-report | lane | sync-main | stale | brief | ran | asks | wi | away | back | stop | eta | eta-job | eta-error | eta-refit | eta-lane | eta-score | retro (got ${cmd ?? 'nothing'})`,
       );
   }
 }

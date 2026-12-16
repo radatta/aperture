@@ -13,6 +13,7 @@ export interface PR {
   title: string;
   branch: string;
   mergedAt: number; // epoch ms
+  createdAt?: number; // when it was opened; a row cached before 2026-12-16 has none until backfillCreated
   changedFiles: number;
   additions: number;
   deletions: number;
@@ -49,7 +50,7 @@ export const prArgs = (since: string, from = searchFrom(since)) => [
   '--limit',
   String(PR_LIMIT),
   '--json',
-  'number,title,headRefName,mergedAt,changedFiles,additions,deletions,files',
+  'number,title,headRefName,createdAt,mergedAt,changedFiles,additions,deletions,files',
 ];
 
 export function parsePRs(text: string): PR[] {
@@ -64,12 +65,14 @@ export function parsePRs(text: string): PR[] {
     )
       return [];
     const n = (x: unknown) => (typeof x === 'number' ? x : 0);
+    const createdAt = Date.parse(String(r.createdAt));
     return [
       {
         number: r.number as number,
         title: typeof r.title === 'string' ? r.title : '',
         branch: r.headRefName,
         mergedAt,
+        ...(Number.isFinite(createdAt) ? { createdAt } : {}),
         changedFiles: n(r.changedFiles),
         additions: n(r.additions),
         deletions: n(r.deletions),
@@ -179,4 +182,31 @@ export function cachedPRs(
   } catch {
     return null;
   }
+}
+
+// Opening times for cached PRs that have none (cached before gh.ts asked, or by a checkout that doesn't): one light
+// query, merged by number. Returns the PRs, or throws with the cache as it was.
+export async function backfillCreated(cache: string, gh: GhText = ghText): Promise<PR[]> {
+  const path = join(cache, 'prs.json');
+  const c = cachedPRs(cache);
+  if (!c) return [];
+  const bare = c.prs.filter((p) => p.createdAt === undefined);
+  if (!bare.length) return c.prs;
+  const oldest = Math.min(...bare.map((p) => p.mergedAt));
+  const from = new Date(oldest - DAY_MS).toISOString().slice(0, 10);
+  const args = prArgs(from, from);
+  args[args.length - 1] = 'number,createdAt';
+  const raw = JSON.parse(await gh(args).catch(() => gh(args)));
+  if (!Array.isArray(raw)) throw new Error('gh pr list: not an array');
+  const at = new Map<number, number>();
+  for (const r of raw as { number?: unknown; createdAt?: unknown }[]) {
+    const t = Date.parse(String(r?.createdAt));
+    if (typeof r?.number === 'number' && Number.isFinite(t)) at.set(r.number, t);
+  }
+  const prs = c.prs.map((p) => {
+    const createdAt = p.createdAt ?? at.get(p.number);
+    return createdAt === undefined ? p : { ...p, createdAt };
+  });
+  writeAtomic(path, JSON.stringify({ ...c, prs }));
+  return prs;
 }

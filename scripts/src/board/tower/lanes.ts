@@ -487,7 +487,8 @@ export function writeLane(boardDir: string, a: LaneArgs, env: LaneEnv): string {
 
 const iso = (r: Range) => ({ lo: new Date(r.lo).toISOString(), hi: new Date(r.hi).toISOString() });
 
-const devOf = (holds: number | null) => (holds === null ? null : holds > 0);
+// The class a lane learns from: does it expect a dev slot? null: not said
+export const devOf = (holds: number | null) => (holds === null ? null : holds > 0);
 
 // --files sets the inputs afresh; every other write carries them. Back to plan starts the track again.
 function nextBasis(prev: LaneFile | null, a: LaneArgs): Basis {

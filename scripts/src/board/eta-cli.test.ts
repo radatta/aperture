@@ -1,13 +1,22 @@
 // The eta verbs end to end (eta-cli.ts, through cli.ts's entry block): each spawned on a temp board, an invented
 // model file and a temp repo, so nothing reads the live board or rewrites the shipped model.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { INVENTED, writeInvented } from './eta-fixture.ts';
 import { loadModel } from './eta-read.ts';
+import { history } from './lane-fixtures.ts';
+import { PREDICTIONS, TIMES, append, readPredictions } from './lane-table.ts';
 
 const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url));
 // the spawned CLI reads the real clock: no daytime multiplier, so an exact ETA holds at any hour
@@ -182,5 +191,67 @@ describe('eta-refit', () => {
     expect(r.problems).toEqual([]);
     expect(r.model!.classes).toEqual(CLOCKLESS.classes); // no rows: every class kept as it was
     expect(readdirSync(root).filter((f) => f.includes('.tmp'))).toEqual([]);
+  });
+});
+
+describe('eta-lane and eta-score', () => {
+  const laneFile = (branch: string, o: object) => {
+    mkdirSync(join(board, 'lanes'), { recursive: true });
+    const f = {
+      v: 1,
+      branch,
+      session: branch,
+      step: null,
+      updatedAt: new Date().toISOString(),
+      ...o,
+    };
+    writeFileSync(join(board, 'lanes', `${branch}.json`), JSON.stringify(f));
+  };
+  const basis = { holds: 0, ui: false, ios: false, infra: false, stacked: false, reached: 'build' };
+
+  it('a lane about to start, from the tables alone; nothing is written', () => {
+    expect(run(['eta-lane', '--files', '12']).out).toMatch(/^no prediction: 0 finished lanes/);
+    append(join(board, TIMES), history(60));
+    const r = run(['eta-lane', '--files', '12', '--holds', '1', '--ios']);
+    expect(r.out).toMatch(/^PR ~.* usually \d+ min, range \d+–\d+ .*held \d+% of \d+ past lanes\n/);
+    expect(r.out).toMatch(/12 files, 1 dev hold, ios recorded, not used by the rule$/);
+    const j = JSON.parse(run(['eta-lane', '--files=12', '--holds=1', '--json']).out);
+    expect(j.prediction.total.point).toBeGreaterThan(0);
+    expect(readPredictions(board)).toEqual([]);
+  });
+
+  it('a running lane by name; refuses what it cannot answer', () => {
+    append(join(board, TIMES), history(60));
+    laneFile('lane-a', { phase: 'build', files: 12, basis });
+    laneFile('lane-b', { phase: 'merged', files: 12, basis });
+    laneFile('lane-c', { phase: 'build', files: null, basis });
+    expect(run(['eta-lane', 'lane-a']).out).toMatch(/^lane-a · build: PR ~/);
+    expect(JSON.parse(run(['eta-lane', 'lane-a', '--json']).out)).toMatchObject({
+      reached: 'build',
+    });
+    expect(run(['eta-lane', 'lane-b']).out).toBe('lane-b is merged: its PR has opened');
+    expect(run(['eta-lane', 'lane-c']).err).toMatch(
+      /has no file count: pnpm board lane build --files/,
+    );
+    expect(run(['eta-lane', 'nope']).err).toMatch(/no lane file for nope/);
+    expect(run(['eta-lane', 'lane-a', '--files', '3']).err).toMatch(
+      /a branch or --files, not both/,
+    );
+    expect(run(['eta-lane', 'lane-a', '--holds', '1']).err).toMatch(/--holds goes with --files/);
+    expect(run(['eta-lane', '--files', 'x']).err).toMatch(/--files wants a number/);
+  });
+
+  it('eta-score: the score, the backtest, and --check exiting 1 on a gap', () => {
+    append(join(board, TIMES), history(60));
+    expect(run(['eta-score']).out).toMatch(/none scored yet$/);
+    expect(run(['eta-score', '--backtest']).out).toMatch(/one number for every lane/);
+    expect(run(['eta-score', '--check'])).toMatchObject({ code: 0, out: 'lane times: no gaps' });
+    laneFile('lane-a', { phase: 'review', files: 12, basis });
+    expect(run(['eta-score', '--check'])).toMatchObject({
+      code: 1,
+      out: expect.stringMatching(/^gap: lane-a: no PR time predicted \(phase review\)/),
+    });
+    expect(existsSync(join(board, PREDICTIONS))).toBe(false);
+    expect(existsSync(join(root, 'usage'))).toBe(false); // no scan
   });
 });

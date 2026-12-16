@@ -3,6 +3,8 @@
 // the 100% moment, the estimate ledger for a lane's QU — so there is no second projection. The 100% moment is used
 // only when the burn rate comes from meter ticks (burn.since set): k alone can be far off the live rate (F436).
 // Usage numbers are local only (docs/ops/PUBLIC-CONTENT.md): this prints to stdout and writes nothing.
+import { learnFrom, readPredictions, readTimes } from './lane-table.ts';
+import { scoreLine, scoreOf, scored } from './lane-view.ts';
 import { readLanes, type LaneFile } from './tower/lanes.ts';
 import { hhmm } from './tower/fmt.ts';
 import { burnLines, hm } from '../usage/burn.ts';
@@ -93,6 +95,8 @@ export function laneRow(
   if (l.eta?.next) bits.push(`next ~${range(l.eta.next)}`);
   const late = pr !== null && pr.hi < now;
   bits.push(pr ? `PR ~${range(pr)}${late ? ' late' : ''}` : 'no PR ETA');
+  const left = (pr && !late && l.eta?.left) || null;
+  if (left) bits.push(`~${left.work} min working + ${left.wait} waiting left`);
   const r = e?.row;
   const active = !DONE.has(l.phase) && l.phase !== 'parked';
   // the hint only where an estimate is due: an active lane (FEATURE-WORKFLOW's kickoff estimate)
@@ -116,6 +120,7 @@ export function laneRow(
     flag: flag || null,
     late,
     pr,
+    left,
     qu: r ? { qu: r.qu, lo: r.lo, hi: r.hi } : null,
   };
 }
@@ -128,6 +133,8 @@ const shownLanes = (board: string) => {
   };
 };
 
+const scoreNow = (board: string) => scoreOf(scored(readTimes(board).lanes, readPredictions(board)));
+
 export function lanesJson(board: string, u: UsageSide, now: number) {
   const h = hundredAt(u.m, now);
   const { shown, problems } = shownLanes(board);
@@ -135,6 +142,7 @@ export function lanesJson(board: string, u: UsageSide, now: number) {
     hundred: h,
     lanes: shown.map((l) => laneRow(l, openEntry(u.entries, l.branch), h, now)),
     problems,
+    score: scoreNow(board),
   };
 }
 
@@ -147,6 +155,7 @@ export function lanesView(board: string, u: UsageSide, now: number): string {
   out.push(`LANES${shown.length ? '' : ' none'}`);
   for (const l of shown) out.push(laneLine(l, openEntry(u.entries, l.branch), h, now));
   for (const p of problems) out.push(`  ${p.file}: ${p.problem}`);
+  out.push(scoreLine(scoreNow(board), learnFrom(board).length));
   out.push('one job: pnpm board eta <class> [context] (docs/ops/BOARD-ETA.md)');
   return out.join('\n');
 }
