@@ -214,7 +214,7 @@ export const sk = {
   pushMiss: (subId: string, fireAt: number, key: string) =>
     `pq#m#${subId}#${padEpoch(fireAt)}#${key}`,
   pushMissPrefix: () => `pq#m#`,
-  // The habit nudges' poller-owned state (push/habits.ts): one row inside the same range, so a quiet tick
+  // The Log and Flux nudges' poller-owned state (push/habits.ts): one row inside the same range, so a quiet tick
   // reads nothing more for it.
   pushHabit: () => `pq#n`,
 

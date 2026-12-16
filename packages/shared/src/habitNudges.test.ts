@@ -4,86 +4,32 @@ import {
   fluxSessions,
   HABIT_DAILY_CAP,
   HABIT_DROP_MS,
-  HABIT_END_GRACE_MS,
-  HABIT_HOLD_MAX_MS,
-  HABIT_HOURS_ERROR,
-  HABIT_SETTINGS_DEFAULTS,
   habitCopy,
   habitDue,
   habitGapMs,
   habitLate,
-  habitPatchError,
-  habitSettingsError,
-  habitWindow,
   holdUntil,
 } from './habitNudges';
 import type { HabitFacts } from './habitNudges';
+import {
+  NUDGE_END_GRACE_MS,
+  NUDGE_HOLD_MAX_MIN,
+  NUDGE_SETTINGS_DEFAULTS,
+  nudgeWindow,
+} from './nudges';
 
 const AT = (day: string, hhmm: string) => userDueEpoch(day, hhmm);
 const DAY = '2026-11-04';
 const H = 3600_000;
 const MIN = 60_000;
-const S = HABIT_SETTINGS_DEFAULTS;
-const WIN = habitWindow(DAY, S, userDueEpoch);
+const S = NUDGE_SETTINGS_DEFAULTS;
+const WIN = nudgeWindow(DAY, S, userDueEpoch, 4);
 const facts = (over: Partial<HabitFacts> = {}): HabitFacts => ({
   activityAt: null,
   doneToday: 0,
   sentToday: 0,
   floor: 0,
   ...over,
-});
-
-describe('habit settings', () => {
-  it('takes the defaults and every edge of each range', () => {
-    expect(habitSettingsError(S)).toBeNull();
-    expect(habitSettingsError({ ...S, nudgeStartHour: 0, nudgeEndHour: 24 })).toBeNull();
-    expect(habitSettingsError({ ...S, nudgeJournalGapHours: 1 })).toBeNull();
-    expect(habitSettingsError({ ...S, nudgeJournalGapHours: 8, nudgeFluxTarget: 6 })).toBeNull();
-  });
-
-  it('refuses out of range, a fraction, a non-number, and a window that does not start first', () => {
-    expect(habitSettingsError({ ...S, nudgeJournalGapHours: 0 })).toMatch(/^Log gap/);
-    expect(habitSettingsError({ ...S, nudgeFluxTarget: 9 })).toMatch(/^Flux target/);
-    expect(habitSettingsError({ ...S, nudgeJournalGapHours: 1.5 })).toMatch(/whole number/);
-    expect(habitSettingsError({ ...S, nudgeEndHour: '21' as unknown as number })).toMatch(
-      /^Nudge end hour/,
-    );
-    expect(habitSettingsError({ ...S, nudgeEndHour: 25 })).toMatch(/^Nudge end hour/);
-    expect(habitSettingsError({ ...S, nudgeStartHour: 21, nudgeEndHour: 21 })).toBe(
-      HABIT_HOURS_ERROR,
-    );
-    expect(habitSettingsError({ ...S, nudgeStartHour: 22, nudgeEndHour: 21 })).toBe(
-      HABIT_HOURS_ERROR,
-    );
-  });
-
-  it('checks a patch on the merged result, and only when it touches a habit setting', () => {
-    // A start past the stored end is refused; the same start with a later end in one patch is fine.
-    expect(habitPatchError(S, { nudgeStartHour: 22 })).toBe(HABIT_HOURS_ERROR);
-    expect(habitPatchError(S, { nudgeStartHour: 22, nudgeEndHour: 23 })).toBeNull();
-    // An older bad row never blocks an unrelated patch.
-    expect(habitPatchError({ ...S, nudgeFluxTarget: 99 }, {})).toBeNull();
-    // A row from before the fields reads the defaults.
-    expect(habitPatchError({}, { nudgeJournalGapHours: 2 })).toBeNull();
-  });
-});
-
-describe('habitWindow', () => {
-  it('is the day’s whole hours in the user’s zone; 24 is the next midnight', () => {
-    expect(WIN).toEqual({ start: AT(DAY, '08:00'), end: AT(DAY, '21:00') });
-    expect(habitWindow(DAY, { nudgeStartHour: 0, nudgeEndHour: 24 }, userDueEpoch)).toEqual({
-      start: AT(DAY, '00:00'),
-      end: AT('2026-11-05', '00:00'),
-    });
-  });
-
-  it('holds its wall-clock hours across both DST days', () => {
-    for (const day of ['2026-03-08', '2026-11-01']) {
-      const w = habitWindow(day, S, userDueEpoch);
-      expect(w.start).toBe(AT(day, '08:00'));
-      expect(w.end - w.start).toBe(13 * H);
-    }
-  });
 });
 
 describe('habitDue', () => {
@@ -142,7 +88,7 @@ describe('holdUntil', () => {
     expect(holdUntil(D, [ev('13:30', '14:20'), ev('13:00', '14:30')], WIN.end)).toBe(
       AT(DAY, '14:30'),
     );
-    expect(holdUntil(D, [ev('13:00', '17:00')], WIN.end)).toBe(D + HABIT_HOLD_MAX_MS);
+    expect(holdUntil(D, [ev('13:00', '17:00')], WIN.end)).toBe(D + NUDGE_HOLD_MAX_MIN * MIN);
   });
 
   it('an event starting after the due time never extends it; the window end clamps it', () => {
@@ -161,8 +107,8 @@ describe('habitLate', () => {
     expect(habitLate(D, D + HABIT_DROP_MS, WIN.end)).toBe(false);
     expect(habitLate(D, D + HABIT_DROP_MS + 1, WIN.end)).toBe(true);
     const near = WIN.end - MIN;
-    expect(habitLate(near, WIN.end + HABIT_END_GRACE_MS, WIN.end)).toBe(false);
-    expect(habitLate(near, WIN.end + HABIT_END_GRACE_MS + 1, WIN.end)).toBe(true);
+    expect(habitLate(near, WIN.end + NUDGE_END_GRACE_MS, WIN.end)).toBe(false);
+    expect(habitLate(near, WIN.end + NUDGE_END_GRACE_MS + 1, WIN.end)).toBe(true);
   });
 });
 

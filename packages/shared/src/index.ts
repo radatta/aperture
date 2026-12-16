@@ -28,6 +28,7 @@ export * from './places';
 export * from './capture';
 export * from './reminders';
 export * from './habitNudges';
+export * from './nudges';
 export * from './calendarSync';
 export * from './calendarPull';
 export * from './api';

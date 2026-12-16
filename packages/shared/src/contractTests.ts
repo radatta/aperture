@@ -6,7 +6,7 @@ import type { LegacyLeetcodeAttempt } from './types';
 import type { Area } from './areas';
 import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_TASK, UPLOAD_URL_TTL_MS } from './attachments';
 import { TASK_NOTES_MAX, TASK_REFLECTION_MAX } from './taskNotes';
-import { HABIT_HOURS_ERROR, HABIT_SETTINGS_DEFAULTS } from './habitNudges';
+import { NUDGE_HOURS_ERROR, NUDGE_SETTINGS_DEFAULTS } from './nudges';
 import { addDays, dayKeyInZone, USER_TIME_ZONE } from './dates';
 import { fluxWeekStart } from './flux/history';
 import { REP_NO_SPLIT_ERROR } from './split';
@@ -2204,7 +2204,7 @@ export function runApiContract(
       expect(await api.getSettings()).toMatchObject({
         nudgeJournal: true,
         nudgeFlux: true,
-        ...HABIT_SETTINGS_DEFAULTS,
+        ...NUDGE_SETTINGS_DEFAULTS,
       });
       expect(await api.updateSettings({ nudgeFlux: false })).toMatchObject({
         nudgeFlux: false,
@@ -2216,7 +2216,7 @@ export function runApiContract(
       // Two hours in one patch are checked against each other; alone, against the stored other.
       const moved = await api.updateSettings({ nudgeStartHour: 22, nudgeEndHour: 24 });
       expect(moved).toMatchObject({ nudgeStartHour: 22, nudgeEndHour: 24 });
-      await expect(api.updateSettings({ nudgeEndHour: 22 })).rejects.toThrow(HABIT_HOURS_ERROR);
+      await expect(api.updateSettings({ nudgeEndHour: 22 })).rejects.toThrow(NUDGE_HOURS_ERROR);
       for (const [patch, msg] of [
         [{ nudgeJournalGapHours: 0 }, 'Log gap must be a whole number from 1 to 8'],
         [{ nudgeJournalGapHours: 2.5 }, 'Log gap must be a whole number from 1 to 8'],

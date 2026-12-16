@@ -211,7 +211,7 @@ SK (type-prefixed range keys):
   pq#r#<subId>#<topic> · pq#m#<subId>#<fireAt 13d>#<key> · pq#n
                                 the reminder poller's dedup rows (swept after 48 h), daily guard counter,
                                 Send-test candidates, this user's last send / error, when each reminder or
-                                nudge toggle was last switched back on, the send queue: a device's retry
+                                nudge was last switched back on or re-paced, the send queue: a device's retry
                                 of a transient failure and its misses waiting for a catch-up, and the habit
                                 nudges' state (first sight, each kind's cached due time, hold and drop;
                                 written by the poller only, tasks/reminders.md §2b)

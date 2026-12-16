@@ -19,9 +19,7 @@ const doc = createLiveDoc(process.env.TABLE_NAME ?? 'aperture');
 const push = createLivePush({ stage: STAGE, appUrl: APP_URL });
 // The habit nudges' calendar hold reads busy only (the SSM read grant: cdk push-dispatch.ts). Built once,
 // inert until a habit nudge falls due.
-const busy = liveBusyReader(createLiveGoogle({ stage: STAGE, appUrl: APP_URL }), (line) =>
-  console.log(line),
-);
+const busy = liveBusyReader(createLiveGoogle({ stage: STAGE, appUrl: APP_URL }));
 
 // Anything else is a malformed invoke — refuse it before touching the table or a push service.
 export function parseTickEvent(raw: unknown): { testMode?: true } {

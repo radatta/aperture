@@ -132,8 +132,8 @@ import {
   PUSH_UNKNOWN_DEVICE_ERROR,
   parsePushInput,
   REMINDER_SETTINGS_DEFAULTS,
-  HABIT_SETTINGS_DEFAULTS,
-  habitPatchError,
+  NUDGE_SETTINGS_DEFAULTS,
+  nudgePatchError,
   placeError,
   placeUnknownError,
   slugify,
@@ -720,7 +720,7 @@ class StubClient implements ApiClient {
           ...FLUX_SETTINGS_DEFAULTS,
           ...LC_SETTINGS_DEFAULTS,
           ...REMINDER_SETTINGS_DEFAULTS,
-          ...HABIT_SETTINGS_DEFAULTS,
+          ...NUDGE_SETTINGS_DEFAULTS,
           ...store.settings,
         };
         delete (store.settings as { financeCycleDay?: number }).financeCycleDay; // → financePaymentDay
@@ -949,7 +949,7 @@ class StubClient implements ApiClient {
     // A row from before the reminder toggles reads them on, like the backend's (reminderEnabled), and
     // the habit nudges' numbers as their defaults.
     if (this.store.settings)
-      return { ...REMINDER_SETTINGS_DEFAULTS, ...HABIT_SETTINGS_DEFAULTS, ...this.store.settings };
+      return { ...REMINDER_SETTINGS_DEFAULTS, ...NUDGE_SETTINGS_DEFAULTS, ...this.store.settings };
     const settings: Settings = {
       ...this.base(),
       dayStartHour: 4,
@@ -966,7 +966,7 @@ class StubClient implements ApiClient {
       ...FLUX_SETTINGS_DEFAULTS,
       ...LC_SETTINGS_DEFAULTS,
       ...REMINDER_SETTINGS_DEFAULTS,
-      ...HABIT_SETTINGS_DEFAULTS,
+      ...NUDGE_SETTINGS_DEFAULTS,
     };
     this.store.settings = settings;
     this.persist();
@@ -2921,8 +2921,8 @@ class StubClient implements ApiClient {
     if (patch.coachPlanMode !== undefined && !COACH_PLAN_MODES.includes(patch.coachPlanMode))
       throw new Error(COACH_PLAN_MODE_ERROR);
     const current = this.ensureSettings();
-    const habitErr = habitPatchError(current, patch);
-    if (habitErr) throw new Error(habitErr);
+    const nudgeErr = nudgePatchError(current, patch);
+    if (nudgeErr) throw new Error(nudgeErr);
     const next: Settings = { ...current, ...patch, updatedAt: this.now() };
     this.store.settings = next;
     this.persist();

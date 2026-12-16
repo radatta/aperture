@@ -1,14 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { HABIT_SETTINGS_DEFAULTS, userDueEpoch } from '@aperture/shared';
+import { userDueEpoch } from '@aperture/shared';
 import type { FluxSet, LogEntry, PushSub, Settings } from '@aperture/shared';
 import { InMemoryDoc } from '../ddb/DocClient';
 import { PushRegistry } from '../ddb/pushRegistry';
 import { Repo } from '../ddb/repo';
 import { liveWrites } from '../ddb/writes';
 import { InMemoryPush } from './gateway';
+import { BackendClient } from '../backend';
 import { runPushTick } from './dispatch';
-import { HABIT_BUSY_TIMEOUT_MS, habitSource, liveBusyReader, noBusy } from './habits';
+import { HABIT_BUSY_TIMEOUT_MS, liveBusyReader, noBusy } from './habits';
 import type { BusyReader } from './habits';
+import { nudgeSource } from './nudges';
 
 const U = 'u1';
 const APP = 'https://app.example';
@@ -68,11 +70,20 @@ function world(settings: Partial<Settings> = {}, busy: BusyReader = noBusy) {
     logs,
     repo,
     at: (ms: number) => void (clock = ms),
-    tick: (ms?: number) => {
+    tick: (ms?: number, over: { deadline?: number } = {}) => {
       if (ms !== undefined) clock = ms;
       return runPushTick(
-        { doc, writes, push, now: () => clock, appUrl: APP, log: (l) => logs.push(l), busy },
-        [habitSource],
+        {
+          doc,
+          writes,
+          push,
+          now: () => clock,
+          appUrl: APP,
+          log: (l) => logs.push(l),
+          busy,
+          ...over,
+        },
+        [nudgeSource],
       );
     },
     async user(userId = U, over: Partial<Settings> = settings) {
@@ -141,15 +152,22 @@ describe('habit nudges — Log', () => {
     expect(w.notes()[0]!.body).toBe('Last log 11h ago · 0 entries today');
   });
 
-  it('a quiet tick reads no Log or Flux and writes no state', async () => {
-    const w = world();
+  it('a quiet second tick asks for exactly the range read', async () => {
+    const w = world({ calendarShapeRefs: [REF] }, async () => {
+      throw new Error('no calendar read on a quiet tick');
+    });
     await w.seen();
-    await w.tick(AT('09:00')); // the cache's due times: 11:00 and 12:20
+    await w.tick(AT('09:00')); // the cached due times: 11:00 and 12:20
     const stamp = (await w.repo().listPushRows()).habit?.updatedAt;
-    const before = w.reads();
+    w.doc.queries.length = 0;
     await w.tick(AT('10:30'));
-    expect(w.reads()).toBe(before);
+    // Every tick's own: the device rows, the poller's rows, and the remind index — nothing of Log, Flux or Fuel.
+    expect(w.doc.queries.map((q) => q.prefix).filter((p) => /log#|flux#|fuel#/.test(p))).toEqual(
+      [],
+    );
+    expect(w.doc.queries.filter((q) => q.from?.startsWith('pq#')).length).toBe(1);
     expect((await w.repo().listPushRows()).habit?.updatedAt).toBe(stamp);
+    expect(w.events()).toEqual([]);
     expect(w.push.sends).toHaveLength(0);
   });
 
@@ -196,13 +214,78 @@ describe('habit nudges — Log', () => {
     expect(w.push.sends).toHaveLength(7);
   });
 
-  it('two ticks in one minute, and the tick after a send, make one notification', async () => {
+  it('two ticks on one stale snapshot make one notification', async () => {
     const w = world(LOG_ONLY);
     await w.seen();
+    const before = await w.repo().listPushRows();
     await w.tick(AT('11:00'));
-    await w.tick(AT('11:00') + 30_000);
+    // The second tick read its rows before the first wrote any: no sent row, the old state.
+    const stale = vi.spyOn(Repo.prototype, 'listPushRows').mockResolvedValueOnce(before);
+    try {
+      await w.tick(AT('11:00') + 30_000);
+    } finally {
+      stale.mockRestore();
+    }
+    expect(w.push.sends).toHaveLength(1);
     await w.tick(AT('11:01'));
     expect(w.push.sends).toHaveLength(1);
+  });
+
+  it('a lost state write logs habit_state_lost, still sends once, and the next tick repeats nothing', async () => {
+    const w = world(LOG_ONLY);
+    await w.seen();
+    await w.repo().putLog(entry(AT('08:00'))); // due 11:00, with a state to write
+    const lose = vi.spyOn(Repo.prototype, 'putPushHabitIf').mockResolvedValueOnce(false);
+    try {
+      await w.tick(AT('11:00'));
+    } finally {
+      lose.mockRestore();
+    }
+    expect(w.events()).toContain('habit_state_lost');
+    expect(w.push.sends).toHaveLength(1);
+    await w.tick(AT('11:01'));
+    await w.tick(AT('13:59'));
+    expect(w.push.sends).toHaveLength(1);
+    await w.tick(AT('14:00'));
+    expect(w.push.sends).toHaveLength(2);
+  });
+
+  it('time up before the read: nothing read, nothing written, due again next tick', async () => {
+    const w = world(LOG_ONLY);
+    await w.seen();
+    const stamp = (await w.repo().listPushRows()).habit?.updatedAt;
+    const before = w.reads();
+    // The tick's time runs out while it reads its rows.
+    const rows = Repo.prototype.listPushRows;
+    const slow = vi.spyOn(Repo.prototype, 'listPushRows').mockImplementationOnce(async function (
+      this: Repo,
+    ) {
+      const got = await rows.call(this);
+      w.at(AT('11:00') + 20_000);
+      return got;
+    });
+    try {
+      await w.tick(AT('11:00'), { deadline: AT('11:00') + 10_000 });
+    } finally {
+      slow.mockRestore();
+    }
+    expect(w.reads()).toBe(before);
+    expect((await w.repo().listPushRows()).habit?.updatedAt).toBe(stamp);
+    expect(w.push.sends).toHaveLength(0);
+    await w.tick(AT('11:01'));
+    expect(w.push.sends).toHaveLength(1);
+  });
+
+  it('due 75 min ago still goes; a tick later it is dropped', async () => {
+    const w = world(LOG_ONLY);
+    await w.seen();
+    await w.tick(AT('12:15')); // due 11:00
+    expect(w.push.sends).toHaveLength(1);
+    const late = world(LOG_ONLY);
+    await late.seen();
+    await late.tick(AT('12:16'));
+    expect(late.push.sends).toHaveLength(0);
+    expect(late.events()).toContain('habit_dropped');
   });
 
   it('more than 75 min late: dropped, never caught up, and the gap starts again', async () => {
@@ -236,6 +319,45 @@ describe('habit nudges — Log', () => {
     expect(w.push.sends).toHaveLength(1);
   });
 
+  it('a gap shortened mid-day: the next Log nudge is a full gap after the change', async () => {
+    const w = world({ ...LOG_ONLY, nudgeJournalGapHours: 8 });
+    await w.seen();
+    const app = new BackendClient(w.repo(), { userId: U, now: () => AT('13:00') });
+    await app.updateSettings({ nudgeJournalGapHours: 1 }); // 09:00 would have been due long ago
+    await w.tick(AT('13:00'));
+    await w.tick(AT('13:59'));
+    expect(w.push.sends).toHaveLength(0);
+    await w.tick(AT('14:00'));
+    expect(w.push.sends).toHaveLength(1);
+  });
+
+  it('hours from midnight with a 4am day start: nothing before 4am, and the Flux count is that day’s', async () => {
+    const w = world({ nudgeStartHour: 0, nudgeEndHour: 24, nudgeJournalGapHours: 1 });
+    await w.user();
+    await w.tick(AT('00:30', '2026-11-03')); // seen a day earlier
+    await w.repo().putFluxSetIfAbsent(set(AT('23:00', '2026-11-03'), { day: '2026-11-03' }));
+    await w.repo().putFluxSetIfAbsent(set(AT('01:00'), { day: '2026-11-03' }));
+    for (const t of ['00:30', '01:30', '02:30', '03:30', '04:59']) await w.tick(AT(t));
+    expect(w.push.sends).toHaveLength(0);
+    await w.tick(AT('05:00'));
+    expect(w.notes().map((n) => n.title)).toEqual(['Log']);
+    await w.tick(AT('12:00')); // Flux: 4am + a third of the 24 h
+    expect(w.notes().find((n) => n.title === 'Flux')?.body).toBe('0 of 2 today');
+  });
+
+  it('hours ending at midnight: one due at 23:59 goes just after midnight and counts for the day it was due', async () => {
+    const w = world({ ...LOG_ONLY, nudgeEndHour: 24 });
+    await w.seen();
+    await w.repo().putLog(entry(AT('20:59') + 30_000));
+    await w.tick(AT('21:30')); // caches the 23:59:30 due time
+    await w.tick(AT('23:59'));
+    expect(w.push.sends).toHaveLength(0);
+    await w.tick(AT('00:00', NEXT) + 5_000);
+    expect(w.notes().map((n) => n.body)).toEqual(['Last log 3h ago · 1 entry today']);
+    await w.tick(AT('00:01', NEXT) + 5_000);
+    expect(w.push.sends).toHaveLength(1);
+  });
+
   it('one user’s entry and state leave another’s gap alone', async () => {
     const w = world(LOG_ONLY);
     await w.seen('A');
@@ -243,13 +365,6 @@ describe('habit nudges — Log', () => {
     await w.repo('A').putLog(entry(AT('10:00'), DAY, 'A'));
     await w.tick(AT('11:00'));
     expect(w.push.sends.map((s) => s.target.endpoint.slice(-3))).toEqual(['S-B']);
-  });
-
-  it('a stored window both writers would refuse fires nothing', async () => {
-    const w = world({ ...LOG_ONLY, nudgeStartHour: 21, nudgeEndHour: 8 });
-    await w.seen();
-    for (const t of ['11:00', '23:00']) await w.tick(AT(t));
-    expect(w.push.sends).toHaveLength(0);
   });
 });
 
@@ -311,6 +426,42 @@ describe('habit nudges — calendar hold', () => {
     ).toBe(true);
   });
 
+  it('a hold to an event that ends after midnight goes at midnight, in the grace', async () => {
+    const end = AT('01:00', NEXT);
+    const w = world({ ...withCal, nudgeEndHour: 24 }, async () => [
+      { startMs: AT('23:00'), endMs: end },
+    ]);
+    await w.seen();
+    await w.repo().putLog(entry(AT('20:30')));
+    await w.tick(AT('21:00'));
+    await w.tick(AT('23:30')); // due in the event; 45 min would run past the hours
+    await w.tick(AT('23:59'));
+    expect(w.push.sends).toHaveLength(0);
+    await w.tick(AT('00:00', NEXT));
+    expect(w.push.sends).toHaveLength(1);
+  });
+
+  it('a calendar read that lands after the cap logs nothing more', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let land = () => {};
+    const slow = liveBusyReader({
+      listBusy: () =>
+        new Promise((_, reject) => {
+          land = () => reject(Object.assign(new Error('x'), { name: 'InvalidGrantError' }));
+        }),
+    });
+    const w = world(withCal, slow);
+    await w.seen();
+    const ticking = w.tick(AT('11:00'));
+    await vi.advanceTimersByTimeAsync(HABIT_BUSY_TIMEOUT_MS);
+    await ticking;
+    const busyLines = () => w.events().filter((e) => e === 'habit_busy_free');
+    expect(busyLines()).toHaveLength(1); // the timeout's own line
+    land();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(busyLines()).toHaveLength(1);
+  });
+
   it('a read past 3 s reads as free', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const w = world(withCal, () => new Promise(() => {}));
@@ -333,17 +484,18 @@ describe('habit nudges — calendar hold', () => {
 
   it('the live reader reads every calendar; a failing account is free and named in a log line', async () => {
     const lines: string[] = [];
-    const read = liveBusyReader(
-      {
-        listBusy: async (accountSub) => {
-          if (accountSub === 'g2')
-            throw Object.assign(new Error('x'), { name: 'InvalidGrantError' });
-          return { intervals: [ev('10:00', '11:00')], allDayCount: 0 };
-        },
+    const read = liveBusyReader({
+      listBusy: async (accountSub) => {
+        if (accountSub === 'g2') throw Object.assign(new Error('x'), { name: 'InvalidGrantError' });
+        return { intervals: [ev('10:00', '11:00')], allDayCount: 0 };
       },
-      (l) => lines.push(l),
+    });
+    const got = await read(
+      [REF, { accountSub: 'g2', calendarId: 'b@example.com' }],
+      0,
+      1,
+      (l) => void lines.push(l),
     );
-    const got = await read([REF, { accountSub: 'g2', calendarId: 'b@example.com' }], 0, 1);
     expect(got).toEqual([ev('10:00', '11:00')]);
     expect(lines).toEqual([
       JSON.stringify({ event: 'habit_busy_free', name: 'InvalidGrantError' }),
@@ -381,19 +533,6 @@ describe('habit nudges — Flux', () => {
     await w.user();
     await w.tick(AT('00:00'));
     for (let h = 1; h <= 23; h++) await w.tick(AT(`${String(h).padStart(2, '0')}:00`));
-    expect(w.push.sends).toHaveLength(2); // 08:00 and 16:00; the third would land at midnight
-  });
-
-  it('the defaults: both kinds on, 08–21, 3 h, 2 a day', async () => {
-    expect(HABIT_SETTINGS_DEFAULTS).toEqual({
-      nudgeStartHour: 8,
-      nudgeEndHour: 21,
-      nudgeJournalGapHours: 3,
-      nudgeFluxTarget: 2,
-    });
-    const w = world();
-    await w.seen();
-    for (const t of ['11:00', '12:20']) await w.tick(AT(t));
-    expect(w.notes().map((n) => n.title)).toEqual(['Log', 'Flux']);
+    expect(w.push.sends).toHaveLength(2); // 12:00 and 20:00, from the 4am day start
   });
 });

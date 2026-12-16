@@ -23,9 +23,9 @@ import type { PushRegistryUser } from '../ddb/pushRegistry';
 import type { Writes } from '../ddb/writes';
 import type { PushGateway, PushReadiness } from './gateway';
 import { Deliverer, guardMessage, MISS_KEEP_MS, missable, plannable } from './deliver';
+import { nudgeSource } from './nudges';
 import { ritualSource } from './rituals';
-import { fuelNudgeSource } from './fuelNudges';
-import { habitSource, noBusy } from './habits';
+import { noBusy } from './habits';
 import type { BusyReader } from './habits';
 
 // One poller tick (reminders.md → D2–D4, D10): every minute, for each user in the push registry, find what
@@ -57,7 +57,7 @@ const STAGE_ERROR: Record<Exclude<PushReadiness, 'ok'>, { message: string; event
   'no-app-url': { message: PUSH_NO_APP_URL_ERROR, event: 'push_no_app_url' },
 };
 
-// The settings row as read, its reminder toggles defaulted (a habit source defaults its own numbers).
+// The settings row as read, its reminder toggles defaulted (the nudge source fills its own settings).
 type ReminderSettings = Partial<Settings>;
 
 // A candidate as a source found it: the shared shape, plus its dedup key (the task id, `test-<id>`,
@@ -80,8 +80,8 @@ export interface SourceContext {
   sent(fireAt: number, key: string): boolean; // its dedup row was there when the tick began
   // The earliest fire time a kind may still ping for: the user's reminders on, and that kind's toggle on.
   notBefore(kind: Exclude<ReminderKind, 'test'>): number;
-  own: PushRows; // the tick's one read of the user's poller rows (the habit source's state and sends)
-  busy: BusyReader; // calendar busy, for a habit nudge's hold
+  own: PushRows; // the tick's one read of the user's poller rows (the Log and Flux nudges' state and sends)
+  busy: BusyReader; // calendar busy, for a Log or Flux nudge's hold
   past(): boolean; // the tick's deadline has passed
   log(line: string): void;
 }
@@ -188,8 +188,7 @@ export const DEFAULT_SOURCES: readonly CandidateSource[] = [
   planSource,
   testSource,
   ritualSource,
-  fuelNudgeSource,
-  habitSource,
+  nudgeSource,
 ];
 
 // One ping per (fire time, key): a task due today (day-only) and planned today fire at the same 09:00 —

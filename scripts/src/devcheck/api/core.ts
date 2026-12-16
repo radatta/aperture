@@ -207,7 +207,7 @@ export const REMINDER_KEYS = [
   'nudgeJournal',
   'nudgeFlux',
 ] as const;
-// packages/shared/src/habitNudges.ts HABIT_SETTINGS_DEFAULTS (scripts doesn't depend on shared;
+// packages/shared/src/nudges.ts NUDGE_SETTINGS_DEFAULTS (scripts doesn't depend on shared;
 // api.test.ts pins the two together).
 export const HABIT_PACE_DEFAULTS = {
   nudgeStartHour: 8,

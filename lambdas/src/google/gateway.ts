@@ -3,7 +3,7 @@ import type { BusyInterval, PulledEvent } from '@aperture/shared';
 // The gated external seam for Google Calendar — the exact parallel of the DDB `Writes` seam. Every
 // method is account-scoped (takes the Google `sub`) so the impl uses the right refresh token. READS ARE
 // GATED TOO: a testMode/smoke request gets `noopGoogle`, which reads no SSM token, makes no fetch, and
-// burns no refresh token. `liveGoogle` (real fetch + SSM) is wired only in index.ts; `InMemoryGoogle`
+// burns no refresh token. `liveGoogle` (real fetch + SSM) is wired only in index.ts and pushDispatch.ts; `InMemoryGoogle`
 // is the stateful fake for tests. Route handlers touch the gateway, never fetch/SSM directly.
 
 export interface CalendarInfo {

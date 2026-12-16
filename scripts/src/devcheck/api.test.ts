@@ -1593,15 +1593,16 @@ describe('createApiClient', () => {
       expect(ledger.entries.map((e) => e.id)).toEqual(['reminder-toggles:r1']); // no r2 entry
     });
 
-    it('keeps the habit nudges’ defaults equal to shared’s; a flip is a toggle off or a number moved', () => {
+    it('the harness’s nudge defaults equal shared’s, key by key; a flip is a toggle off or a number moved', () => {
       const src = readFileSync(
-        new URL('../../../packages/shared/src/habitNudges.ts', import.meta.url),
+        new URL('../../../packages/shared/src/nudges.ts', import.meta.url),
         'utf8',
       );
-      const body = Object.entries(HABIT_PACE_DEFAULTS)
-        .map(([k, v]) => `  ${k}: ${v},\n`)
-        .join('');
-      expect(src).toContain(`export const HABIT_SETTINGS_DEFAULTS: HabitSettings = {\n${body}};`);
+      const block = /NUDGE_SETTINGS_DEFAULTS\b[^=]*=\s*\{([^}]*)\}/.exec(src)?.[1] ?? '';
+      const shared = Object.fromEntries(
+        [...block.matchAll(/(\w+):\s*(\d+)/g)].map(([, k, v]) => [k, Number(v)]),
+      );
+      expect(shared).toEqual({ ...HABIT_PACE_DEFAULTS });
       expect(remindersFlipped({})).toBe(false);
       expect(remindersFlipped({ ...HABIT_PACE_DEFAULTS, nudgeFlux: true })).toBe(false);
       expect(remindersFlipped({ nudgeFlux: false })).toBe(true);

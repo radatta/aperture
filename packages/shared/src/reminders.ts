@@ -68,13 +68,7 @@ export const REMINDER_SETTINGS_DEFAULTS: Pick<Settings, ReminderSettingKey> = {
 // fuelLog / fuelProtein = Fuel's two evening nudges (FUEL_NUDGE_TIMES, docs/areas/fuel).
 // habitJournal / habitFlux = the gap-based Log and Flux nudges (habitNudges.ts).
 export type ReminderKind =
-  | 'timed'
-  | 'dueDay'
-  | 'planned'
-  | 'test'
-  | RitualKind
-  | FuelNudgeKind
-  | HabitKind;
+  'timed' | 'dueDay' | 'planned' | 'test' | RitualKind | FuelNudgeKind | HabitKind;
 export type RitualKind = 'ritualMorning' | 'ritualNight';
 export type FuelNudgeKind = 'fuelLog' | 'fuelProtein';
 
@@ -114,13 +108,6 @@ export const isNudge = (kind: ReminderKind): boolean =>
   isRitual(kind) || isFuelNudge(kind) || isHabit(kind);
 export const nudgePath = (kind: ReminderKind): string | null =>
   isRitual(kind) ? '/' : isFuelNudge(kind) ? '/fuel' : isHabit(kind) ? HABIT_PATH[kind] : null;
-// No Fuel nudge between 23:00 and 09:00 (wall clock, user's zone). Fuel's times fall outside it; the guard
-// keeps a later one from waking anyone. The rituals keep their own times (the morning one is 08:30), and a
-// task reminder pings at its time.
-export const NUDGE_QUIET_HOURS = { from: '23:00', to: '09:00' } as const;
-export const inNudgeQuietHours = (hhmm: string): boolean =>
-  hhmm >= NUDGE_QUIET_HOURS.from || hhmm < NUDGE_QUIET_HOURS.to;
-
 // Rows written before the toggles existed read back undefined — on, like the defaults.
 export const reminderEnabled = (
   kind: ReminderKind,

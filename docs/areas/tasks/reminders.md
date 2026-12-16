@@ -56,9 +56,8 @@ about the day, not a task: never batched, never caught up, and its tap opens its
     due day: that deadline was set before it fires — or, with a series due time, at that minute (`timed`).
     A timed occurrence due after its day is planned on that day like an untimed task, so it also gets the
     `planned` ping there (`timeDecidesDay`, recurring.md D8); any other timed task never does.
-- There is no user-facing cap and no quiet hours for task reminders or the rituals (both rejected). Fuel's
-  nudges never go between 23:00 and 09:00 (`NUDGE_QUIET_HOURS`); the two habit nudges keep to their own nudge
-  hours and a daily cap (§2b, D27).
+- There is no user-facing cap and no quiet hours for task reminders or the rituals (both rejected). Every other
+  nudge (Fuel, Log, Flux) keeps to the one set of nudge hours (§2b, D32); Log and Flux also have a daily cap.
 - **Ritual nudges** (`RITUAL_TIMES`, `push/rituals.ts`): counts only, never "missed" — morning "4 planned
   today" or "Nothing planned yet"; night "3 left open · 2 done" (either half alone) or "Nothing on today's
   plan". The counts are the day's plan as the app reads it (each plan's newest copy, its task not cancelled,
@@ -82,10 +81,28 @@ EventBridge Scheduler, once a minute ──▶ aperture-push-dispatch-<stage>
                                          Apple/FCM ──▶ device banner (declarative, no SW handler)
 ```
 
-## 2b. Habit nudges (Log and Flux)
+## 2b. Nudges (Fuel, Log, Flux)
 
-`packages/shared/src/habitNudges.ts` (the rules), `lambdas/src/push/habits.ts` (the poller's source). Gap-based,
-not clock-based: a nudge falls due only when nothing of its kind happened for a gap inside the day's **nudge
+One system for every nudge but the two rituals (which keep their own clock times, §2, outside the hours below).
+`lambdas/src/push/nudges.ts` is the poller's one source: never caught up, the toggles, one reading of the settings,
+the hours, the dedup key, and a throw that costs only its own family. It asks two deciders what falls due —
+`fuelNudges.ts` (clock times, from the day's food: [Fuel §7](../fuel/index.md#7-nudges)) and `habits.ts` (Log and
+Flux, a gap after the last one, below). `packages/shared/src/nudges.ts` holds the settings, their defaults and check,
+and the hours; `habitNudges.ts` Log's and Flux's own rules.
+
+- **The hours:** from `nudgeStartHour` until `nudgeEndHour` of a calendar day, start inside and end outside, never
+  before the user's day starts (`dayStartHour`). Nothing here sends outside them. A Fuel nudge whose time falls outside
+  doesn't go that day — not moved, not sent late — and that is decided once, so widening the hours afterwards
+  brings back only the times still to come (the maintainer, 2026-12-16). A Log or Flux nudge isn't due outside them.
+- A stored window both writers would refuse sends nothing. That and a family's throw are logged as `nudge_error`
+  (`family`, the error's name).
+- **A change counts from when it is made:** a new Log gap, Flux target or either hour stamps the arm time of the Log
+  and Flux nudges it moves (`nudgeRearmKeys`), like switching one back on, so a shorter gap never makes one overdue at
+  once. The stamp is written before the settings.
+
+### Log and Flux
+
+Gap-based, not clock-based: a nudge falls due only when nothing of its kind happened for a gap inside the day's **nudge
 hours**, so doing the thing resets it.
 
 | Setting                | Default | Range | Means                                                         |
@@ -95,8 +112,8 @@ hours**, so doing the thing resets it.
 | `nudgeJournalGapHours` | 3       | 1–8   | Log: this long with no entry                                  |
 | `nudgeFluxTarget`      | 2       | 1–6   | Flux: sessions a day; gap = nudge hours / (target + 1)        |
 
-- **Due:** a gap after the latest of the window's start, the last activity and a floor — the arm time (as
-  every kind: the toggle's switch-on, the registry row), the last send of that kind, a drop, the poller's first
+- **Due:** a gap after the latest of the window's start, the last activity and a floor — the arm time (the
+  toggle's switch-on or a changed pace, the registry row), the last send of that kind, a drop, the poller's first
   sight of the user (`firstSeen`, so a deploy mid-window never pings at once). Only before the window ends.
   - Log's activity: the newest alive entry in today's and yesterday's buckets, by `createdAt`.
   - Flux's: the newest alive set's `completedAt`. A **session** is sets within 30 min of each other, stopped
@@ -278,7 +295,7 @@ proves the whole chain. The BFF never holds the private key.
     and `google/tokens/*`: every connected account's refresh token, read only. Only the BFF writes them.
 - **Logs:** one JSON line per send, error or skip: `push_sent`, `push_failed`, `push_guard_tripped`,
   `push_deadline` (the tick ran out of time), `push_retry_exhausted` (a device's retries ran out),
-  `push_user_dropped` (a user with no live device left the registry), the habit nudges' `habit_dropped`,
+  `push_user_dropped` (a user with no live device left the registry), the nudges' `nudge_error`, `habit_dropped`,
   `habit_busy_free` and `habit_state_lost` (a racing tick won the state row's write), and the once-per-container stage faults `push_no_key`, `push_bad_key`, `push_no_app_url`. A send
   line carries the status, the task ids and a sub-id prefix — never the endpoint, the keys or the title. A
   `push_failed` line adds the notification's tag as `topic` (a ritual or a batch has no task ids) and the
@@ -369,8 +386,13 @@ Answers from 2026-11-03/04 (the branch `localNotes/decisions.md` has the full lo
   rather than calling the BFF.
 - **D29 Missed nudges are dropped, never caught up,** and first sight anchors the gap.
 - **D30 Copy is facts and counts,** never "missed" or "you haven't" (PRODUCT.md).
-- **D31 Dev proof:** one slow devcheck step (~65–75 min, only on runs touching the nudge code) proves both kinds
-  fire on dev's real schedule, with no test switch in shipped code (the maintainer's pick, 2026-12-16).
+- **D31 Dev proof:** a devcheck run of its own (~65–75 min, owed when a branch touches the nudge code: DEV-CHECK.md →
+  _Own run_) proves both kinds fire on dev's real schedule, with no test switch in shipped code (the maintainer's
+  pick, 2026-12-16).
+- **D32 One nudge system** (2026-12-16, the maintainer's ask, once Fuel's two nudges had shipped): Fuel, Log and Flux
+  share one source, one set of hours (8am–9pm, replacing Fuel's fixed 23:00–09:00 quiet hours) and one Settings card;
+  caps stay per kind, none across kinds. A Fuel time outside the hours is skipped that day, and Settings says so. The
+  rituals sit in the same card at their own times, outside the hours.
 - **Deferred:**
   - a Haiku-written question in the Log nudge;
   - per-task "remind me at";

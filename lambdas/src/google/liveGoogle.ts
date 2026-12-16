@@ -20,7 +20,7 @@ import { normalizeEvents, toPulledEvent, type GcalEvent } from './normalize';
 
 // The live gateway: real Google REST (via global fetch — Node 22) + SSM for creds and per-account
 // refresh tokens. Rolled by hand rather than pulling in `googleapis` (huge): token exchange + a handful
-// of REST calls, the same OAuth shape already hand-rolled for Cognito. Wired ONLY in index.ts.
+// of REST calls, the same OAuth shape already hand-rolled for Cognito. Wired ONLY in index.ts and pushDispatch.ts.
 
 const SCOPES = 'openid email https://www.googleapis.com/auth/calendar.events';
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';

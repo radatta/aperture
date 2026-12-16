@@ -5,19 +5,19 @@ import {
   FUEL_NUDGE_TIMES,
   FUEL_PROTEIN_SHORT_G,
   HABIT_DAILY_CAP,
-  HABIT_HOLD_MAX_MS,
-  HABIT_RANGES,
-  HABIT_SETTING_KEYS,
-  HABIT_SETTINGS_DEFAULTS,
+  NUDGE_HOLD_MAX_MIN,
+  NUDGE_RANGES,
+  NUDGE_SETTING_KEYS,
+  nudgeSettingsOf,
   RITUAL_TIMES,
   fmtClock12,
-  habitSettingsError,
+  nudgeSettingsError,
   PUSH_NO_DEVICE_ERROR,
   PUSH_UNCONFIGURED_ERROR,
 } from '@aperture/shared';
 import type {
-  HabitSettingKey,
-  HabitSettings,
+  NudgeSettingKey,
+  NudgeSettings,
   PushDevice,
   PushStatus,
   ReminderSettingKey,
@@ -112,14 +112,14 @@ const KINDS: { key: ReminderSettingKey; label: string; hint: string }[] = [
 // that doesn't start before it ends.
 const hourLabel = (h: number) =>
   h === 24 ? 'midnight' : fmtClock12(`${String(h).padStart(2, '0')}:00`);
-const range = (key: HabitSettingKey, label: (n: number) => string) => {
-  const [min, max] = HABIT_RANGES[key];
+const range = (key: NudgeSettingKey, label: (n: number) => string) => {
+  const [min, max] = NUDGE_RANGES[key];
   return Array.from({ length: max - min + 1 }, (_, i) => ({
     value: String(min + i),
     label: label(min + i),
   }));
 };
-const PACE: { key: HabitSettingKey; label: string; options: { value: string; label: string }[] }[] =
+const PACE: { key: NudgeSettingKey; label: string; options: { value: string; label: string }[] }[] =
   [
     {
       key: 'nudgeStartHour',
@@ -138,13 +138,6 @@ const PACE: { key: HabitSettingKey; label: string; options: { value: string; lab
       options: range('nudgeFluxTarget', String),
     },
   ];
-const paceOf = (s: Settings): HabitSettings => ({
-  nudgeStartHour: s.nudgeStartHour ?? HABIT_SETTINGS_DEFAULTS.nudgeStartHour,
-  nudgeEndHour: s.nudgeEndHour ?? HABIT_SETTINGS_DEFAULTS.nudgeEndHour,
-  nudgeJournalGapHours: s.nudgeJournalGapHours ?? HABIT_SETTINGS_DEFAULTS.nudgeJournalGapHours,
-  nudgeFluxTarget: s.nudgeFluxTarget ?? HABIT_SETTINGS_DEFAULTS.nudgeFluxTarget,
-});
-
 // Settings › Notifications (docs/areas/tasks/reminders.md): which reminders ping, which devices get them,
 // and whether it's all working — the poller's heartbeat, its last send or error, each device's (D6).
 // Send test proves the whole chain: it queues a ping the poller sends on its next tick.
@@ -203,15 +196,15 @@ function KindToggles({ settings }: { settings: Settings }) {
 // with the reason, unsaved, until the other hour fixes it — then both go in one patch.
 function HabitPace({ settings }: { settings: Settings }) {
   const update = useUpdateSettings();
-  const saved = paceOf(settings);
-  const [draft, setDraft] = useState<HabitSettings>(saved);
-  const invalid = habitSettingsError(draft);
-  function choose(key: HabitSettingKey, value: number) {
+  const saved = nudgeSettingsOf(settings);
+  const [draft, setDraft] = useState<NudgeSettings>(saved);
+  const invalid = nudgeSettingsError(draft);
+  function choose(key: NudgeSettingKey, value: number) {
     const next = { ...draft, [key]: value };
     setDraft(next);
-    if (habitSettingsError(next)) return;
-    const patch: Partial<HabitSettings> = {};
-    for (const k of HABIT_SETTING_KEYS) if (next[k] !== saved[k]) patch[k] = next[k];
+    if (nudgeSettingsError(next)) return;
+    const patch: Partial<NudgeSettings> = {};
+    for (const k of NUDGE_SETTING_KEYS) if (next[k] !== saved[k]) patch[k] = next[k];
     if (Object.keys(patch).length > 0) update.mutate(patch);
   }
   return (
@@ -233,7 +226,7 @@ function HabitPace({ settings }: { settings: Settings }) {
         ))}
       </div>
       <Text size="xs" tone="muted">
-        {`Never more than ${HABIT_DAILY_CAP} of each a day. One due during a calendar event waits for it to end, up to ${HABIT_HOLD_MAX_MS / 60_000} min.`}
+        {`Never more than ${HABIT_DAILY_CAP} of each a day. One due during a calendar event waits for it to end, up to ${NUDGE_HOLD_MAX_MIN} min.`}
       </Text>
       {(invalid || update.isError) && (
         <div role="alert">

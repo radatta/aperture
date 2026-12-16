@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  FUEL_NUDGE_TIMES,
-  inNudgeQuietHours,
-  isNudge,
-  nudgePath,
-  reminderPayload,
-} from '../reminders';
+import { isNudge, nudgePath, reminderPayload } from '../reminders';
 import { userDueEpoch } from '../dates';
 import { fuelNudgeCopy, FUEL_LOG_SINCE } from './nudges';
 import type { FoodEntry, NutritionTargets } from './types';
@@ -92,13 +86,6 @@ describe('fuel nudges', () => {
       expect(fuelNudgeCopy('fuelLog', input([], { targets }))).toBeNull();
       expect(fuelNudgeCopy('fuelProtein', input([entry('12:00', 0)], { targets }))).toBeNull();
     }
-  });
-
-  it('quiet hours run 23:00 to 09:00, and both Fuel times fall outside them', () => {
-    for (const t of ['23:00', '23:59', '00:00', '04:30', '08:59'])
-      expect(inNudgeQuietHours(t)).toBe(true);
-    for (const t of ['09:00', '14:00', '22:59']) expect(inNudgeQuietHours(t)).toBe(false);
-    for (const t of Object.values(FUEL_NUDGE_TIMES)) expect(inNudgeQuietHours(t)).toBe(false);
   });
 
   it('a Fuel nudge is a nudge: alone, opening /fuel; a ritual opens Home; a task its modal', () => {

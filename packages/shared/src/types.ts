@@ -317,8 +317,8 @@ export interface Settings extends BaseEntity {
   nudgeFuelProtein: boolean; // default true — Fuel's 20:30 "protein short"
   nudgeJournal: boolean; // default true — the Log nudge after a gap with no entry (habitNudges.ts)
   nudgeFlux: boolean; // default true — the Flux nudges toward a daily target of sessions
-  // The habit nudges' settings (habitNudges.ts HABIT_RANGES): whole hours of one day, the Log gap, the
-  // Flux target. Rows from before read back undefined → HABIT_SETTINGS_DEFAULTS.
+  // The nudges' hours (whole hours of one day) and the Log and Flux pace (nudges.ts: ranges, defaults). Rows from
+  // before read back undefined; every reader fills them through nudgeSettingsOf.
   nudgeStartHour: number; // default 8
   nudgeEndHour: number; // default 21 (24 = midnight)
   nudgeJournalGapHours: number; // default 3

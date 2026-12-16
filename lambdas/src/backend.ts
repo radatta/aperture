@@ -91,8 +91,9 @@ import {
   PLACE_TOKEN_RACE_ERROR,
   slugify,
   REMINDER_SETTINGS_DEFAULTS,
-  HABIT_SETTINGS_DEFAULTS,
-  habitPatchError,
+  NUDGE_SETTINGS_DEFAULTS,
+  nudgePatchError,
+  nudgeRearmKeys,
   emptyLiveFields,
   emptySummary,
   endedSitting,
@@ -727,7 +728,7 @@ export class BackendClient implements ApiClient {
       leetcodePremium: true,
       coachPlanMode: 'auto',
       ...REMINDER_SETTINGS_DEFAULTS,
-      ...HABIT_SETTINGS_DEFAULTS,
+      ...NUDGE_SETTINGS_DEFAULTS,
     };
     const row = await this.repo.getSettingsRow(opts);
     // Backfill defaults over an existing row: fields added later (the calendar set) read as their
@@ -3443,8 +3444,8 @@ export class BackendClient implements ApiClient {
     if (patch.coachPlanMode !== undefined && !COACH_PLAN_MODES.includes(patch.coachPlanMode))
       throw new Error(COACH_PLAN_MODE_ERROR);
     const current = await this.ensureSettings({ consistent: true });
-    const habitErr = habitPatchError(current, patch);
-    if (habitErr) throw new Error(habitErr);
+    const nudgeErr = nudgePatchError(current, patch);
+    if (nudgeErr) throw new Error(nudgeErr);
     const now = this.now();
     // A kind switched back on pings from now on: nothing that fell due while it was off (reminders.md → §3).
     const switchedOn = REMINDER_KEYS.filter(
@@ -3452,11 +3453,13 @@ export class BackendClient implements ApiClient {
         (patch as Record<string, unknown>)[k] === true &&
         current[k as ReminderSettingKey] === false,
     );
-    if (switchedOn.length > 0) {
+    // So does a Log or Flux nudge whose hours, gap or target change: its gap counts from the change.
+    const armed = [...new Set([...switchedOn, ...nudgeRearmKeys(current, patch)])];
+    if (armed.length > 0) {
       const arm = await this.repo.getPushArm();
       await this.repo.putPushArm({
         ...arm,
-        ...Object.fromEntries(switchedOn.map((k) => [k, now])),
+        ...Object.fromEntries(armed.map((k) => [k, now])),
         updatedAt: Math.max(now, (arm?.updatedAt ?? 0) + 1),
       });
     }

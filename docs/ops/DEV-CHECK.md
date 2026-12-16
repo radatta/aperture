@@ -630,9 +630,9 @@ mid-run and deploys over the slot. Renew the lock midway.
 Own runs today: `habit-nudges`' chain, `chain-setup` through `log-fire` (~65–75 min of real minute ticks: a Flux
 nudge ~35 min after the arm time, then a Log nudge at an hour; the maintainer's pick, 2026-12-16). It refuses at once,
 never waits, when less than 73 min of LA's day is left or the test user's day hasn't started. Its `slowPaths` name the
-habit nudges' own files (shared `habitNudges.ts`, `lambdas/src/push/habits.ts`, `pushDispatch.ts`, cdk
-`push-dispatch.ts`, the scenario), not `dispatch.ts` or `backend.ts`; the rules are covered off dev by
-`habitNudges.test.ts` and `lambdas/src/push/habits.test.ts`. One Flux and one Log send a run, against a cap of 6 a
+nudges' own files (shared `nudges.ts` and `habitNudges.ts`; `nudges.ts`, `habits.ts` and `fuelNudges.ts` in
+`lambdas/src/push/`; `pushDispatch.ts`, cdk `push-dispatch.ts`, the scenario), not `dispatch.ts` or `backend.ts`; the
+rules are covered off dev by the tests beside those files. One Flux and one Log send a run, against a cap of 6 a
 kind a day on the test user: about six chain runs a day.
 
 Walk the plan's matrix through **the edge-case checklist**: empty / max / invalid input; cancel; repeat

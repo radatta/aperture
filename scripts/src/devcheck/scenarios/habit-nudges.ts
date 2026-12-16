@@ -29,7 +29,7 @@ import { datesFor, noConsoleErrors, type Ctx, type Scenario } from '../scenario'
 import { devUlid } from './flux-history';
 import { droppedForKeys, pushKeys } from './timed-reminders';
 
-// packages/shared/src/habitNudges.ts (scripts doesn't depend on shared).
+// NUDGE_HOURS_ERROR, packages/shared/src/nudges.ts (scripts doesn't depend on shared).
 const HOURS_ERROR = 'Nudge hours must start before they end';
 const TICK_MS = 60_000;
 // A tick's due time to its send landing on the health line: two ticks and the poller's own time.
@@ -216,7 +216,10 @@ export const habitNudges: Scenario = {
   order: 460, // last: the ~65-min chain behind everything, sitting-auto-close's wait included
   ownRun: true, // ~65–75 min: too long for a full run to carry and still give a merge its slot within the hour
   slowPaths: [
+    'lambdas/src/push/nudges.ts',
     'lambdas/src/push/habits.ts',
+    'lambdas/src/push/fuelNudges.ts',
+    'packages/shared/src/nudges.ts',
     'packages/shared/src/habitNudges.ts',
     'lambdas/src/pushDispatch.ts',
     'cdk/src/lib/push-dispatch.ts',
@@ -275,11 +278,44 @@ export const habitNudges: Scenario = {
       id: 'hold',
       entry: 'api',
       kind: 'edge',
-      what: 'A nudge due during a calendar event goes at its end, never more than 45 min late; a lapsed Google sign-in reads as free',
+      what: 'A nudge due during a calendar event goes at its end',
       offDev: {
         file: HABITS_TEST,
         test: 'a nudge due in an event goes at its end; Google is read once, for [due, due + 45 min]',
         why: 'the test user has no Google account, and dev can’t make a calendar event fall on a due time',
+      },
+    },
+    {
+      id: 'hold-cap',
+      entry: 'api',
+      kind: 'edge',
+      what: 'A long event holds a nudge 45 min at most: moved, never skipped',
+      offDev: {
+        file: HABITS_TEST,
+        test: 'a long event holds it 45 min at most — moved, never skipped',
+        why: 'as hold: no Google account on the test user',
+      },
+    },
+    {
+      id: 'hold-free',
+      entry: 'api',
+      kind: 'edge',
+      what: 'A lapsed Google sign-in, or any failed calendar read, reads as free: the nudge goes on time',
+      offDev: {
+        file: HABITS_TEST,
+        test: 'a lapsed sign-in or any failure reads as free: sent at the due time, logged',
+        why: 'as hold: no Google account on the test user',
+      },
+    },
+    {
+      id: 'fuel-outside',
+      entry: 'api',
+      kind: 'edge',
+      what: 'A Fuel nudge whose time is outside the nudge hours doesn’t go that day, even once the hours widen',
+      offDev: {
+        file: 'lambdas/src/push/nudges.test.ts',
+        test: 'a Fuel time outside the nudge hours is decided quiet once: no Fuel read, no send, and widening the hours later changes nothing',
+        why: 'it needs a run at 7pm or 8:30pm; the hours themselves are the ones the chain fires inside on dev',
       },
     },
     {
@@ -489,12 +525,8 @@ export const habitNudges: Scenario = {
       entry: 'ui',
       proves: ['ui-log-tap'],
       title:
-        'The Log nudge’s path focuses capture in Log mode and drops its param; the Flux one opens Flux',
+        'The Log nudge’s path focuses the Log capture field and drops its param; the Flux one opens Flux',
       async run(ctx) {
-        await ctx.ui.goto('/settings'); // the bar left in Task mode, as a tap may find it
-        await ctx.page
-          .getByRole('button', { name: 'Task', exact: true })
-          .click({ timeout: 15_000 });
         await ctx.ui.goto('/log?capture=log');
         await ctx.page.waitForURL((u) => u.pathname === '/log' && u.search === '', {
           timeout: 15_000,

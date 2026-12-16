@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { HABIT_PATH } from '@aperture/shared';
 import { renderApp } from '../test/utils';
 import { createStubClient } from '../data/stubClient';
 import { setFluxEngineFactory } from '../modules/flux/engine/engine';
@@ -144,7 +145,14 @@ describe('a habit nudge’s tap', () => {
     await waitFor(() => expect(router.state.location.search).toBe(''));
   });
 
-  it('a page without the bar only drops the param; an unknown ask focuses nothing', async () => {
+  it('a route without the bar only drops the param; an unknown ask focuses nothing', async () => {
+    setFluxEngineFactory(() => createFakeEngine().engine);
+    const bare = renderApp({ path: '/flux/chin-tuck?capture=log' }); // the one kind of route that hides it
+    await waitFor(() => expect(bare.router.state.location.search).toBe(''));
+    expect(bare.router.state.location.pathname).toBe('/flux/chin-tuck');
+    expect(screen.queryByRole('textbox', { name: 'Capture log' })).toBeNull();
+    bare.unmount();
+
     const { router } = renderApp({ path: '/log?capture=task' });
     const field = await screen.findByRole('textbox', { name: 'Capture log' });
     await waitFor(() => expect(router.state.location.search).toBe(''));
@@ -155,7 +163,7 @@ describe('a habit nudge’s tap', () => {
     setFluxEngineFactory(() => createFakeEngine().engine);
     const api = createStubClient({ seed: false, storageKey: `shell-${Math.random()}` });
     await api.updateSettings({ fluxDisclaimerAckAt: 1 });
-    renderApp({ api, path: '/flux' });
+    renderApp({ api, path: HABIT_PATH.habitFlux });
     expect(await screen.findByText('Chin Tuck (Cervical Retraction)')).toBeTruthy();
   });
 });

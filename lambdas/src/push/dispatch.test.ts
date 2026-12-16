@@ -1,11 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  FUEL_NUDGE_TIMES,
-  inNudgeQuietHours,
-  PUSH_DAILY_GUARD,
-  PUSH_TITLE_MAX,
-  userDueEpoch,
-} from '@aperture/shared';
+import { PUSH_DAILY_GUARD, PUSH_TITLE_MAX, userDueEpoch } from '@aperture/shared';
 import type { PushSub, Settings, Task, TaskPlan } from '@aperture/shared';
 import { InMemoryDoc, SK_END } from '../ddb/DocClient';
 import type { DocClient } from '../ddb/DocClient';
@@ -19,7 +13,7 @@ import { InMemoryPush, noopPush } from './gateway';
 import type { PushTarget } from './gateway';
 import { BackendClient } from '../backend';
 import { ritualSource } from './rituals';
-import { fuelNudgeSource } from './fuelNudges';
+import { nudgeSource } from './nudges';
 import {
   DEFAULT_SOURCES,
   PSENT_KEEP_MS,
@@ -101,7 +95,7 @@ const sub = (id: string, over: Partial<PushSub> = {}): PushSub => ({
 
 // The ritual nudges (08:30, 21:30) sit in many of these windows; the reminder tests leave them out, and
 // the nudge tests (below) put them back.
-const REMINDER_SOURCES = DEFAULT_SOURCES.filter((s) => s !== ritualSource && s !== fuelNudgeSource);
+const REMINDER_SOURCES = DEFAULT_SOURCES.filter((s) => s !== ritualSource && s !== nudgeSource);
 
 function world(doc: DocClient = new InMemoryDoc(), { rituals = false } = {}) {
   const writes = liveWrites(doc);
@@ -1830,10 +1824,6 @@ describe('push dispatch — Fuel nudges', () => {
     }
   });
 
-  it('both fire times sit outside the quiet hours, so the source needs no quiet-hours check', () => {
-    for (const hhmm of Object.values(FUEL_NUDGE_TIMES)) expect(inNudgeQuietHours(hhmm)).toBe(false);
-  });
-
   it('a Fuel read that throws costs only the nudges: the task reminder in the same tick still goes', async () => {
     const w = world(undefined, { rituals: true });
     await w.device();
@@ -1852,9 +1842,134 @@ describe('push dispatch — Fuel nudges', () => {
     }
     expect(w.notes().map((n) => n.tag)).toEqual(['T1']);
     expect(w.logs.map((l) => JSON.parse(l) as Record<string, unknown>)).toContainEqual({
-      event: 'fuel_nudge_error',
+      event: 'nudge_error',
+      family: 'fuel',
       error: 'ThrottlingException',
     });
+  });
+});
+
+// The Log and Flux nudges beside everything else a tick carries (their own rules: habits.test.ts).
+describe('push dispatch — one nudge system', () => {
+  const ELEVEN = AT(TODAY, '11:00');
+  // Seen at 07:00, so the first Log nudge of the day (3 h into the 8am start) is due at 11:00.
+  const seen = async (over: Partial<Settings> = {}) => {
+    const w = world(undefined, { rituals: true });
+    await w.device();
+    await w.repo().putSettings({ nudgeFlux: false, ...over } as Settings);
+    w.set(AT(TODAY, '07:00'));
+    await w.tick();
+    return w;
+  };
+  const nudgeErrors = (w: ReturnType<typeof world>) =>
+    w.logs
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => l.event === 'nudge_error');
+
+  it('a Log nudge and a timed reminder due in one tick: two sends, the nudge on its own', async () => {
+    const w = await seen();
+    await w.repo().putTask(task({ dueDay: TODAY, dueTime: '11:00' }));
+    w.set(ELEVEN);
+    expect((await w.tick()).notifications).toBe(2);
+    expect(w.notes().map((n) => n.tag)).toEqual(['T1', 'habitJournal']);
+  });
+
+  it('a failing Log or Flux decider logs nudge_error; the task reminder and the Fuel nudge of that tick still go', async () => {
+    const w = world(undefined, { rituals: true });
+    await w.device();
+    const api = new BackendClient(w.repo(), { userId: U, now: () => AT(TODAY, '08:00') });
+    await api.setNutritionTargets({
+      effectiveFrom: '2026-01-01',
+      cal: 2000,
+      proteinG: 120,
+      fatG: 60,
+      carbsG: 220,
+    });
+    await w.repo().putTask(task({ dueDay: TODAY, dueTime: '19:00' }));
+    const at = AT(TODAY, '19:00');
+    w.set(AT(TODAY, '15:30')); // first sight: Log falls due at 18:30
+    await w.tick();
+    const spy = vi
+      .spyOn(Repo.prototype, 'listLogRange')
+      .mockRejectedValueOnce(Object.assign(new Error('x'), { name: 'ThrottlingException' }));
+    try {
+      w.set(at);
+      await w.tick();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(w.notes().map((n) => n.tag)).toEqual(['T1', 'fuelLog']);
+    expect(nudgeErrors(w)).toEqual([
+      { event: 'nudge_error', family: 'habit', error: 'ThrottlingException' },
+    ]);
+    w.set(at + MIN); // and the Log nudge itself goes on the next tick
+    await w.tick();
+    expect(w.notes().map((n) => n.tag)).toEqual(['T1', 'fuelLog', 'habitJournal']);
+  });
+
+  it('a failing Fuel read logs nudge_error; a Log nudge of that tick still goes', async () => {
+    const w = await seen();
+    w.set(AT(TODAY, '16:00'));
+    await w.repo().putLog({
+      id: 'L1',
+      userId: U,
+      createdAt: AT(TODAY, '16:00'),
+      updatedAt: 0,
+      deletedAt: null,
+      day: TODAY,
+      text: 'a synthetic line',
+    });
+    const spy = vi
+      .spyOn(DynamoFuelStore.prototype, 'targets')
+      .mockRejectedValueOnce(Object.assign(new Error('x'), { name: 'ThrottlingException' }));
+    try {
+      w.set(AT(TODAY, '19:00'));
+      await w.tick();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(w.notes().map((n) => n.tag)).toEqual(['habitJournal']);
+    expect(nudgeErrors(w)).toEqual([
+      { event: 'nudge_error', family: 'fuel', error: 'ThrottlingException' },
+    ]);
+  });
+
+  it('a Log nudge whose retries run out queues no miss', async () => {
+    const w = await seen();
+    w.push.status = () => 503;
+    for (let i = 0; i <= 12; i++) {
+      w.set(ELEVEN + i * MIN);
+      await w.tick();
+    }
+    expect(w.push.sends.length).toBeGreaterThan(1); // it did retry
+    const { retries, misses } = await w.repo().listPushQueue();
+    expect({ retries, misses }).toEqual({ retries: [], misses: [] });
+  });
+
+  it('a nudge the deadline cut off after its dedup row goes on the next tick', async () => {
+    const w = await seen();
+    const put = Repo.prototype.putPushSentIf;
+    const spy = vi.spyOn(Repo.prototype, 'putPushSentIf').mockImplementationOnce(async function (
+      this: Repo,
+      row,
+    ) {
+      const ok = await put.call(this, row);
+      w.set(ELEVEN + 20_000); // the budget went on the write
+      return ok;
+    });
+    try {
+      w.set(ELEVEN);
+      await w.tick({ deadline: ELEVEN + 10_000 });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(w.push.sends).toHaveLength(0);
+    expect((await w.repo().listPushSent()).map((r) => r.key)).toEqual(['habit-journal']);
+    w.set(ELEVEN + MIN);
+    await w.tick();
+    w.set(ELEVEN + 2 * MIN);
+    await w.tick();
+    expect(w.notes().map((n) => n.tag)).toEqual(['habitJournal']);
   });
 });
 
