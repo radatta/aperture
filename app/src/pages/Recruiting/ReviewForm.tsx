@@ -27,6 +27,7 @@ import { cx } from '../../lib/cx';
 import { suggestedCause } from './recruitingHelpers';
 import { NotesField } from '../../modules/tasks/notes/NotesField';
 import { notesValue } from '../../modules/tasks/notes/parseNotes';
+import { useUnsaved } from '../../modules/update/typedFields';
 import { Textarea } from '../../components/Textarea';
 
 const HELP: { value: HelpLevel; label: string }[] = [
@@ -100,6 +101,8 @@ export function ReviewForm({ sitting }: { sitting: Sitting }) {
   const [focusMistake, setFocusMistake] = useState<number | null>(null); // the line Add a mistake made
 
   const ticked = draft.filter((d) => d.ticked && d.text.trim());
+  // Words no field holds: a typed tag is a chip, a ticked line was never typed.
+  useUnsaved(ticked.length > 0 || tags.join('\n') !== (saved?.tags ?? []).join('\n'), tagBox);
   const showProposal = proposed !== null && proposed !== cause;
   const insightLen = folded(insight).length;
   const insightOver = insightLen > REVIEW_INSIGHT_MAX;

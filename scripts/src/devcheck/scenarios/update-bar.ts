@@ -45,6 +45,23 @@ const expectShell = (ctx: Ctx, build: string) =>
 
 const comeBack = (ctx: Ctx) => ctx.page.evaluate(`void window.dispatchEvent(new Event('focus'))`);
 
+// Runs the tap and waits for a new document. The shell is still the stand-in, so the reloaded page shows the bar
+// again: the document is what changes.
+async function reloads(ctx: Ctx, tap: () => Promise<void>): Promise<void> {
+  await ctx.page.evaluate(`void (window.__sameDocument = true)`);
+  await tap();
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    const same = await ctx.page
+      .evaluate<boolean>(`window.__sameDocument === true`)
+      .catch(() => true); // asked mid-navigation
+    if (!same) break;
+    if (Date.now() > deadline) fail('the tap did not reload the page');
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  await bar(ctx).waitFor({ timeout: 30_000 });
+}
+
 async function withOtherShell(ctx: Ctx, run: () => Promise<void>): Promise<void> {
   await ctx.ui.goto('/');
   const build = await running(ctx);
@@ -89,6 +106,23 @@ export const updateBar: Scenario = {
       entry: 'ui',
       kind: 'nominal',
       what: 'One tap on "Update now" reloads the app',
+    },
+    {
+      id: 'unsaved',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'With unsaved text the tap asks first: "Show me" goes to the text, "Update anyway" reloads',
+    },
+    {
+      id: 'unfinished-save',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'A tap waits for a save under way, and asks first if it fails or never finishes',
+      offDev: {
+        file: 'app/src/modules/update/UpdateBar.test.tsx',
+        test: 'asks when the save fails, and when it is still going at the cap',
+        why: 'a save on dev can’t be made to fail or hang on cue; the question it asks is the one unsaved drives',
+      },
     },
     {
       id: 'later',
@@ -191,19 +225,35 @@ export const updateBar: Scenario = {
           await bar(ctx).waitFor({ timeout: 15_000 });
           await expectShell(ctx, OTHER);
           await ctx.shot('bar');
-          await ctx.page.evaluate(`void (window.__sameDocument = true)`);
-          await button(ctx, 'Update now').click();
-          // The shell is still the stand-in, so the reloaded page shows the bar again: the document is what changed.
-          const deadline = Date.now() + 15_000;
-          for (;;) {
-            const same = await ctx.page
-              .evaluate<boolean>(`window.__sameDocument === true`)
-              .catch(() => true); // asked mid-navigation
-            if (!same) break;
-            if (Date.now() > deadline) fail('"Update now" did not reload the page');
-            await new Promise((r) => setTimeout(r, 100));
-          }
-          await bar(ctx).waitFor({ timeout: 30_000 });
+          await reloads(ctx, () => button(ctx, 'Update now').click());
+        });
+      },
+    },
+    {
+      id: 'unsaved',
+      entry: 'ui',
+      proves: ['unsaved'],
+      title: 'Tap with a line typed in the capture field: it asks; Show me, then Update anyway',
+      async run(ctx) {
+        await withOtherShell(ctx, async () => {
+          await ctx.ui.goto('/');
+          await bar(ctx).waitFor({ timeout: 15_000 });
+          const field = ctx.page.getByLabel('Capture log', { exact: true });
+          await field.fill('update bar check, never sent');
+          const asks = ctx.page.getByText(/You have text here that may not be saved/);
+          const ask = async () => {
+            await button(ctx, 'Update now').click();
+            await asks.waitFor({ timeout: 10_000 });
+          };
+          await ask();
+          await ctx.shot('unsaved');
+          await button(ctx, 'Show me').click();
+          const shown = await ctx.page.evaluate<string>(
+            `document.activeElement.value ?? 'not focused'`,
+          );
+          if (shown !== 'update bar check, never sent') fail(`"Show me" left the field: ${shown}`);
+          await ask();
+          await reloads(ctx, () => button(ctx, 'Update anyway').click());
         });
       },
     },

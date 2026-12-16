@@ -1,21 +1,50 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '../../components/Button';
 import { Text } from '../../components/Text';
+import { whenQuiet } from '../../data/calls';
 import { cx } from '../../lib/cx';
+import { revealFocus } from '../../lib/focus';
+import { usePomodoro } from '../pomodoro/pomodoro-context';
+import { atStake, type Stake } from './atStake';
+import { reloadPage } from './reload';
+import { trackTyping, unsavedSpot } from './typedFields';
 import { useUpdateReady } from './updateCheck';
 
-// A tap already on its way to the page must not land on a button that just appeared under it.
+// A tap already on its way — to the page, or the second of a double tap — must not land on a button that just
+// appeared under it.
 export const ARM_MS = 600;
+
+const WHY: Record<Stake, string> = {
+  text: 'You have text here that may not be saved.',
+  failed: 'Something didn’t go through.',
+  busy: 'The app is still saving or loading.',
+  timer: 'Your paused timer won’t stay paused.',
+};
 
 // "A new version is ready", as the top panel of the bottom dock (AppShell). It never reloads by itself: typing, a
 // Flux set or a focus timer may be going. `paused` (the Flux stage) drops it and stops the checks.
 export function UpdateBar({ paused }: { paused: boolean }) {
   const { shell, ready, hours } = useUpdateReady(paused);
+  const qc = useQueryClient();
+  const { timers } = usePomodoro();
   const [dismissed, setDismissed] = useState<string | null>(null); // the offer "Later" was tapped on
+  const [asked, setAsked] = useState<{ offer: string; stakes: Stake[] } | null>(null);
+  const [working, setWorking] = useState(false);
   const host = useRef<HTMLDivElement>(null);
   const focused = useRef(false);
   const offer = `${shell} ${hours}`; // another build, or the next hourly check, is a new one
   const shown = ready && !paused && dismissed !== offer;
+  const stakes = shown && asked?.offer === offer ? asked.stakes : null;
+
+  // As they are now, for a tap that has been waiting on a save.
+  const now = useRef({ shown, timers });
+  useLayoutEffect(() => {
+    now.current = { shown, timers };
+  });
+
+  useEffect(() => trackTyping(), []);
 
   // "Later" also ends when the app is left.
   useEffect(() => {
@@ -24,18 +53,49 @@ export function UpdateBar({ paused }: { paused: boolean }) {
     return () => document.removeEventListener('visibilitychange', onHide);
   }, []);
 
-  // The panel took the focused button with it: focus stays here rather than dropping to <body>.
+  // The buttons took the focus with them: it stays here rather than dropping to <body>.
   useEffect(() => {
-    if (shown || !focused.current) return;
+    if (!focused.current || host.current?.contains(document.activeElement)) return;
     focused.current = false;
-    host.current?.focus({ preventScroll: true });
-  }, [shown]);
+    if (document.activeElement === document.body) host.current?.focus({ preventScroll: true });
+  }, [shown, stakes]);
 
+  const busy = useRef(false); // a double click lands both clicks before `working` renders
+  const whileWorking = async (run: () => Promise<void>) => {
+    if (busy.current) return;
+    busy.current = true;
+    setWorking(true);
+    try {
+      await run();
+    } finally {
+      busy.current = false;
+      setWorking(false);
+    }
+  };
+  const reload = () => {
+    if (now.current.shown) reloadPage(); // gone meanwhile (the Flux stage): not now
+  };
+  const update = () =>
+    whileWorking(async () => {
+      const found = await atStake(qc, () => now.current.timers.some((t) => t.paused));
+      if (found.length) setAsked({ offer, stakes: found });
+      else reload();
+    });
+  const updateAnyway = () =>
+    whileWorking(async () => {
+      // This tap may itself have set off a save (a field that saves on blur). Not when told of one that won't end.
+      if (!stakes?.includes('busy')) await whenQuiet(qc);
+      reload();
+    });
+
+  const spot = stakes?.includes('text') ? unsavedSpot() : null;
   return (
     <div
       ref={host}
       tabIndex={-1}
       data-shell-build={shell ?? undefined} // what the dev check reads; nothing in the app does
+      onFocus={(e) => (focused.current = e.target !== e.currentTarget)}
+      onBlur={() => (focused.current = false)}
       className={cx(
         'outline-none',
         shown
@@ -45,27 +105,61 @@ export function UpdateBar({ paused }: { paused: boolean }) {
     >
       {/* Always mounted: a live region has to exist before its text changes to be read out. */}
       <div role="status" aria-live="polite">
-        {shown && <Text size="sm">A new version is ready.</Text>}
+        {shown && (
+          <Text size="sm">
+            {stakes
+              ? `${stakes.map((s) => WHY[s]).join(' ')} Updating reloads the app.`
+              : 'A new version is ready.'}
+          </Text>
+        )}
       </div>
       {shown && (
-        <Actions
-          onFocusChange={(on) => (focused.current = on)}
-          onLater={() => setDismissed(offer)}
-          onUpdate={() => window.location.reload()}
-        />
+        <div className="ml-auto flex items-center gap-1">
+          <Button
+            variant="quiet"
+            size="sm"
+            onClick={() => {
+              setAsked(null);
+              setDismissed(offer);
+            }}
+          >
+            Later
+          </Button>
+          {spot && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setAsked(null); // the next tap looks again
+                revealFocus(spot);
+              }}
+            >
+              Show me
+            </Button>
+          )}
+          {stakes ? (
+            <ArmedButton key="anyway" working={working} onClick={() => void updateAnyway()}>
+              Update anyway
+            </ArmedButton>
+          ) : (
+            <ArmedButton key="now" working={working} onClick={() => void update()}>
+              Update now
+            </ArmedButton>
+          )}
+        </div>
       )}
     </div>
   );
 }
 
-function Actions({
-  onFocusChange,
-  onLater,
-  onUpdate,
+function ArmedButton({
+  working,
+  onClick,
+  children,
 }: {
-  onFocusChange: (on: boolean) => void;
-  onLater: () => void;
-  onUpdate: () => void;
+  working: boolean;
+  onClick: () => void;
+  children: ReactNode;
 }) {
   const [armed, setArmed] = useState(false);
   useEffect(() => {
@@ -73,17 +167,9 @@ function Actions({
     return () => clearTimeout(t);
   }, []);
   return (
-    <div
-      className="ml-auto flex items-center gap-1"
-      onFocus={() => onFocusChange(true)}
-      onBlur={() => onFocusChange(false)}
-    >
-      <Button variant="quiet" size="sm" onClick={onLater}>
-        Later
-      </Button>
-      <Button size="sm" disabled={!armed} onClick={onUpdate}>
-        Update now
-      </Button>
-    </div>
+    // aria-disabled while it waits on a save: `disabled` would drop the keyboard focus.
+    <Button size="sm" disabled={!armed} aria-disabled={working || undefined} onClick={onClick}>
+      {working ? 'Updating…' : children}
+    </Button>
   );
 }

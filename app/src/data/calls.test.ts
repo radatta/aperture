@@ -1,17 +1,8 @@
 import { QueryClient } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from '../test/deferred';
 import { countCalls, QUIET_CAP_MS, QUIET_MS, whenQuiet } from './calls';
 import type { Settled } from './calls';
-
-function deferred<T = void>() {
-  let resolve!: (v: T) => void;
-  let reject!: (e: unknown) => void;
-  const promise = new Promise<T>((a, b) => {
-    resolve = a;
-    reject = b;
-  });
-  return { promise, resolve, reject };
-}
 
 // A client like the stub: a class, whose methods need their own `this`.
 class Client {

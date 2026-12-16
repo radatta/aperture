@@ -1,8 +1,12 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { deferred } from '../test/deferred';
+import { realWait } from '../test/realWait';
 import { renderApp } from '../test/utils';
+import { countCalls } from '../data/calls';
 import { createStubClient } from '../data/stubClient';
+import { reloadPage } from '../modules/update/reload';
 import { setFluxEngineFactory } from '../modules/flux/engine/engine';
 import { createFakeEngine } from '../modules/flux/engine/fakeEngine';
 
@@ -10,9 +14,13 @@ import { createFakeEngine } from '../modules/flux/engine/fakeEngine';
 vi.mock('../modules/update/updateCheck', () => ({
   useUpdateReady: () => ({ shell: 'new', ready: true, hours: 0 }),
 }));
+vi.mock('../modules/update/reload', () => ({ reloadPage: vi.fn() }));
 
 beforeAll(() => import('../pages/Flux/flux-pages')); // a lazy chunk: not inside a findBy's timeout
-beforeEach(() => globalThis.localStorage?.clear());
+beforeEach(() => {
+  globalThis.localStorage?.clear();
+  vi.mocked(reloadPage).mockClear();
+});
 
 const MESSAGE = 'A new version is ready.';
 
@@ -41,5 +49,81 @@ describe('dock: the update bar', () => {
     expect(screen.queryByText(MESSAGE)).toBeNull();
     await user.click(screen.getByRole('link', { name: /All exercises/ }));
     expect(await screen.findByText(MESSAGE)).toBeTruthy();
+  });
+});
+
+// The tap against the app's own saves: each is held open by the test, as a slow network would.
+describe('the update tap over a real save', () => {
+  const client = () => createStubClient({ seed: true, storageKey: `shell-${Math.random()}` });
+  const updateNow = () =>
+    waitFor(() => {
+      const b = screen.getByRole<HTMLButtonElement>('button', { name: 'Update now' });
+      expect(b.disabled).toBe(false);
+      return b;
+    });
+
+  it('a log entry that fails during the wait comes back, and nothing reloads', async () => {
+    const raw = client();
+    const { promise, reject } = deferred<never>();
+    vi.spyOn(raw, 'createLogEntry').mockReturnValue(promise);
+    const user = userEvent.setup();
+    renderApp({ api: countCalls(raw), path: '/settings' });
+    const field = await screen.findByLabelText<HTMLTextAreaElement>('Capture log');
+    const button = await updateNow();
+    await user.type(field, 'called the bank{Enter}');
+    expect(field.value).toBe('');
+    await user.click(button);
+    await act(async () => reject(new Error('down')));
+    await screen.findByText(/Something didn’t go through\. You have text here/);
+    expect(field.value).toBe('called the bank');
+    expect(reloadPage).not.toHaveBeenCalled();
+  });
+
+  it('a task headed for today waits for every step: create, read the day, plan it', async () => {
+    const raw = client();
+    const gate = deferred();
+    const createTask = raw.createTask.bind(raw);
+    const created = vi.spyOn(raw, 'createTask').mockImplementation(async (input) => {
+      const task = await createTask(input);
+      const read = raw.listPlansForDay.bind(raw);
+      vi.spyOn(raw, 'listPlansForDay').mockImplementation((day) =>
+        gate.promise.then(() => read(day)),
+      );
+      return task;
+    });
+    const planned = vi.spyOn(raw, 'upsertPlan');
+    const user = userEvent.setup();
+    renderApp({ api: countCalls(raw), path: '/settings' });
+    const field = await screen.findByLabelText('Capture log');
+    const button = await updateNow();
+    await user.click(screen.getByRole('button', { name: 'Task' }));
+    await user.click(screen.getByRole('button', { name: /today/i }));
+    await user.type(field, 'buy milk');
+    await user.keyboard('{Meta>}{Enter}{/Meta}'); // saves as typed, no parse first
+    await waitFor(() => expect(created).toHaveBeenCalled());
+    await user.click(button);
+    await realWait(600); // twice the quiet window
+    expect(planned).not.toHaveBeenCalled();
+    expect(reloadPage).not.toHaveBeenCalled();
+    await act(async () => gate.resolve());
+    await waitFor(() => expect(reloadPage).toHaveBeenCalledTimes(1));
+    expect(planned).toHaveBeenCalled();
+  });
+
+  it('a timer’s stop, which is no mutation, holds it too', async () => {
+    const raw = client();
+    const gate = deferred();
+    const stop = raw.stopSession.bind(raw);
+    vi.spyOn(raw, 'stopSession').mockImplementation((...a) => gate.promise.then(() => stop(...a)));
+    const user = userEvent.setup();
+    renderApp({ api: countCalls(raw), path: '/settings' });
+    await user.click(await screen.findByTitle('Start a 25-minute focus block'));
+    const button = await updateNow();
+    await user.click(await screen.findByRole('button', { name: 'Stop' }));
+    await user.click(button);
+    await realWait(600);
+    expect(reloadPage).not.toHaveBeenCalled();
+    await act(async () => gate.resolve());
+    await waitFor(() => expect(reloadPage).toHaveBeenCalledTimes(1));
   });
 });

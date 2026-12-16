@@ -140,6 +140,10 @@ Two traps: **don't stack `opacity-*` on a text token** (it composites below 4.5:
 `tokens.test.ts` nor a computed-colour audit catches it), and **keep the dark `panel` steps small** — a lighter raised
 ground crushes contrast for everything sitting on the dock.
 
+**Unsaved words outside a field call `useUnsaved`** (`modules/update/typedFields.ts`). The update bar's tap asks before
+it reloads over unsaved text, and it sees every typed field by itself. It can't see text a form keeps elsewhere: a tag
+that became a chip, a ticked draft line, a field filled by a button. Those forms pass it `useUnsaved(dirty, fieldRef)`.
+
 **The bottom dock is one element.** `AppShell` renders a single fixed column: the update bar
 (`modules/update`, only when a new version is ready), then the timer stack, then the capture bar. Never add a second `fixed` bottom-anchored element — that is exactly how the
 timers ended up covering the capture bar and the page's last card. The shell measures the dock
