@@ -71,7 +71,10 @@ export default defineConfig({
       new URL('../identifiers.json', import.meta.url),
     ),
     VitePWA({
-      registerType: 'autoUpdate', // ship a new shell the moment it's built; no update prompt
+      // A new worker takes over on its own, so the next load is always the new build. An open page keeps its old JS
+      // until then: the update bar (src/modules/update) says so and reloads on a tap. Don't import
+      // virtual:pwa-register — in this mode it reloads the page by itself.
+      registerType: 'autoUpdate',
       manifest: APERTURE_MANIFEST,
       includeAssets: ['favicon.svg', 'icons/apple-touch-icon.png'],
       workbox: {
