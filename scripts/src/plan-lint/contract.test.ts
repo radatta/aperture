@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { CHECKERS } from '../usage/estimate.ts';
+import { SEARCH_MAX } from './hook-deny.ts';
 import { isReviewLens } from '../usage/prs.ts';
 import {
   cells,
@@ -40,6 +41,10 @@ function tableAfter(text: string, start: RegExp): string[][] {
 
 describe('docs/ops/PLAN.md matches the lint', () => {
   const table = tableAfter(DOC, /^## Full or light/);
+
+  it('gives the census-search length cap as SEARCH_MAX', () => {
+    expect(DOC).toContain(`over ${SEARCH_MAX.toLocaleString('en-US')} characters`);
+  });
 
   it('lists exactly the lint’s sections, in order', () => {
     expect(table.map((r) => r[0])).toEqual([...SECTIONS_FULL]);

@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { isTest } from './plan.ts';
+import { isTest, plan } from './plan.ts';
 import { BLIND, CODE, checkRegistry, formatProblems, type Problem } from './registry.ts';
 import {
   ALWAYS_RUN,
@@ -194,6 +194,23 @@ describe('gate rules', () => {
     expect(named.length).toBeGreaterThan(0);
     expect(named.filter(([, p]) => !rule.inputs.includes(p))).toEqual([]);
     expect(named.filter(([f]) => !rule.tests.includes(f))).toEqual([]); // naming it runs its importers
+  });
+
+  it('a change to the hooks or their registration runs the plan-lint hook port’s parity test', () => {
+    const runs = (input: string) =>
+      INPUT_RULES.some(
+        (r) =>
+          r.inputs.includes(input) && r.tests.includes('scripts/src/plan-lint/hook-deny.test.ts'),
+      );
+    expect(runs('.claude/hooks/')).toBe(true);
+    expect(runs('.claude/settings.json')).toBe(true);
+    // and the planner selects it for such a change
+    const port = 'scripts/src/plan-lint/hook-deny.test.ts';
+    for (const path of ['.claude/hooks/x.sh', '.claude/settings.json']) {
+      const p = plan([{ path, deleted: false }], [port]);
+      expect(p.full, path).toEqual([]);
+      expect(p.packages.scripts?.tests, path).toContain(port);
+    }
   });
 
   it('every snapshot has its owning test beside its folder', () => {

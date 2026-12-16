@@ -361,7 +361,12 @@ export const INPUT_RULES: InputRule[] = [
   {
     inputs: ['.claude/', 'CLAUDE.md', 'README.md', 'LICENSE.md', 'SECURITY.md'],
     tests: [],
-    why: 'read by no test but the always-run scanners and the plan-lint contract test below (hooks run their own fixtures, not vitest)',
+    why: 'read by the always-run scanners and the plan-lint tests below (the hooks still run their own fixtures outside vitest)',
+  },
+  {
+    inputs: ['.claude/hooks/', '.claude/settings.json'],
+    tests: ['scripts/src/plan-lint/hook-deny.test.ts'],
+    why: 'holds plan-lint’s port of the Bash guards to their fixtures, and its hook list to the registered Bash hooks',
   },
   {
     inputs: ['docs/ops/PLAN.md', 'CLAUDE.md', '.claude/agents/'],

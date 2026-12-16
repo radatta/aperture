@@ -1,6 +1,7 @@
 // @aperture/scripts — plan-lint's checks (docs/ops/PLAN.md): a lane's plan against the template's shape. Pure: the
 // caller passes what the file system knows (`Tree`); nothing here reads a file, spawns or runs a census command.
-// Plain `node`: erasable syntax, no imports.
+// Plain `node`: erasable syntax; the one import is the pure hook-deny.ts beside it.
+import { hookDeny, SEARCH_MAX, TOO_LONG } from './hook-deny.ts';
 
 export type Mode = 'full' | 'light';
 
@@ -190,31 +191,47 @@ const NUMERIC = new Set([
 ]);
 
 // A command's words as the shell would split them, or why it isn't one plain command. Single quotes are literal;
-// double quotes only around text with nothing the shell expands.
-export function shellWords(command: string): string[] | string {
-  const out: string[] = [];
+// double quotes only around text with nothing the shell expands. Words split on a plain space only: bash and the
+// Bash hooks split on other ASCII whitespace too and on no Unicode space, and a hook reads the text with its NUL bytes
+// dropped, so any other whitespace outside quotes, and a control character anywhere, is refused rather than guessed.
+// A hook also reads a quoted span as one opaque word part, so an empty quote pair is refused, and `quoted` marks the
+// words that held a quote: searchProblem refuses one it reaches where a flag may stand.
+export function shellWords(command: string): { words: string[]; quoted: boolean[] } | string {
+  if ([...command].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127))
+    return 'a control character (a tab, NUL or the like): plain spaces and printable text only';
+  const words: string[] = [];
+  const quotedAt: boolean[] = [];
   let cur: string | undefined;
+  let quoted = false;
+  const push = () => {
+    if (cur === undefined) return;
+    words.push(cur);
+    quotedAt.push(quoted);
+    cur = undefined;
+    quoted = false;
+  };
   for (let i = 0; i < command.length; i++) {
     const ch = command[i]!;
     if (ch === "'" || ch === '"') {
       const end = command.indexOf(ch, i + 1);
       if (end < 0) return 'an unclosed quote';
       const inner = command.slice(i + 1, end);
+      if (inner === '') return 'an empty quote pair: drop it';
+      quoted = true;
       if (ch === '"' && /[$`\\!]/.test(inner))
         return 'a $, `, \\ or ! inside double quotes: use single quotes';
       cur = (cur ?? '') + inner;
       i = end;
-    } else if (/\s/.test(ch)) {
-      if (cur !== undefined) out.push(cur);
-      cur = undefined;
-    } else if (ch === '|')
-      return 'a pipe in a search hides its count: one command, one -e per form';
+    } else if (ch === ' ') push();
+    else if (/\s/u.test(ch))
+      return `whitespace other than a plain space (U+${ch.codePointAt(0)?.toString(16).toUpperCase().padStart(4, '0')}) outside quotes`;
+    else if (ch === '|') return 'a pipe in a search hides its count: one command, one -e per form';
     else if (/[;&<>()$`\\*?[\]{}~#!]/.test(ch))
       return `shell syntax outside quotes (${ch}): one plain command, the pattern in single quotes`;
     else cur = (cur ?? '') + ch;
   }
-  if (cur !== undefined) out.push(cur);
-  return out;
+  push();
+  return { words, quoted: quotedAt };
 }
 
 const PLAIN_PATH = /^[A-Za-z0-9_.\-/@+]+$/;
@@ -235,8 +252,9 @@ export function pathProblem(op: string, tree: Tree): string | undefined {
 
 // Why a census search breaks the allowlist, or undefined when it is one plain, scoped search.
 export function searchProblem(command: string, tree: Tree): string | undefined {
-  const toks = shellWords(command);
-  if (typeof toks === 'string') return toks;
+  const read = shellWords(command);
+  if (typeof read === 'string') return read;
+  const { words: toks, quoted } = read;
   if (toks[0] !== 'git' || toks[1] !== 'grep')
     return `not a census search: "${command.slice(0, 40)}" (git grep)`;
   const f = SEARCH_FLAGS;
@@ -250,12 +268,30 @@ export function searchProblem(command: string, tree: Tree): string | undefined {
     if (name === 'e') pattern = true;
     return undefined;
   };
+  // the ignore-blind arm of coi-reverse-shell-guard.sh, over every word whatever the flag parse makes of it:
+  // --untracked or --no-index anywhere, and anywhere a root (., /…, a .. chain), .claude or its worktrees folder
+  const blind = toks.find((t) => t === '--untracked' || t === '--no-index');
+  const scope = toks.slice(2).find((t) => {
+    const segs = t.split('/').filter((x) => x && x !== '.');
+    return (
+      t.startsWith('/') ||
+      segs.every((x) => x === '..') ||
+      (segs[0] === '.claude' &&
+        (segs.length === 1 || (segs.length === 2 && segs[1] === 'worktrees')))
+    );
+  });
+  if (blind && scope)
+    return `${blind} with "${scope}" searches ignored files over a root or every worktree, which the Bash hooks refuse: name the folders inside it, or drop ${blind}`;
   for (let i = 2; i < toks.length; i++) {
     const t = toks[i]!;
     if (rest || !t.startsWith('-') || t === '-') {
       operands.push(t);
       continue;
     }
+    // a hook reads a quoted span as an opaque Q, so where a flag may stand a quote changes which letters it sees:
+    // refused here; one taken as a value (toks[++i]) or an operand reads the same to both
+    if (quoted[i])
+      return `a quote inside the flag word "${t.slice(0, 20)}": write flags bare, quote only the pattern`;
     if (t === '--') {
       rest = true;
       beforeDash = operands.length;
@@ -465,6 +501,18 @@ export function lint(text: string, tree: Tree): { mode?: Mode; problems: Problem
             `${min} search${min > 1 ? 'es' : ''} with a hit count (\`<command>\` → <n>) needed, found ${counted.length}`,
           );
         for (const s of ss) {
+          // first, and alone: a search the Bash hooks refuse can't be re-run as written, and its text is never echoed
+          const refused = hookDeny(s.command);
+          if (refused) {
+            add(
+              r.line,
+              'census',
+              refused === TOO_LONG
+                ? `a search over ${SEARCH_MAX.toLocaleString('en-US')} characters: the hook check reads at most that; split it into shorter searches`
+                : `a search the Bash hooks refuse (${refused}): the reviewer can't re-run it as written. Respell the pattern (a one-letter bracket class such as secre[t], a fragment) or describe it in words`,
+            );
+            continue;
+          }
           const why =
             s.hits === undefined
               ? `no hit count after "${s.command.slice(0, 40)}"`
