@@ -559,8 +559,8 @@ after a run, or holding the slow step's open session after one that ran it (the 
 off in each step's `finally`. It also puts the coach's plan mode back to `auto` (`coach-fixes` sets one per step and
 restores it in its `finally`), so a killed run never leaves a later scenario's plan in another mix. Then the Log and
 Flux habit nudges go off for the run, through the ledgered `reminder-toggles:<run>` (cleanup turns them back on): one
-falling due while another scenario's harness device is subscribed would land on it and drop it; `habit-nudges` turns
-them on for its own steps.
+falling due while another scenario's harness device is subscribed would land on it and drop it; `habit-nudges` and
+`habit-nudges-fire` turn them on for their own steps.
 `plan-write-refetch` starts three work timers on its own tasks through the API (`startSession`, on a ledgered task only), right before its timer steps, and stops them
 through the night rows; a failed step skips the rest of its scenario, so a timer it leaves running is cleared by
 `timer-credit`'s `clearTimers` later in the run, and the run's ledger cleanup deletes the task beneath it.
@@ -627,11 +627,11 @@ it just before, only with no main Deploy run checking, queued or waiting, and as
 the last fetch before the push until (the run's length − 60 min) into the hold: a merge before that reaches its cap
 mid-run and deploys over the slot. Renew the lock midway.
 
-Own runs today: `habit-nudges`' chain, `chain-setup` through `log-fire` (~65–75 min of real minute ticks: a Flux
+Own runs today: `habit-nudges-fire`, its chain `chain-setup` through `log-fire` (~65–75 min of real minute ticks: a Flux
 nudge ~35 min after the arm time, then a Log nudge at an hour; the maintainer's pick, 2026-12-16). It refuses at once,
 never waits, when less than 73 min of LA's day is left or the test user's day hasn't started. Its `slowPaths` name the
 nudges' own files (shared `nudges.ts` and `habitNudges.ts`; `nudges.ts`, `habits.ts` and `fuelNudges.ts` in
-`lambdas/src/push/`; `pushDispatch.ts`, cdk `push-dispatch.ts`, the scenario), not `dispatch.ts` or `backend.ts`; the
+`lambdas/src/push/`; `pushDispatch.ts`, cdk `push-dispatch.ts`, the scenario itself), not `dispatch.ts` or `backend.ts`; the
 rules are covered off dev by the tests beside those files. One Flux and one Log send a run, against a cap of 6 a
 kind a day on the test user: about six chain runs a day.
 

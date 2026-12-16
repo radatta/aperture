@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chainWindow } from './habit-nudges';
+import { chainWindow } from './habit-nudges-fire';
 
 // 2026-12-16 in LA (UTC−8).
 const la = (hhmm: string, day = '2026-12-16') => new Date(`${day}T${hhmm}:00-08:00`);

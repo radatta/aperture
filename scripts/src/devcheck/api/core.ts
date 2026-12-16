@@ -693,7 +693,7 @@ export const UI_PUSH_SUB_VIA = 'ui:subscribePush';
 // The harness's push devices sit on fixed endpoints (one per slot, never issued by Apple), so a device's
 // id — the BFF's sha256(endpoint) prefix, lambdas/src/backend.ts pushDeviceId — repeats run to run and a
 // live one is known as the harness's own whatever the ledger says.
-// `h` and `j`: the habit nudges' fires (scenarios/habit-nudges.ts), one device per kind.
+// `h` and `j`: the habit nudges' fires (scenarios/habit-nudges-fire.ts), one device per kind.
 export const HARNESS_PUSH_SLOTS = ['e2e', 'b', 'c', 'r', 'dup', 'banner', 'nx', 'h', 'j'] as const;
 export type HarnessPushSlot = (typeof HARNESS_PUSH_SLOTS)[number];
 // `nx` is on an allowlisted push host (`*.notify.windows.com`) under a name that was never issued, so it
