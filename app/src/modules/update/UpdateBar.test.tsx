@@ -182,7 +182,7 @@ describe('the tap', () => {
     const field = type('milk');
     press('Update now');
     await wait(QUIET_MS);
-    expect(says()).toBe('You have text here that may not be saved. Updating reloads the app.');
+    expect(says()).toBe('What you entered here may not be saved. Updating reloads the app.');
     act(() => field.blur());
     press('Show me');
     expect(document.activeElement).toBe(field);
@@ -266,7 +266,7 @@ describe('the tap', () => {
     type('milk');
     press('Update anyway');
     await wait(QUIET_MS);
-    expect(says()).toContain('You have text here that may not be saved.');
+    expect(says()).toContain('What you entered here may not be saved.');
     expect(page.reload).not.toHaveBeenCalled();
     press('Update anyway'); // the same double tap
     await wait(QUIET_MS);
@@ -275,6 +275,21 @@ describe('the tap', () => {
     press('Update anyway');
     await wait(QUIET_MS);
     expect(page.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('Show me goes to where the text is now, not where it was when the question came up', async () => {
+    await open();
+    const field = type('milk') as HTMLTextAreaElement;
+    press('Update now');
+    await wait(QUIET_MS);
+    field.value = ''; // its form cleared it, and nothing rendered the bar again
+    const other = document.body.appendChild(document.createElement('textarea'));
+    act(() => other.focus());
+    fireEvent.input(other, { target: { value: 'eggs' } });
+    act(() => other.blur());
+    press('Show me');
+    expect(document.activeElement).toBe(other);
+    other.remove();
   });
 
   it('Show me does nothing while an agreed reload is waiting', async () => {

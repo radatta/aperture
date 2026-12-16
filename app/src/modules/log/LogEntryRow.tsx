@@ -26,32 +26,39 @@ export function LogEntryRow({
   onTogglePrivate: () => void;
 }) {
   const isPrivate = entry.private === true;
-  // An optimistic row (just captured, not yet saved) has no server id to toggle.
+  // An optimistic row (just captured, not yet saved) has no server id to toggle or edit.
   const saving = entry.id.startsWith('tmp-');
   const textId = useId();
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(entry.text);
+  const [draft, setDraft] = useState('');
+  const [opened, setOpened] = useState(''); // what the editor opened on: still that at the end = nothing to write
   const ref = useRef<HTMLTextAreaElement>(null);
-  // An edit sent and not stored yet. If its save fails, only this row still holds it, so the row says so. The
-  // stored text moving off what the edit was made over ends it: it landed, or another device's edit did.
-  const [sent, setSent] = useState<{ text: string; over: string } | null>(null);
-  if (sent !== null && entry.text !== sent.over) setSent(null);
+  // An edit sent and not stored yet. If its save fails, only this row still holds it, so the row says so. It ends
+  // when the stored text is the edit, or is none of the texts the edit was made over (another device's edit).
+  const [sent, setSent] = useState<{ text: string; over: string[] } | null>(null);
+  if (sent !== null && (entry.text === sent.text || !sent.over.includes(entry.text))) setSent(null);
   const row = useRef<HTMLButtonElement>(null);
   useUnsaved(sent !== null, editing ? ref : row);
   // Same growing-field behaviour as capture, from the same hook — the old `rows` heuristic guessed
   // line count from character count, which is wrong the moment the column isn't 60ch.
   useAutoGrow(ref, editing ? draft : '');
 
+  // On the text as it is now: another device may have edited the entry since this row mounted.
+  function open() {
+    const text = sent?.text ?? entry.text;
+    setDraft(text);
+    setOpened(text);
+    setEditing(true);
+  }
+
   function commit() {
     const value = draft.trim();
     setEditing(false);
-    if (value && value !== entry.text) {
-      setSent({ text: value, over: entry.text });
-      onSave(value);
-    } else {
-      setSent(null);
-      setDraft(entry.text);
-    }
+    // Compared with what it opened on, not with `entry.text`: that may have changed under the open editor, and
+    // would be overwritten by a tap away. An edit not stored yet is sent again (its save may have failed).
+    if (!value || (value === opened.trim() && sent === null)) return;
+    setSent({ text: value, over: [...(sent ? [...sent.over, sent.text] : []), entry.text] });
+    onSave(value);
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
@@ -59,8 +66,6 @@ export function LogEntryRow({
       e.preventDefault();
       commit();
     } else if (e.key === 'Escape') {
-      setSent(null);
-      setDraft(entry.text);
       setEditing(false);
     }
   }
@@ -89,18 +94,21 @@ export function LogEntryRow({
         <button
           ref={row}
           type="button"
-          onClick={() => setEditing(true)}
+          onClick={open}
+          disabled={saving}
           title="Edit this entry"
           className="-mx-2 flex min-w-0 flex-1 items-start gap-2 rounded-lg px-2 py-0.5 text-left transition hover:bg-panel"
         >
-          <Text id={textId} className="min-w-0 flex-1 whitespace-pre-wrap break-words">
-            {sent?.text ?? entry.text}
-          </Text>
-          {sent !== null && (
-            <Text size="xs" tone="muted" className="shrink-0 pt-0.5">
-              Not saved yet
+          <span className="flex min-w-0 flex-1 flex-col">
+            <Text id={textId} className="whitespace-pre-wrap break-words">
+              {sent?.text ?? entry.text}
             </Text>
-          )}
+            {sent !== null && (
+              <Text size="xs" tone="muted">
+                Not saved yet
+              </Text>
+            )}
+          </span>
           {/* focus-within too, or the affordance never shows for anyone arriving by keyboard */}
           <PencilIcon
             size={13}

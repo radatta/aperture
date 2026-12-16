@@ -3,7 +3,8 @@ import { useEffect, useId, type RefObject } from 'react';
 // Text a reload would lose. One listener on the document sees every field, so a new form can't forget to register.
 // A field counts once it was typed in, unless it is empty now: then only if the user emptied it of what it held
 // (a form clears its own field once it was sent).
-// So it over-reports: a field that saves and keeps its text, or was typed back to what it held, still counts. It
+// So it over-reports: a field that saves and keeps its text, was typed back to what it held, or was typed in and
+// emptied again after its form cleared it, still counts. It
 // can't tell which value was saved, and a question costs less than the text.
 const NOT_TEXT = new Set(
   'search checkbox radio range color file button submit reset image hidden'.split(' '),

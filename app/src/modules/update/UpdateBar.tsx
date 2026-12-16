@@ -17,7 +17,7 @@ import { useUpdateReady } from './updateCheck';
 export const ARM_MS = 600;
 
 const WHY: Record<Stake, string> = {
-  text: 'You have text here that may not be saved.',
+  text: 'What you entered here may not be saved.',
   failed: 'Something didn’t go through.',
   busy: 'The app is still saving or loading.',
   timer: 'Your paused timer won’t stay paused.',
@@ -91,7 +91,7 @@ export function UpdateBarView({
     }
   };
   // "Update anyway" looks again as well: it agrees to the kinds of loss the question named. A new kind asks again;
-  // more text after "you have text here" doesn't.
+  // more text after the question named text doesn't.
   const update = (told: readonly Stake[]) =>
     whileWorking(async () => {
       const found = await atStake(qc, () => now.current.timers.some((t) => t.paused));
@@ -146,7 +146,7 @@ export function UpdateBarView({
               onClick={() => {
                 if (busy.current) return; // the reload was agreed to: no sending the user back to the text now
                 setAsked(null); // the next tap looks again
-                showSpot(spot);
+                showSpot(unsavedSpot() ?? spot); // as it is now: an editor may have opened or closed since
               }}
             >
               Show me
@@ -156,6 +156,7 @@ export function UpdateBarView({
           <ArmedButton
             key={stakes?.join() ?? 'now'}
             working={working}
+            asking={stakes !== null}
             onClick={() => void update(stakes ?? [])}
           >
             {stakes ? 'Update anyway' : 'Update now'}
@@ -168,10 +169,12 @@ export function UpdateBarView({
 
 function ArmedButton({
   working,
+  asking,
   onClick,
   children,
 }: {
   working: boolean;
+  asking: boolean;
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -182,11 +185,11 @@ function ArmedButton({
   }, []);
   return (
     // Not `disabled` while it waits on a save: that would drop the keyboard focus, and dim the one sign of progress.
-    // The width fits "Update now", so "Later" doesn't slide when that turns into "Updating…". Any wider and the bar
-    // takes two rows on a 390px phone.
+    // The width fits the button's own label, so "Later" doesn't slide when that turns into "Updating…". "Update now"
+    // gets no more than it needs: any wider and the bar takes two rows on a 390px phone.
     <Button
       size="sm"
-      className="min-w-[6.375rem]"
+      className={asking ? 'min-w-[7.75rem]' : 'min-w-[6.375rem]'}
       disabled={!armed}
       aria-busy={working || undefined}
       onClick={onClick}

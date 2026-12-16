@@ -52,3 +52,82 @@ describe('LogEntryRow lock', () => {
     expect(toggle).toHaveBeenCalledTimes(1);
   });
 });
+
+// The stored text can change under a mounted row: another device's edit, read back with the day.
+describe('LogEntryRow edit over a changed entry', () => {
+  const setup = (over: Partial<LogEntry> = {}) => {
+    const onSave = vi.fn();
+    const ui = (o: Partial<LogEntry>) => (
+      <ul>
+        <LogEntryRow entry={entry(o)} onSave={onSave} onTogglePrivate={vi.fn()} />
+      </ul>
+    );
+    const { rerender } = render(ui(over));
+    return { onSave, stored: (text: string) => rerender(ui({ ...over, text })) };
+  };
+  const tapRow = () => userEvent.click(screen.getByTitle('Edit this entry'));
+  const editor = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Edit entry' });
+  const tapAway = () => userEvent.click(document.body);
+
+  it('opens on the stored text, not the text from when the row first showed', async () => {
+    const { onSave, stored } = setup({ text: 'milk' });
+    stored('oat milk');
+    await tapRow();
+    expect(editor().value).toBe('oat milk');
+    await tapAway();
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByText('oat milk')).toBeTruthy();
+  });
+
+  it('writes nothing when the text changes under an open editor nobody typed in', async () => {
+    const { onSave, stored } = setup({ text: 'milk' });
+    await tapRow();
+    stored('oat milk');
+    await tapAway();
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByText('oat milk')).toBeTruthy();
+  });
+
+  it('an edit made over an edit stays marked until it is the stored text', async () => {
+    const { onSave, stored } = setup({ text: 'a' });
+    const edit = async (text: string) => {
+      await tapRow();
+      await userEvent.clear(editor());
+      await userEvent.type(editor(), `${text}{Enter}`);
+    };
+    await edit('b');
+    await edit('c');
+    stored('b'); // the first one landed and was read back
+    expect(screen.getByText('c')).toBeTruthy();
+    expect(screen.getByText('Not saved yet')).toBeTruthy();
+    stored('c');
+    expect(screen.queryByText('Not saved yet')).toBeNull();
+    expect(onSave.mock.calls).toEqual([['b'], ['c']]);
+  });
+
+  it('typing the old text back over an edit still saving sends it', async () => {
+    const { onSave } = setup({ text: 'a' });
+    await tapRow();
+    await userEvent.type(editor(), 'b{Enter}');
+    await tapRow();
+    await userEvent.type(editor(), '{Backspace}{Enter}');
+    expect(onSave.mock.calls).toEqual([['ab'], ['a']]);
+    expect(screen.queryByText('Not saved yet')).toBeNull();
+  });
+
+  it('Escape drops what was typed, not an edit already sent', async () => {
+    const { onSave } = setup({ text: 'a' });
+    await tapRow();
+    await userEvent.type(editor(), 'b{Enter}');
+    await tapRow();
+    await userEvent.type(editor(), 'c{Escape}');
+    expect(screen.getByText('ab')).toBeTruthy();
+    expect(screen.getByText('Not saved yet')).toBeTruthy();
+    expect(onSave.mock.calls).toEqual([['ab']]);
+  });
+
+  it('a capture the server has not stored yet can’t be edited', () => {
+    setup({ id: 'tmp-1' });
+    expect(screen.getByTitle<HTMLButtonElement>('Edit this entry').disabled).toBe(true);
+  });
+});

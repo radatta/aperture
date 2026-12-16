@@ -120,7 +120,7 @@ describe('the update tap over a real save', () => {
     expect(field.value).toBe('');
     await user.click(button);
     await act(async () => reject(new Error('down')));
-    await screen.findByText(/Something didn’t go through\. You have text here/);
+    await screen.findByText(/Something didn’t go through\. What you entered here/);
     expect(field.value).toBe('called the bank');
     expect(page.reload).not.toHaveBeenCalled();
   });

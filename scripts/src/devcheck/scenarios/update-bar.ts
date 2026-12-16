@@ -26,23 +26,38 @@ const served = (ctx: Ctx) =>
       .then((t) => /<meta name="aperture-build" content="([^"]*)"/.exec(t)[1])`,
   );
 
-// Home with its reads done (no /api call finished for a second): left sooner, the next load lands on top of them
-// and dev's BFF answers 429.
+// The page's /api calls: those still open, and the time it must stay quiet until. A 429 is asked again by the app up
+// to 2.2 s later, so one answered just now isn't quiet yet.
+interface Calls {
+  open: Set<object>;
+  quietAt: number;
+}
+const calls = new WeakMap<object, Calls>();
+function watchCalls(ctx: Ctx): Calls {
+  const known = calls.get(ctx.page);
+  if (known) return known;
+  const c: Calls = { open: new Set(), quietAt: 0 };
+  calls.set(ctx.page, c);
+  const ended = (req: object, wait: number) => {
+    if (c.open.delete(req)) c.quietAt = Math.max(c.quietAt, Date.now() + wait);
+  };
+  ctx.page.on('request', (r) => void (r.url().includes('/api/') && c.open.add(r)));
+  ctx.page.on('requestfailed', (r) => ended(r, 500));
+  ctx.page.on('response', (r) => ended(r.request(), r.status() === 429 ? 2_500 : 500));
+  return c;
+}
+
+// Home with its reads done: left sooner, the next load lands on top of them and dev's BFF answers 429.
 async function homeSettled(ctx: Ctx): Promise<void> {
+  const c = watchCalls(ctx);
   await button(ctx, 'Night').waitFor({ timeout: 15_000 });
   const deadline = Date.now() + 15_000;
-  let done = -1;
-  for (let still = 0; still < 4 && Date.now() < deadline;) {
-    await new Promise((r) => setTimeout(r, 250));
-    const n = await ctx.page.evaluate<number>(
-      `performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/')).length`,
-    );
-    still = n === done ? still + 1 : 0;
-    done = n;
-  }
+  while ((c.open.size > 0 || Date.now() < c.quietAt) && Date.now() < deadline)
+    await new Promise((r) => setTimeout(r, 100));
   await ctx.ui.settle();
 }
 async function openHome(ctx: Ctx): Promise<void> {
+  watchCalls(ctx).open.clear(); // the page being left takes its calls with it
   await ctx.ui.goto('/');
   await homeSettled(ctx);
 }
@@ -288,7 +303,7 @@ export const updateBar: Scenario = {
           await bar(ctx).waitFor({ timeout: 15_000 });
           const field = ctx.page.getByLabel('Capture log', { exact: true });
           await field.fill('update bar check, never sent');
-          const asks = ctx.page.getByText(/You have text here that may not be saved/);
+          const asks = ctx.page.getByText(/What you entered here may not be saved/);
           const ask = async () => {
             await button(ctx, 'Update now').click();
             await asks.waitFor({ timeout: 10_000 });
@@ -324,7 +339,7 @@ export const updateBar: Scenario = {
             await button(ctx, 'Update now').click();
             await button(ctx, 'Updating…').waitFor({ timeout: 2_000 });
             await ctx.page
-              .getByText(/Something didn’t go through\. You have text here/)
+              .getByText(/Something didn’t go through\. What you entered here/)
               .waitFor({ timeout: 10_000 });
             await ctx.shot('unfinished-save');
             if (!save.hits()) fail('the save was never sent');

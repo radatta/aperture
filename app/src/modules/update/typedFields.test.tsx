@@ -131,6 +131,12 @@ describe('typed fields', () => {
 });
 
 describe('words no typed field holds', () => {
+  let stop = () => {};
+  beforeEach(() => {
+    stop = trackTyping();
+  });
+  afterEach(() => stop());
+
   it('a token shown once, until it is put away', () => {
     const { unmount } = render(<TokenReveal token="ap_test" onDone={() => {}} />);
     expect(hasUnsaved()).toBe(true);
@@ -186,12 +192,20 @@ describe('words no typed field holds', () => {
     await user.click(screen.getByRole('button', { name: 'More' }));
     await user.type(screen.getByLabelText('Note'), 'slept badly');
     await user.click(screen.getByRole('button', { name: 'Less' }));
-    expect(screen.queryByLabelText('Note')).toBeNull();
+    const note = screen.getByLabelText<HTMLTextAreaElement>('Note');
+    expect(note.closest('[hidden]')).not.toBeNull();
     expect(hasUnsaved()).toBe(true);
-    expect(unsavedSpot()).toBe(screen.getByRole('region', { name: 'Check-in' }));
-    await user.click(screen.getByRole('button', { name: 'More' }));
+    expect(unsavedSpot()).toBe(note);
+    // what "Show me" opens it through
+    const toggle = screen.getByRole('button', { name: 'More' });
+    expect(toggle.getAttribute('aria-controls')).toBe(note.closest('[hidden]')!.id);
+    await user.click(toggle);
+    expect(note.closest('[hidden]')).toBeNull();
+    expect(note.value).toBe('slept badly');
     await user.click(screen.getByRole('button', { name: 'Save note' }));
-    await waitFor(() => expect(hasUnsaved()).toBe(false));
+    await user.click(screen.getByRole('button', { name: 'Less' }));
+    expect(screen.queryByLabelText('Note')).toBeNull();
+    expect(hasUnsaved()).toBe(false);
   });
 
   it('a night check-in tap whose save failed', async () => {
