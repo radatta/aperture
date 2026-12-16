@@ -5,6 +5,8 @@
 
 import { fmtClock12 } from './dates';
 import type { DueEpoch } from './due';
+import { HABIT_KINDS, HABIT_PATH } from './habitNudges';
+import type { HabitKind } from './habitNudges';
 import type { Settings, Task, TaskPlan } from './types';
 
 // A day-only deadline and a planned day both ping at this wall-clock time (user's zone). A constant, not
@@ -46,7 +48,9 @@ export type ReminderSettingKey =
   | 'nudgeMorning'
   | 'nudgeNight'
   | 'nudgeFuelLog'
-  | 'nudgeFuelProtein';
+  | 'nudgeFuelProtein'
+  | 'nudgeJournal'
+  | 'nudgeFlux';
 export const REMINDER_SETTINGS_DEFAULTS: Pick<Settings, ReminderSettingKey> = {
   remindTimed: true,
   remindDueDay: true,
@@ -55,12 +59,22 @@ export const REMINDER_SETTINGS_DEFAULTS: Pick<Settings, ReminderSettingKey> = {
   nudgeNight: true,
   nudgeFuelLog: true,
   nudgeFuelProtein: true,
+  nudgeJournal: true,
+  nudgeFlux: true,
 };
 
 // timed = a deadline with a clock time, dueDay = a day-only deadline, planned = on a day's plan,
 // test = Settings' Send test, ritualMorning / ritualNight = the day's two ritual nudges (RITUAL_TIMES),
 // fuelLog / fuelProtein = Fuel's two evening nudges (FUEL_NUDGE_TIMES, docs/areas/fuel).
-export type ReminderKind = 'timed' | 'dueDay' | 'planned' | 'test' | RitualKind | FuelNudgeKind;
+// habitJournal / habitFlux = the gap-based Log and Flux nudges (habitNudges.ts).
+export type ReminderKind =
+  | 'timed'
+  | 'dueDay'
+  | 'planned'
+  | 'test'
+  | RitualKind
+  | FuelNudgeKind
+  | HabitKind;
 export type RitualKind = 'ritualMorning' | 'ritualNight';
 export type FuelNudgeKind = 'fuelLog' | 'fuelProtein';
 
@@ -72,6 +86,8 @@ export const SETTING_OF_KIND: Record<Exclude<ReminderKind, 'test'>, ReminderSett
   ritualNight: 'nudgeNight',
   fuelLog: 'nudgeFuelLog',
   fuelProtein: 'nudgeFuelProtein',
+  habitJournal: 'nudgeJournal',
+  habitFlux: 'nudgeFlux',
 };
 
 // The ritual nudges' wall-clock times (user's zone): plan the day, close the day. Constants like
@@ -82,6 +98,8 @@ export const RITUAL_TIMES: Record<RitualKind, string> = {
 };
 export const RITUAL_KINDS = Object.keys(RITUAL_TIMES) as RitualKind[];
 export const isRitual = (kind: ReminderKind): kind is RitualKind => kind in RITUAL_TIMES;
+export const isHabit = (kind: ReminderKind): kind is HabitKind =>
+  (HABIT_KINDS as readonly string[]).includes(kind);
 
 // Fuel's nudges (user's zone): "nothing logged since 14:00" at 19:00, "protein short" at 20:30.
 export const FUEL_NUDGE_TIMES: Record<FuelNudgeKind, string> = {
@@ -90,10 +108,12 @@ export const FUEL_NUDGE_TIMES: Record<FuelNudgeKind, string> = {
 };
 export const isFuelNudge = (kind: ReminderKind): kind is FuelNudgeKind => kind in FUEL_NUDGE_TIMES;
 // A nudge is about the day, not a task: never batched with reminders, never caught up as a miss, and its
-// tap opens its own page — Home for a ritual (its clock mode is the ritual's), /fuel for Fuel's.
-export const isNudge = (kind: ReminderKind): boolean => isRitual(kind) || isFuelNudge(kind);
+// tap opens its own page — Home for a ritual (its clock mode is the ritual's), /fuel for Fuel's, Log's
+// capture box or Flux for a habit nudge (HABIT_PATH).
+export const isNudge = (kind: ReminderKind): boolean =>
+  isRitual(kind) || isFuelNudge(kind) || isHabit(kind);
 export const nudgePath = (kind: ReminderKind): string | null =>
-  isRitual(kind) ? '/' : isFuelNudge(kind) ? '/fuel' : null;
+  isRitual(kind) ? '/' : isFuelNudge(kind) ? '/fuel' : isHabit(kind) ? HABIT_PATH[kind] : null;
 // No Fuel nudge between 23:00 and 09:00 (wall clock, user's zone). Fuel's times fall outside it; the guard
 // keeps a later one from waking anyone. The rituals keep their own times (the morning one is 08:30), and a
 // task reminder pings at its time.
@@ -217,6 +237,8 @@ const BODY_OF: Record<ReminderKind, (c: ReminderCandidate) => string> = {
   ritualNight: (c) => c.body ?? '',
   fuelLog: (c) => c.body ?? '',
   fuelProtein: (c) => c.body ?? '',
+  habitJournal: (c) => c.body ?? '',
+  habitFlux: (c) => c.body ?? '',
 };
 
 // What the notification says. Several candidates in one tick become one notification — what keeps

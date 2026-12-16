@@ -9,10 +9,19 @@ import type { PushTickReport } from './push/dispatch';
 import { noopPush } from './push/gateway';
 import type { PushGateway } from './push/gateway';
 import { createLivePush } from './push/livePush';
+import { createLiveGoogle } from './google/liveGoogle';
+import { liveBusyReader, noBusy } from './push/habits';
+import type { BusyReader } from './push/habits';
 
 const APP_URL = process.env.APP_URL ?? '';
+const STAGE = process.env.STAGE ?? 'dev';
 const doc = createLiveDoc(process.env.TABLE_NAME ?? 'aperture');
-const push = createLivePush({ stage: process.env.STAGE ?? 'dev', appUrl: APP_URL });
+const push = createLivePush({ stage: STAGE, appUrl: APP_URL });
+// The habit nudges' calendar hold reads busy only (the SSM read grant: cdk push-dispatch.ts). Built once,
+// inert until a habit nudge falls due.
+const busy = liveBusyReader(createLiveGoogle({ stage: STAGE, appUrl: APP_URL }), (line) =>
+  console.log(line),
+);
 
 // Anything else is a malformed invoke — refuse it before touching the table or a push service.
 export function parseTickEvent(raw: unknown): { testMode?: true } {
@@ -22,7 +31,7 @@ export function parseTickEvent(raw: unknown): { testMode?: true } {
 }
 
 // The core, AWS-free for tests. testMode (the CI smoke path) runs the same selection over the write-free
-// table seam and the inert push gateway: nothing persists, nothing is sent.
+// table seam, the inert push gateway and no calendar read: nothing persists, nothing is sent.
 export async function handlePushTick(
   table: DocClient,
   gateway: PushGateway,
@@ -32,6 +41,7 @@ export async function handlePushTick(
     deadline?: number;
     appUrl?: string;
     log?: (line: string) => void;
+    busy?: BusyReader;
   } = {},
 ): Promise<PushTickReport> {
   const e = parseTickEvent(raw);
@@ -43,6 +53,7 @@ export async function handlePushTick(
     appUrl: opts.appUrl ?? APP_URL,
     deadline: opts.deadline,
     log: opts.log,
+    busy: e.testMode ? noBusy : opts.busy,
   });
 }
 
@@ -58,5 +69,5 @@ export const tickDeadline = (ctx: TickContext | undefined, now: number): number 
   ctx ? now + ctx.getRemainingTimeInMillis() - TICK_SAFETY_MS : undefined;
 
 export async function handler(event: unknown, ctx?: TickContext): Promise<PushTickReport> {
-  return handlePushTick(doc, push, event, { deadline: tickDeadline(ctx, Date.now()) });
+  return handlePushTick(doc, push, event, { deadline: tickDeadline(ctx, Date.now()), busy });
 }

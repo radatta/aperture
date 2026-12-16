@@ -409,6 +409,12 @@ export const SETTINGS_PATCH_KEYS = [
   'nudgeNight',
   'nudgeFuelLog',
   'nudgeFuelProtein',
+  'nudgeJournal',
+  'nudgeFlux',
+  'nudgeStartHour',
+  'nudgeEndHour',
+  'nudgeJournalGapHours',
+  'nudgeFluxTarget',
   'coachAiPick',
   'coachPlanMode',
 ] as const satisfies readonly (keyof Settings)[];

@@ -91,6 +91,8 @@ import {
   PLACE_TOKEN_RACE_ERROR,
   slugify,
   REMINDER_SETTINGS_DEFAULTS,
+  HABIT_SETTINGS_DEFAULTS,
+  habitPatchError,
   emptyLiveFields,
   emptySummary,
   endedSitting,
@@ -725,6 +727,7 @@ export class BackendClient implements ApiClient {
       leetcodePremium: true,
       coachPlanMode: 'auto',
       ...REMINDER_SETTINGS_DEFAULTS,
+      ...HABIT_SETTINGS_DEFAULTS,
     };
     const row = await this.repo.getSettingsRow(opts);
     // Backfill defaults over an existing row: fields added later (the calendar set) read as their
@@ -3440,6 +3443,8 @@ export class BackendClient implements ApiClient {
     if (patch.coachPlanMode !== undefined && !COACH_PLAN_MODES.includes(patch.coachPlanMode))
       throw new Error(COACH_PLAN_MODE_ERROR);
     const current = await this.ensureSettings({ consistent: true });
+    const habitErr = habitPatchError(current, patch);
+    if (habitErr) throw new Error(habitErr);
     const now = this.now();
     // A kind switched back on pings from now on: nothing that fell due while it was off (reminders.md → §3).
     const switchedOn = REMINDER_KEYS.filter(

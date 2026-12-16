@@ -19,6 +19,7 @@ import {
   normalizeSittingEvents,
   PREP_TARGET_DEFAULT,
   REMINDER_SETTINGS_DEFAULTS,
+  HABIT_SETTINGS_DEFAULTS,
   rollRepFields,
   sittingRepTitle,
   syncWindow,
@@ -105,6 +106,7 @@ export function seedStore(store: Store, nowMs: number, ulid: () => string): void
     leetcodePremium: true,
     coachPlanMode: 'auto',
     ...REMINDER_SETTINGS_DEFAULTS,
+    ...HABIT_SETTINGS_DEFAULTS,
   };
 
   const estimates = [30, 45, 60, 90];

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { dayKeyInZone, USER_TIME_ZONE, userDueEpoch } from './dates';
 import {
   catchUpPayload,
+  isNudge,
   PUSH_BODY_MAX,
   PUSH_ENDPOINT_ERROR,
   PUSH_ENDPOINT_MAX,
@@ -214,6 +215,32 @@ describe('ritual nudges', () => {
       navigate: 'https://app.example/',
       tag: 'ritualNight',
     });
+  });
+
+  it('a habit nudge opens Log’s capture box or Flux, tagged by its kind, as its own notification', () => {
+    const log = cand({ kind: 'habitJournal', taskId: null, title: 'Log', body: '0 entries today' });
+    const flux = cand({ kind: 'habitFlux', taskId: null, title: 'Flux', body: '1 of 2 today' });
+    expect(reminderTag([log])).toBe('habitJournal');
+    expect(reminderPayload([log], 'https://app.example').notification).toMatchObject({
+      title: 'Log',
+      body: '0 entries today',
+      navigate: 'https://app.example/log?capture=log',
+      tag: 'habitJournal',
+    });
+    expect(reminderPayload([flux], 'https://app.example').notification).toMatchObject({
+      title: 'Flux',
+      body: '1 of 2 today',
+      navigate: 'https://app.example/flux',
+    });
+    expect(isNudge('habitJournal') && isNudge('habitFlux') && isNudge('ritualMorning')).toBe(true);
+    expect(isNudge('timed') || isNudge('test')).toBe(false);
+  });
+
+  it('a habit nudge follows its own toggle, absent reading as on', () => {
+    expect(reminderEnabled('habitJournal', {})).toBe(true);
+    expect(reminderEnabled('habitJournal', { nudgeJournal: false })).toBe(false);
+    expect(reminderEnabled('habitFlux', { nudgeJournal: false })).toBe(true);
+    expect(reminderEnabled('habitFlux', { nudgeFlux: false })).toBe(false);
   });
 
   it('a retry keeps its first tag', () => {

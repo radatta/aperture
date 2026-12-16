@@ -13,12 +13,7 @@ import {
   USER_TIME_ZONE,
   userDueEpoch,
 } from '@aperture/shared';
-import type {
-  ReminderCandidate,
-  ReminderKind,
-  ReminderSettingKey,
-  Settings,
-} from '@aperture/shared';
+import type { ReminderCandidate, ReminderKind, Settings } from '@aperture/shared';
 import { ConditionFailedError } from '../ddb/DocClient';
 import type { DocClient } from '../ddb/DocClient';
 import { CAS_ATTEMPTS, Repo } from '../ddb/repo';
@@ -30,6 +25,8 @@ import type { PushGateway, PushReadiness } from './gateway';
 import { Deliverer, guardMessage, MISS_KEEP_MS, missable, plannable } from './deliver';
 import { ritualSource } from './rituals';
 import { fuelNudgeSource } from './fuelNudges';
+import { habitSource, noBusy } from './habits';
+import type { BusyReader } from './habits';
 
 // One poller tick (reminders.md → D2–D4, D10): every minute, for each user in the push registry, find what
 // fires in the last REMINDER_WINDOW_MS, drop what already went, and send the rest as ONE notification
@@ -60,7 +57,8 @@ const STAGE_ERROR: Record<Exclude<PushReadiness, 'ok'>, { message: string; event
   'no-app-url': { message: PUSH_NO_APP_URL_ERROR, event: 'push_no_app_url' },
 };
 
-type ReminderSettings = Partial<Pick<Settings, ReminderSettingKey>>;
+// The settings row as read, its reminder toggles defaulted (a habit source defaults its own numbers).
+type ReminderSettings = Partial<Settings>;
 
 // A candidate as a source found it: the shared shape, plus its dedup key (the task id, `test-<id>`,
 // `ritual-morning`) and, for a Send-test row, the row to drop once handled.
@@ -82,6 +80,9 @@ export interface SourceContext {
   sent(fireAt: number, key: string): boolean; // its dedup row was there when the tick began
   // The earliest fire time a kind may still ping for: the user's reminders on, and that kind's toggle on.
   notBefore(kind: Exclude<ReminderKind, 'test'>): number;
+  own: PushRows; // the tick's one read of the user's poller rows (the habit source's state and sends)
+  busy: BusyReader; // calendar busy, for a habit nudge's hold
+  past(): boolean; // the tick's deadline has passed
   log(line: string): void;
 }
 // D10: the rituals are one more source (rituals.ts) — no change to dedup, guard, send or health.
@@ -188,6 +189,7 @@ export const DEFAULT_SOURCES: readonly CandidateSource[] = [
   testSource,
   ritualSource,
   fuelNudgeSource,
+  habitSource,
 ];
 
 // One ping per (fire time, key): a task due today (day-only) and planned today fire at the same 09:00 —
@@ -210,6 +212,7 @@ export interface PushTickDeps {
   appUrl: string;
   deadline?: number; // epoch ms: start no user and no send past it
   log?: (line: string) => void;
+  busy?: BusyReader; // calendar busy for the habit nudges' hold; none reads as free
 }
 
 export interface PushTickReport {
@@ -289,7 +292,21 @@ export async function runPushTick(
     const sent = (fireAt: number, key: string) => went.has(`${fireAt}#${key}`);
     const find = async (from: number, to: number, catchUp: boolean) => {
       const rows = await repo.remindRowsInWindow(from, to);
-      const ctx = { repo, rows, settings, now, from, to, catchUp, notBefore, sent, log };
+      const ctx: SourceContext = {
+        repo,
+        rows,
+        settings,
+        now,
+        from,
+        to,
+        catchUp,
+        notBefore,
+        sent,
+        own,
+        busy: deps.busy ?? noBusy,
+        past,
+        log,
+      };
       return dueWins((await Promise.all(sources.map((s) => s(ctx)))).flat());
     };
     const found = await find(now - REMINDER_WINDOW_MS, now, false);
