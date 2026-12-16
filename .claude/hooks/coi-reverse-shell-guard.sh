@@ -31,13 +31,18 @@
 # See docs/ops/COI-SANDBOX.md → "Container killed — the CRITICAL path is a different
 # animal", and docs/ops/COI-INCIDENTS.md → Incidents F and H.
 
-set -euo pipefail
+# A guard (README.md → Guard errors): anything that stops it before a decision ends in exit 2, which blocks the call.
+# Container-only: it passes off a COI host (README.md → Hosts), and an empty or failing hostname is an error, not
+# "off the container". bash 4+: off the container it stops before the `${v,,}` a bash 3.2 can't parse at run time.
+GUARD_OK=0
+trap '[ "$GUARD_OK" = 1 ] || { echo "guard-error: coi-reverse-shell-guard could not decide, so this call is blocked. Do not retry; see .claude/hooks/README.md → Guard errors." >&2 || :; exit 2; }' EXIT
+trap 'echo "guard-error: coi-reverse-shell-guard got a signal" >&2 || :; exit 2' TERM INT HUP
+pass() { GUARD_OK=1; exit 0; }
 
-# Only meaningful inside a COI container. No-op on the Mac or in the Lima VM.
-case "$(hostname)" in
-  coi-*) ;;
-  *) exit 0 ;;
-esac
+set -euo pipefail
+HOST=$(hostname)
+[ -n "$HOST" ] || exit 2
+case "$HOST" in coi-*) ;; *) pass ;; esac
 
 INPUT=$(cat)
 # jq's argv here is only the filter — no flagged substrings.
@@ -120,4 +125,4 @@ $SAFE"
 esac
 
 # Everything else passes through silently.
-exit 0
+pass

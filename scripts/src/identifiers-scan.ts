@@ -1,7 +1,7 @@
 // The identifier check on what's about to leave the container (docs/ops/IDENTIFIERS.md). As a CLI it is the commit
 // hook's (.claude/hooks/precommit-guard.sh): stdin is a unified diff (`-U0`, a/ b/ prefixes, core.quotePath=false),
 // HOOK_CMD the commit command, whose -m messages are checked too. Prints one `<where>:<line> <kind>` per hit — never
-// the identifier itself — and exits 1 on any, 0 when clean, 2 when the scan itself failed (the hook fails open).
+// the identifier itself — and exits 1 on any, 0 when clean, 2 when the scan itself failed (the hook denies).
 // Only added lines and new paths count, so a commit that removes an identifier passes. `pnpm bot push` runs
 // scanRange over every commit it's about to publish. Plain node, node: imports only.
 import { realpathSync, readFileSync } from 'node:fs';

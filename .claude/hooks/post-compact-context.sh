@@ -43,7 +43,7 @@ echo
 # Remote refs are only as fresh as the last fetch. Inside the COI container there may be no network
 # and no credentials, so this is strictly best-effort — but when it works it's the difference between
 # reading live state and reading whatever the Mac last pulled.
-if timeout 15 git fetch --quiet origin 2>/dev/null; then
+if hook_timeout 15 git fetch --quiet origin 2>/dev/null; then
   echo "## vs origin (fetched just now)"
   if [ -n "$BRANCH" ] && git rev-parse --verify --quiet "origin/$BRANCH" >/dev/null 2>&1; then
     echo "ahead $(git rev-list --count "origin/$BRANCH..HEAD" 2>/dev/null), behind $(git rev-list --count "HEAD..origin/$BRANCH" 2>/dev/null)"
@@ -60,14 +60,14 @@ fi
 echo
 
 if command -v gh >/dev/null 2>&1; then
-  PRS=$(timeout 20 gh pr list --state open --limit 5 \
+  PRS=$(hook_timeout 20 gh pr list --state open --limit 5 \
     --json number,headRefName,mergeStateStatus \
     --template '{{range .}}#{{.number}} {{.headRefName}} — {{.mergeStateStatus}}{{"\n"}}{{end}}' 2>/dev/null)
   echo "## Open PRs"
   echo "${PRS:-(none, or unavailable)}"
   echo
 
-  RUNS=$(timeout 20 gh run list --limit 3 \
+  RUNS=$(hook_timeout 20 gh run list --limit 3 \
     --json headBranch,headSha,conclusion,createdAt \
     --template '{{range .}}{{.createdAt | printf "%.16s"}} {{.headBranch}} {{.headSha | printf "%.8s"}} {{.conclusion}}{{"\n"}}{{end}}' 2>/dev/null)
   echo "## Recent CI runs"
@@ -78,11 +78,18 @@ fi
 # The handoff precompact-handoff.sh wrote for THIS compaction — its log's last line for this session names
 # the file and was written in the last 10 min — is injected: it was written for exactly this moment.
 # Otherwise the newest handoff for this branch is surfaced by path only; reading it is a decision for the
-# session, and dumping a stale file into a just-compacted context defeats compaction.
+# session, and dumping a stale file into a just-compacted context defeats compaction. Off the COI container no
+# handoff is written (precompact-handoff.sh is container-only), so there is none of this compaction's to find.
 H=localNotes/handoffs
 SID=$(printf '%s' "$INPUT" | jq -r '.session_id // empty' 2>/dev/null)
 OWN=""
-if [[ "$SID" =~ $SID_RE ]]; then
+CONTAINER=0
+in_container && CONTAINER=1
+if [ "$CONTAINER" = 0 ]; then
+  echo "## Handoff"
+  echo "None was written before this compaction: handoffs are written only in the COI container (.claude/hooks/README.md → Hosts)."
+  echo
+elif [[ "$SID" =~ $SID_RE ]]; then
   SID8=${SID:0:8}
   LAST=$(grep -F -- " sid=$SID8" "$H/precompact.log" 2>/dev/null | tail -1)
   OWN=$(sed -n 's/.* file=\(handoff-[^ ]*\.md\)$/\1/p' <<<"$LAST")

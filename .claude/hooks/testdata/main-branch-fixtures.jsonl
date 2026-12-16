@@ -1,0 +1,14 @@
+{"expect": "deny", "why": "on main (unborn): editing a repo file", "branch": "main", "input": {"file_path": "{REPO}/a.txt", "content": "x"}, "reason": "protected/deploy branch"}
+{"expect": "deny", "why": "on main with a commit", "branch": "main", "head_author": {"name": "{ID_LOGIN}", "email": "{ID_LOGIN}@users.noreply.github.com"}, "input": {"file_path": "{REPO}/a.txt", "content": "x"}, "reason": "protected/deploy branch"}
+{"expect": "deny", "why": "on dev", "branch": "dev", "head_author": {"name": "{ID_LOGIN}", "email": "{ID_LOGIN}@users.noreply.github.com"}, "input": {"file_path": "{REPO}/dir/a.txt", "content": "x"}}
+{"expect": "deny", "why": "on master, the Edit tool", "branch": "master", "head_author": {"name": "{ID_LOGIN}", "email": "{ID_LOGIN}@users.noreply.github.com"}, "tool": "Edit", "input": {"file_path": "{REPO}/a.txt", "old_string": "a", "new_string": "b"}}
+{"expect": "allow", "why": "a feature branch", "head_author": {"name": "{ID_LOGIN}", "email": "{ID_LOGIN}@users.noreply.github.com"}, "input": {"file_path": "{REPO}/a.txt", "content": "x"}}
+{"expect": "allow", "why": "a feature branch named like main", "branch": "main-fix", "head_author": {"name": "{ID_LOGIN}", "email": "{ID_LOGIN}@users.noreply.github.com"}, "input": {"file_path": "{REPO}/a.txt", "content": "x"}}
+{"expect": "allow", "why": "a detached HEAD", "branch": "main", "detach": true, "input": {"file_path": "{REPO}/a.txt", "content": "x"}}
+{"expect": "allow", "why": "on main, a file outside the repo (scratch)", "branch": "main", "head_author": {"name": "{ID_LOGIN}", "email": "{ID_LOGIN}@users.noreply.github.com"}, "input": {"file_path": "/tmp/scratch-note.txt", "content": "x"}}
+{"expect": "allow", "why": "no file_path", "branch": "main", "input": {"content": "x"}}
+{"expect": "guard-error", "why": "a repo whose HEAD git can't read: can't tell the branch", "break_head": true, "input": {"file_path": "{REPO}/a.txt", "content": "x"}}
+{"expect": "deny", "why": "on main, the repo spelled through a symlink", "branch": "main", "input": {"file_path": "{REPO_LINK}/a.txt", "content": "x"}, "reason": "protected/deploy branch"}
+{"expect": "deny", "why": "on main, through a symlink, into dirs that don't exist yet", "branch": "main", "input": {"file_path": "{REPO_LINK}/new/dir/a.txt", "content": "x"}, "reason": "protected/deploy branch"}
+{"expect": "deny", "why": "on main, a `..` after a dir that does not exist, into the repo", "branch": "main", "input": {"file_path": "/nonexistent-zz/..{REPO}/a.txt", "content": "x"}, "reason": "protected/deploy branch"}
+{"expect": "deny", "why": "on main, through a link out of the repo and back with `..`", "branch": "main", "input": {"file_path": "{REPO}/linkout/../a.txt", "content": "x"}, "reason": "protected/deploy branch"}

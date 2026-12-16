@@ -26,11 +26,12 @@ BRIEF=$(
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
   B=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
   printf '\n\n---\n\nGit state at session start:\nbranch: %s\n' "${B:-unknown}"
+  # Each pattern opens with `(`: bash 3.2 (a Mac's /bin/bash) misparses a bare `pat)` inside `$()`.
   case "$B" in
-    main|master|dev)
+    (main|master|dev)
       printf 'On a protected/deploy branch — branch before editing; commits/pushes here are blocked (they would deploy).\n' ;;
-    HEAD|"") : ;;
-    *)
+    (HEAD|"") : ;;
+    (*)
       U=$(git rev-list --count '@{u}..HEAD' 2>/dev/null)
       [ -n "$U" ] && [ "$U" != "0" ] && printf 'unpushed commits: %s (push to back up)\n' "$U"
       ;;
@@ -55,7 +56,13 @@ MAC=$(
   fi
 )
 
-COMBINED="$CONTENT$BRIEF$MAC"
+# --- the host: off the COI container the container-only hooks skip, said once here rather than on every call. ---
+HOSTLINE=""
+if ! in_container; then
+  HOSTLINE=$'\n'"Host: not the COI container — the container-only hooks skip here (coi-reverse-shell-guard, coi-grep-guard, board-heavy-guard, and the pre-compaction handoff); the other guards run and fail closed. See .claude/hooks/README.md → Hosts."$'\n'
+fi
+
+COMBINED="$CONTENT$BRIEF$MAC$HOSTLINE"
 
 jq -n --arg content "$COMBINED" '{
   "hookSpecificOutput": {

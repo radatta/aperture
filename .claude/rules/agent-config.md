@@ -19,8 +19,10 @@ paths:
   other place points at it.
 - **Root stays under 200 lines** (Claude Code's guidance: longer files cost context and adherence).
 - **A guard change isn't done until a fixture proves both its deny and its allow:** run
-  `python3 .claude/hooks/testdata/run-fixtures.py` after touching any hook (`.claude/hooks/README.md` → _Testing_).
-  It isn't in CI, so say in the PR body that it ran.
+  `python3 .claude/hooks/testdata/run-fixtures.py` after touching any hook, and again with `--profile mac` (bash 3.2
+  and the Mac's missing tools, emulated; never a hand-run on the Mac from the shared folder: `.claude/hooks/README.md`
+  → _Testing_). A guard fails closed: a check that can't run denies, never allows (_Guard errors_). The runner isn't
+  in CI, so the PR body gives its counts for both runs.
 - **Kill-shape text goes through Write/Edit only.** A fixture or rule quoting the COI command rule's shapes, or the
   force-push and force-delete words the hooks match, is written with the Write or Edit tool, never echoed in a Bash
   line (CLAUDE.md → _Commands_).

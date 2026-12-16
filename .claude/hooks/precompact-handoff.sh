@@ -21,8 +21,12 @@ cd "$(git rev-parse --show-toplevel)" || exit 0  # handoffs live at the repo roo
 DIR=localNotes/handoffs
 LOG="$DIR/precompact.log"
 mkdir -p "$DIR" || exit 0
-log() { printf '%s %s\n' "$(date -Is)" "$*" >> "$LOG"; }
+log() { printf '%s %s\n' "$(date -Iseconds)" "$*" >> "$LOG"; }
 skip() { log "skip reason=$1${2:+ $2}"; exit 0; }
+
+# Container-only (.claude/hooks/README.md → Hosts): the fork leans on flock, GNU timeout and find -printf, none of which
+# a Mac has. Off the container it logs one skip and prints nothing — no lane block (lanes live in the container).
+in_container || skip not-container
 
 # The fork inherits this env var, so if the fork itself compacts it never forks again.
 [ -n "${APERTURE_HANDOFF_FORK:-}" ] && skip fork

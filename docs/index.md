@@ -86,6 +86,6 @@ Docs are grouped: **product/** (what & why + rules), **arch/** (how it's built),
 - **[tools/mailroom/README.md](../tools/mailroom/README.md)** — the Mac mailroom agent's install and jobs ([ops/MAILROOM.md](ops/MAILROOM.md)).
 - **[tools/macstats/README.md](../tools/macstats/README.md)** — the tower's Mac stats agent ([ops/TOWER.md](ops/TOWER.md)).
 - **[tools/raycast/README.md](../tools/raycast/README.md)** — the Raycast quick-add hotkey ([areas/mcp](areas/mcp/index.md)).
-- **[.claude/hooks/README.md](../.claude/hooks/README.md)** — read before adding a Claude Code hook.
+- **[.claude/hooks/README.md](../.claude/hooks/README.md)** — read before adding a Claude Code hook; the guards fail closed (_Guard errors_), what runs on the Mac (_Hosts_), and the fixture runs on both hosts (_Testing_).
 - **[.claude/rules/](../.claude/rules/)** — path-scoped agent rules, loaded when a matching file is read or edited: `lambdas/`; the bot, mailroom, lane, board and claude-edit CLIs and the root `package.json`; `CLAUDE.md` + `.claude/` themselves.
 - **[.claude/skills/research-panel/](../.claude/skills/research-panel/SKILL.md)** — `/research-panel <question>`: a scout, N parallel web researchers and an opus synthesizer write one report (documented / anecdotal / unknown, with sources) to `localNotes/research/<slug>.md`; user-invoked only.

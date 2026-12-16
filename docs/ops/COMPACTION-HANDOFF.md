@@ -3,7 +3,9 @@
 Every compaction writes a handoff first. A `PreCompact` hook forks the session and runs the `handoff`
 skill in the fork; the file lands in `localNotes/handoffs/` and the post-compact hook injects it into
 the compacted context. Compaction is lossy and occasionally generative (the skill's _Why this exists_);
-the handoff keeps the decisions, dead ends and open questions the summary drops.
+the handoff keeps the decisions, dead ends and open questions the summary drops. **Container-only:** on the Mac the
+hook logs `skip reason=not-container` and writes nothing (it needs `flock`, GNU `timeout` and `find -printf`), and
+the post-compact hook says so (`.claude/hooks/README.md` → _Hosts_).
 
 1. **Compaction starts** (manual `/compact`, idle, or context full). `PreCompact` runs
    `precompact-handoff.sh`, which runs `claude -p --resume <sid> --fork-session "/handoff session=<sid> …"`.
@@ -93,7 +95,7 @@ stop); `localNotes/handoffs/.fork-<sid8>-<ts>.err` is kept when the fork wrote t
 result and either exited non-zero or marked it `is_error` — stderr first, then the result JSON; a silent
 timeout leaves nothing (pruned once more than 7 whole days old). The post-compact hook injects a handoff only when the log's last line for the
 session names it and is under 10 min old;
-otherwise it surfaces the newest handoff for the branch by path. Skips log `skip reason=` (`fork`,
+otherwise it surfaces the newest handoff for the branch by path. Skips log `skip reason=` (`not-container`, `fork`,
 `bad-session-id`, `no-transcript`, `no-claude`, `locked`). Detached HEAD still gets one, named `detached`.
 
 ## Lane block
