@@ -296,7 +296,8 @@ export function fuelContract(h: FuelHarness) {
     h.at(DAY);
     const api = h.api();
     await api.setNutritionProfile({ allergens: [FX_ALLERGEN] });
-    const { allergens: _, ...untagged } = BAR!;
+    const untagged = { ...BAR! };
+    delete untagged.allergens;
     const made = await api.upsertFood(untagged);
     expect(made.food.allergens).toBeNull();
     expect(made.warnings.map((w) => w.kind)).toEqual(['allergens_unpublished']);
