@@ -57,7 +57,12 @@ const ITEM: JsonSchema = {
     eatenAt: { type: 'number', description: 'epoch ms, when known' },
     meal: { type: 'string', enum: [...FUEL_MEALS] },
     note: { type: 'string' },
-    allergens: { type: 'array', items: { type: 'string' } },
+    allergens: {
+      type: 'array',
+      items: { type: 'string' },
+      description:
+        'tags of an item with no foodId. Leave out when unknown; [] only when the source says there are none',
+    },
   },
   additionalProperties: false,
 };
@@ -398,7 +403,7 @@ export const FUEL_TOOLS: Tool[] = [
     name: 'upsert_food',
     description: [
       'Adds a food to the library, or updates one (by id, or the same name + brand). Numbers are per the basis.',
-      "A combo lists library components (one level deep); its numbers are summed on read. Use the source's published numbers when there are any and say which source. A combo's allergens come from its components.",
+      "A combo lists library components (one level deep); its numbers are summed on read. Use the source's published numbers when there are any and say which source. A combo's allergens come from its components; send only tags they lack.",
       'Allergen matches with the profile come back as warnings.',
       'Writes to their food library. Call it for what they asked to add or fix.',
       RULES,

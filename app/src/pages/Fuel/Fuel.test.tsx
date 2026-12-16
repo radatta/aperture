@@ -120,6 +120,7 @@ describe('Fuel page — quick add (T32)', () => {
     await user.type(field, 'mystery stew');
     await user.click(within(addForm()).getByRole('button', { name: 'Check' }));
     await screen.findByText(/“mystery stew” — not in your library/);
+    expect(screen.getByText('Type the numbers for what you ate.')).toBeTruthy();
     await user.click(within(addForm()).getByRole('button', { name: 'Log' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/isn’t in your library/);
     expect((field as HTMLInputElement).value).toBe('mystery stew');
@@ -164,7 +165,7 @@ describe('Fuel page — quick add (T32)', () => {
     await user.type(screen.getByLabelText('Quick add'), 'half a mystery burrito');
     await user.click(within(addForm()).getByRole('button', { name: 'Check' }));
     const row = (await screen.findByText(/not in your library/)).closest('li')!;
-    expect(row.textContent).toMatch(/mystery burrito.*· half/);
+    expect(row.textContent).toMatch(/“mystery burrito” · half — not in your library/);
     expect(row.textContent).toMatch(/what you ate/);
   });
 });

@@ -128,7 +128,9 @@ function libraryRow(r: Record<string, unknown>, i: number, out: ParsedFuelImport
   }
   const allergens = Array.isArray(r.allergens)
     ? (r.allergens as unknown[]).filter((a): a is string => typeof a === 'string' && !!foldTag(a))
-    : null;
+    : r.allergens === undefined
+      ? undefined // not in the file: a new food reads not published, a known one keeps its tags
+      : null;
   for (const a of allergens ?? []) if (!out.tags.includes(foldTag(a))) out.tags.push(foldTag(a));
   const src = str(r.source);
   out.foods.push({

@@ -103,7 +103,7 @@ export function QuickAdd({
     if (!fresh) return check();
     if (unresolved.length > 0)
       return setError(
-        `${unresolved.map((it) => `“${it.name}”`).join(', ')} ${unresolved.length === 1 ? 'isn’t' : 'aren’t'} in your library — add its numbers.`,
+        `${unresolved.map((it) => `“${it.name}”`).join(', ')} ${unresolved.length === 1 ? 'isn’t' : 'aren’t'} in your library — add ${unresolved.length === 1 ? 'its' : 'their'} numbers.`,
       );
     setError(null);
     log.mutate(
@@ -221,7 +221,7 @@ function ParsedRow({
     );
   return (
     <li className="flex flex-col gap-2 rounded-xl border border-dashed border-line-strong p-2">
-      <Text size="sm">
+      <Text size="sm" className="[overflow-wrap:anywhere]">
         <span className="mr-1 inline-block align-[-2px] text-gold">
           <WarningIcon size={13} />
         </span>

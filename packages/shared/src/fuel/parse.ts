@@ -3,7 +3,8 @@
 // (A model-backed fallback for unknown or low items in the in-app quick add could sit behind this later.)
 import type { Food, FoodUnit, FuelConfidence, ParsedFoodItem, ParseFoodResult } from './types';
 import { FUEL_LIMITS } from './types';
-import { allergenFacts, allergenWarnings, normText, scaleFood, wordsOf } from './foods';
+import type { AllergenFacts } from './foods';
+import { allergenWarnings, normText, scaleFood, wordsOf } from './foods';
 import { UNIT_PATTERN, toMetric } from './units';
 
 const NUM_WORDS: Record<string, number> = {
@@ -234,6 +235,7 @@ export function amountWords(part: string, name: string): string {
   return rest
     .replace(/\b(?:my\s+)?usual\b/gi, ' ')
     .replace(/\s+(?:of|the)\s*$/i, '')
+    .replace(/(^|\s)an?\s*$/i, '') // "half a" → "half"; an article alone names no amount
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -242,12 +244,16 @@ export function parseFoodText(
   text: string,
   foods: readonly Food[],
   profileAllergens: readonly string[] = [],
+  // The engine passes the stored rows' facts: a combo filled in on read may have lost its known tags.
+  factsOf: (f: Food) => AllergenFacts = (f) => ({
+    tags: f.allergens ?? [],
+    unpublished: f.allergens === null,
+  }),
 ): ParseFoodResult {
   if (text.length > FUEL_LIMITS.parseText)
     throw new Error(`Text over ${FUEL_LIMITS.parseText} characters`);
   const items: ParsedFoodItem[] = [];
   const warnings: ParseFoodResult['warnings'] = [];
-  const byId = new Map(foods.map((f) => [f.id, f]));
   // The parsed name, or (as the item loop falls back) the whole piece less a leading article, so a name that
   // opens with a fraction word ("half and half") still rejoins.
   const isName = (piece: string) =>
@@ -318,8 +324,7 @@ export function parseFoodText(
       assumptions,
       allergens: m.food.allergens,
     });
-    const facts = allergenFacts(m.food, byId);
-    warnings.push(...allergenWarnings(m.food.name, facts, profileAllergens, m.food.id));
+    warnings.push(...allergenWarnings(m.food.name, factsOf(m.food), profileAllergens, m.food.id));
   }
   return { items, warnings };
 }

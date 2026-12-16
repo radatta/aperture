@@ -79,9 +79,12 @@ describe('Settings › Fuel: targets', () => {
     await screen.findByText(
       /Today: 2,000 cal · 150 g protein · 60 g fat · 200 g carbs · 8,000 steps/,
     );
-    // The dot holds to the number before it, so a wrapped line never starts with one.
+    // Only the space after a dot can break: no line starts with a dot or splits a number from its word.
     expect(screen.getByText(/^Today:/).textContent).toBe(
-      'Today: 2,000 cal\u00a0· 150 g protein\u00a0· 60 g fat\u00a0· 200 g carbs\u00a0· 8,000 steps',
+      'Today: 2,000_cal_· 150_g_protein_· 60_g_fat_· 200_g_carbs_· 8,000_steps'.replaceAll(
+        '_',
+        '\u00a0',
+      ),
     );
     expect(screen.getByLabelText<HTMLInputElement>('Cal').value).toBe('');
     expect(
@@ -94,7 +97,7 @@ describe('Settings › Fuel: targets', () => {
     await user.click(screen.getByRole('button', { name: 'Save targets' }));
     await waitFor(() =>
       expect(screen.getByText(/2099-01-01/).closest('li')!.textContent).toMatch(
-        /2,000 cal\s· 160 g protein\s· 60 g fat/,
+        /2,000\scal\s· 160\sg\sprotein\s· 60\sg\sfat/,
       ),
     );
     const { versions } = await api.getNutritionTargets();

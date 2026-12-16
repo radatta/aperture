@@ -114,7 +114,8 @@ Deterministic, shared (`parse.ts`), and writes nothing. The in-app quick add cal
 - A mass against a volume serving (or the reverse) scales 1:1, is marked low, and says so in `assumptions`.
 - The quick add shows the assumption on a low item, and a "Did you mean" select when it has several
   candidates; picking another with no amount words takes that food's own default. An unknown food blocks with an inline error, keeps the
-  text and offers macro fields.
+  text and offers macro fields: the numbers typed there are for what was eaten, so a share in the text ("half a …")
+  stays in the amount words and scales nothing.
 
 ## 5. MCP
 

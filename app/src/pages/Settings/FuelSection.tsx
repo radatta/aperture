@@ -54,7 +54,7 @@ export function FuelSection() {
 
 // --- Targets ----------------------------------------------------------------
 
-// The space before each dot never breaks, so a wrapped line can't start with one.
+// A line wraps only after a dot: never before one, and never inside "150 g protein".
 const targetLine = (t: NutritionTargets) =>
   [
     `${n(t.cal)} cal`,
@@ -62,7 +62,9 @@ const targetLine = (t: NutritionTargets) =>
     `${n(t.fatG)} g fat`,
     `${n(t.carbsG)} g carbs`,
     ...(t.steps != null ? [`${n(t.steps)} steps`] : []),
-  ].join('\u00a0· ');
+  ]
+    .map((part) => part.replaceAll(' ', '\u00a0'))
+    .join('\u00a0· ');
 
 const TARGET_FIELDS = [
   ['cal', 'Cal'],

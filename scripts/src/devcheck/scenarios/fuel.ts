@@ -208,7 +208,7 @@ export const fuel: Scenario = {
       id: 'ui-settings',
       entry: 'ui',
       kind: 'nominal',
-      what: 'Settings: both nudge toggles survive a reload, a targets version adds and removes with the Fuel header following its calories, the allergen tags save, a health token mints and revokes, a pasted library imports once',
+      what: 'Settings: both nudge toggles survive a reload, a targets version adds and removes with the Fuel header following its calories, its line breaks only after a dot, the allergen tags save, a health token mints and revokes, a pasted library imports once',
     },
   ],
   steps: [
@@ -373,7 +373,12 @@ export const fuel: Scenario = {
           })),
         });
         both('upsert_food', combo.warnings);
-        both('parse_food', (await ctx.mcp.reads.parseFood(foodName(ctx, 'box'))).warnings);
+        // A read may trail the save by a moment on dev.
+        const parsed = await poll(
+          () => ctx.mcp.reads.parseFood(foodName(ctx, 'box')),
+          (p) => p.items[0]?.foodId === combo.food.id,
+        );
+        both('parse_food', parsed.warnings);
         const r = await ctx.mcp.writes.logFood({
           day: made.past,
           items: [{ foodId: combo.food.id }],
@@ -756,6 +761,10 @@ export const fuel: Scenario = {
           'the day went up by what was typed',
           [before.totals, after.totals],
         );
+        // Off the day again: the next step needs today under the partial line.
+        await ctx.api.writes.deleteFoodEntry(`fuel-entry:${made.today}:${e!.id}`);
+        await ctx.page.reload();
+        await ctx.page.getByRole('region', { name: 'Day totals' }).waitFor();
       },
     },
     {
@@ -770,6 +779,8 @@ export const fuel: Scenario = {
         // A day under the partial line starts checked (automatic): the first click sets it false, so set
         // false, wait for the box to follow, then true — both of the user's settings go through the page.
         const box = ctx.page.getByRole('checkbox', { name: /Partial day/ });
+        const start = await apiDay(ctx, made.today);
+        expect(start.partial.auto, 'today starts under the partial line', start.totals);
         if (await box.isChecked()) {
           await box.click();
           const off = await poll(
@@ -979,6 +990,12 @@ export const fuel: Scenario = {
           !!mine && ctx.createdIds().includes(fuelTargetsId(mine.id)) && added.live?.id === mine.id,
           'the new version is live and recorded',
           added,
+        );
+        const line = (await section.getByText(/^Today:/).textContent()) ?? '';
+        expect(
+          line.includes('2,345\u00a0cal\u00a0· ') && !line.includes(' ·'),
+          'the target line can break only after a dot',
+          line,
         );
         const header = settingsHeader(ctx.page, 'fuel');
         await header.filter({ hasText: /2,345 cal$/ }).waitFor();

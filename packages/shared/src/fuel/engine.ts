@@ -18,6 +18,7 @@ import {
 import {
   allergenFacts,
   allergenWarnings,
+  MACRO_WORDS,
   checkDay,
   checkEatenAt,
   checkEnum,
@@ -30,10 +31,12 @@ import {
   foodKey,
   listUsualFoods,
   normText,
+  resolveFood,
   resolveFoods,
   scaleFood,
   searchFoodList,
 } from './foods';
+import type { AllergenFacts } from './foods';
 import { matchFood, parseFoodText } from './parse';
 import { BodyEngine, liveBody } from './bodyEngine';
 import type { BodyRows, BodyStore } from './bodyEngine';
@@ -168,10 +171,11 @@ export const FOOD_INPUT_KEYS = [
   'components',
 ] as const satisfies readonly (keyof FoodInput)[];
 
-// A stored food back as the input that would write it (the Settings editor, a re-save).
+// A food back as the input that would write it (the Settings editor, a re-save). A combo's allergens are read from
+// its components, so they are left out: sent back, they would stick as its own.
 export function foodInputOf(f: Food): FoodInput & { id: string } {
   const out: Record<string, unknown> = { id: f.id };
-  for (const k of FOOD_INPUT_KEYS) out[k] = f[k];
+  for (const k of FOOD_INPUT_KEYS) if (k !== 'allergens' || !f.components?.length) out[k] = f[k];
   return out as unknown as FoodInput & { id: string };
 }
 
@@ -294,12 +298,22 @@ export class FuelEngine {
     return entryDay(this.ctx.now(), this.ctx.timeZone, await this.ctx.dayStartHour());
   }
 
-  private async libraryAndProfile(): Promise<{ foods: Food[]; profile: NutritionProfile }> {
+  // Combos filled in, and each food's allergen facts from its stored row.
+  private async libraryAndProfile(): Promise<{
+    foods: Food[];
+    factsOf: (f: Food) => AllergenFacts;
+    profile: NutritionProfile;
+  }> {
     const [foods, profile] = await Promise.all([
       this.store.foods(this.strong),
       this.store.profile(this.strong),
     ]);
-    return { foods: resolveFoods(live(foods)), profile: profile ?? EMPTY_PROFILE };
+    const stored = new Map(live(foods).map((f) => [f.id, f]));
+    return {
+      foods: resolveFoods([...stored.values()]),
+      factsOf: (f) => allergenFacts(stored.get(f.id) ?? f, stored),
+      profile: profile ?? EMPTY_PROFILE,
+    };
   }
 
   // --- reads ---------------------------------------------------------------
@@ -390,8 +404,8 @@ export class FuelEngine {
 
   async parseFood(text: string): Promise<ParseFoodResult> {
     if (typeof text !== 'string' || !text.trim()) throw new Error('Nothing to parse');
-    const { foods, profile } = await this.libraryAndProfile();
-    return parseFoodText(text, foods, profile.allergens);
+    const { foods, factsOf, profile } = await this.libraryAndProfile();
+    return parseFoodText(text, foods, profile.allergens, factsOf);
   }
 
   async getNutritionTargets(
@@ -475,7 +489,7 @@ export class FuelEngine {
       input.day ?? (first != null ? entryDay(first, this.ctx.timeZone, dsh) : await this.today());
     checkDay(day);
     const loggedBy = input.loggedBy ?? 'app';
-    const { foods, profile } = await this.libraryAndProfile();
+    const { foods, factsOf, profile } = await this.libraryAndProfile();
     const byId = new Map(foods.map((f) => [f.id, f]));
     const rows = await this.store.dayRows(day, this.strong);
     const existing = live(rows.entries);
@@ -527,12 +541,12 @@ export class FuelEngine {
         for (const k of ['cal', 'proteinG', 'fatG', 'carbsG'] as const)
           if (!(macros[k] <= FUEL_LIMITS.macroMax))
             throw new Error(
-              `${food.name}: ${k} at that amount is over ${FUEL_LIMITS.macroMax}; check the amount`,
+              `${food.name}: ${MACRO_WORDS[k]} at that amount is over ${FUEL_LIMITS.macroMax}; check the amount`,
             );
       }
       const name = ((!matched && it.name?.trim()) || food?.name || '').slice(0, FUEL_LIMITS.name);
       // An item's own tags are the entry's snapshot, but they never hide a match the library food has.
-      const known = food && allergenFacts(food, byId);
+      const known = food && factsOf(food);
       const tags = it.allergens ?? food?.allergens ?? null;
       const facts = {
         tags: [...(it.allergens ?? []), ...(known?.tags ?? [])],
@@ -815,7 +829,7 @@ export class FuelEngine {
           throw new Error(`The library holds at most ${FUEL_LIMITS.foods} foods`);
         const food = newFoodRow(input, { id: this.ctx.newId(), userId: this.ctx.userId, now });
         out = {
-          food,
+          food: resolveFood(food, byId),
           created: true,
           changed: true,
           deletedEarlier: false,
@@ -863,7 +877,7 @@ export class FuelEngine {
           JSON.stringify((next as unknown as Record<string, unknown>)[k]),
       );
       out = {
-        food: next,
+        food: resolveFood(next, byId),
         created: false,
         changed,
         deletedEarlier: false,
@@ -943,11 +957,16 @@ export class FuelEngine {
       if ((input[k] ?? '').length > FUEL_LIMITS.note)
         throw new Error(`${k} over ${FUEL_LIMITS.note} characters`);
     const cur = (await this.store.profile(this.strong)) ?? EMPTY_PROFILE;
+    const next = this.mergeProfile(cur, input);
+    await this.store.putProfile(next);
+    return next;
+  }
+
+  private mergeProfile(cur: NutritionProfile, input: ProfileInput): NutritionProfile {
     const next: NutritionProfile = { ...cur, updatedAt: this.ctx.now() };
     for (const [k, v] of Object.entries(input))
       if (v !== undefined) (next as unknown as Record<string, unknown>)[k] = v;
     next.allergens = [...new Set((next.allergens ?? []).map((a) => a.trim()).filter(Boolean))];
-    await this.store.putProfile(next);
     return next;
   }
 
@@ -993,7 +1012,10 @@ export class FuelEngine {
       stale: false,
     };
     if (chunk.profile) {
-      if (!dry) cache.profile = await this.setNutritionProfile(chunk.profile);
+      // The check warns by the file's tags too, without saving them.
+      cache.profile = dry
+        ? this.mergeProfile(cache.profile, chunk.profile)
+        : await this.setNutritionProfile(chunk.profile);
       res.profile = 'written';
     }
     for (const f of chunk.foods ?? []) {

@@ -41,6 +41,8 @@ describe('parse_food pieces', () => {
   it('amount words keep the amount and drop the name', () => {
     expect(amountWords('lentils 2 cups', 'lentils')).toBe('2 cups');
     expect(amountWords('a cup of beans', 'beans')).toBe('a cup');
+    expect(amountWords('half a burrito', 'burrito')).toBe('half');
+    expect(amountWords('a pear', 'pear')).toBe('');
     expect(amountWords('my usual porridge', 'porridge')).toBe('');
     expect(amountWords('mystery stew', 'mystery stew')).toBe('');
   });

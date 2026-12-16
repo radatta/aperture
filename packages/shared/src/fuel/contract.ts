@@ -306,6 +306,52 @@ export function fuelContract(h: FuelHarness) {
     const tagged = await api.upsertFood({ ...untagged, allergens: [] });
     expect([tagged.food.allergens, tagged.warnings]).toEqual([[], []]);
     expect((await api.upsertFood({ ...untagged, cal: 210 })).food.allergens).toEqual([]);
+    // An update warns from what is stored, and a free item with no tags is not published either.
+    const back = await api.upsertFood({ ...untagged, allergens: null });
+    expect(back.warnings.map((w) => w.kind)).toEqual(['allergens_unpublished']);
+    const again = await api.upsertFood({ ...untagged, cal: 220 });
+    expect(again.warnings.map((w) => w.kind)).toEqual(['allergens_unpublished']);
+    const free = { name: 'Sample loose thing', cal: 50, proteinG: 1, fatG: 1, carbsG: 8 };
+    const item = await api.logFood({ day: DAY, items: [free] });
+    expect(item.warnings.map((w) => w.kind)).toEqual(['allergens_unpublished']);
+  });
+
+  it('fuel: an import check warns by the profile in the file, as the import does', async () => {
+    h.at(DAY);
+    const api = h.api();
+    const name = 'Sample tagged spread';
+    const food = {
+      name,
+      basis: 'per_serving',
+      cal: 90,
+      p: 2,
+      f: 6,
+      c: 7,
+      allergens: [FX_ALLERGEN],
+    };
+    const file = { foods: [food], profile: { allergens: [FX_ALLERGEN] } };
+    const [chunk] = chunkFuelImport(parseFuelImport(JSON.stringify(file)));
+    const dry = await api.importFuel({ ...chunk, dryRun: true });
+    expect(dry.warnings.map((w) => w.kind)).toEqual(['allergen']);
+    expect((await api.getNutritionProfile()).allergens).toEqual([]);
+    const real = await api.importFuel(chunk!);
+    expect(real.warnings.map((w) => w.text)).toEqual(dry.warnings.map((w) => w.text));
+  });
+
+  it('fuel: a library imported again with no allergens column keeps the tags set since', async () => {
+    h.at(DAY);
+    const api = h.api();
+    const row = { name: 'Sample dip', basis: 'per_serving', cal: 90, p: 2, f: 6, c: 7 };
+    const load = async (r: object) => {
+      const p = parseFuelImport(JSON.stringify({ foods: [r] }));
+      for (const c of chunkFuelImport(p)) await api.importFuel(c);
+      return (await api.searchFoods({ query: 'Sample dip' }))[0]!;
+    };
+    const first = await load(row);
+    expect(first.allergens).toBeNull();
+    await api.upsertFood({ ...foodInputOf(first), allergens: [FX_ALLERGEN] });
+    expect((await load({ ...row, cal: 95 })).allergens).toEqual([FX_ALLERGEN]);
+    expect((await load({ ...row, allergens: null })).allergens).toBeNull();
   });
 
   it('fuel: a log item’s own tags never hide its library food’s match', async () => {
@@ -374,6 +420,13 @@ export function fuelContract(h: FuelHarness) {
         tags: null,
       },
       {
+        name: 'Own tag and unknown box',
+        ids: [rice, shake],
+        own: [FX_ALLERGEN],
+        want: ['allergen', 'allergens_unpublished'],
+        tags: null,
+      },
+      {
         name: 'Mixed box',
         ids: [bar, shake],
         own: undefined,
@@ -384,6 +437,15 @@ export function fuelContract(h: FuelHarness) {
     for (const c of cases) {
       const made = await combo(c.name, c.ids, c.own);
       expect([c.name, 'upsert', kinds(made)]).toEqual([c.name, 'upsert', c.want]);
+      expect([c.name, made.food.allergens]).toEqual([c.name, c.tags]);
+      // An update warns the same, and answers the same tags.
+      const upd = await combo(c.name, c.ids);
+      expect([c.name, upd.created, kinds(upd), upd.food.allergens]).toEqual([
+        c.name,
+        false,
+        c.want,
+        c.tags,
+      ]);
       expect([c.name, 'parse', kinds(await api.parseFood(c.name))]).toEqual([
         c.name,
         'parse',
@@ -395,7 +457,29 @@ export function fuelContract(h: FuelHarness) {
       expect([c.name, entry.allergens]).toEqual([c.name, c.tags]);
       const [found] = await api.searchFoods({ query: c.name });
       expect([c.name, found!.allergens]).toEqual([c.name, c.tags]);
+      // Saving back what a read answered leaves the combo's own tags as they were.
+      await api.upsertFood(foodInputOf(found!));
+      const saved = kinds(await api.parseFood(c.name));
+      expect([c.name, 'saved back', saved]).toEqual([c.name, 'saved back', c.want]);
     }
+    // An imported entry named after a food snapshots that food's tags, a combo's filled in.
+    const names = ['Tagged box', 'Mixed box', RICE!.name];
+    const ids = names.map(() => ulid());
+    const macros = { cal: 100, proteinG: 1, fatG: 1, carbsG: 1 };
+    const entries = names.map((name, i) => ({
+      id: ids[i]!,
+      day: DAY,
+      name,
+      seq: 50 + i,
+      ...macros,
+    }));
+    await api.importFuel({ entries });
+    const snap = (await day()).entries.filter((e) => ids.includes(e.id));
+    expect(Object.fromEntries(snap.map((e) => [e.name, e.allergens]))).toEqual({
+      'Tagged box': [FX_ALLERGEN],
+      'Mixed box': null,
+      [RICE!.name]: [],
+    });
     // A component edited later moves every combo that holds it.
     await api.upsertFood({ ...RICE!, allergens: [FX_ALLERGEN] });
     expect(kinds(await api.parseFood('Plain box'))).toEqual(['allergen']);
