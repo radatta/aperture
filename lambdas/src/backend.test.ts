@@ -123,6 +123,30 @@ describe('backend recurrence', () => {
     );
   });
 
+  // A stored rule no write path accepts (a monthly day outside 1–31, a kind this build doesn't know — a newer
+  // build's row after a rollback) is never due, and the day's load still returns with its neighbours spawned.
+  it('getDay skips a stored series with a bad monthly day or an unknown kind; the rest still spawn (recurring D9)', async () => {
+    const doc = new InMemoryDoc();
+    const repo = new Repo(doc, liveWrites(doc), 'local');
+    const backend = new BackendClient(repo, { userId: 'local', now: () => AUG_4_NOON });
+    const base = {
+      categoryId: null,
+      defaultEstimateMin: null,
+      rule: { kind: 'daily' as const },
+      anchorDate: '2026-08-01',
+    };
+    const daily = await backend.upsertSeries({ ...base, title: 'Every day' });
+    for (const [title, rule] of [
+      ['bad day', { kind: 'monthly', day: 99 }],
+      ['unknown kind', { kind: 'yearly' }],
+    ] as const) {
+      const s = await backend.upsertSeries({ ...base, title });
+      await repo.putSeries({ ...s, rule: rule as unknown as typeof s.rule });
+    }
+    await expect(backend.getDay('2026-08-04')).resolves.toBeDefined();
+    expect((await backend.listTasks()).map((t) => t.seriesId)).toEqual([daily.id]);
+  });
+
   // deleteSeries is a tombstone (TECH.md asks every new delete path to prove soft, not hard), and the row
   // then reads as gone to every series write — a stop or edit after it is Not found, as the stub answers.
   it('deleteSeries tombstones the template and later series writes answer Not found', async () => {

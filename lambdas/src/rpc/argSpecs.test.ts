@@ -76,6 +76,8 @@ describe('the RPC argument specs', () => {
         [{ ...series, id: 's', rule: { kind: 'everyN', interval: 2 }, until: null }],
       ],
       ['upsertSeries', [{ ...series, rule: { kind: 'weekly', daysOfWeek: [] } }]],
+      ['upsertSeries', [{ ...series, rule: { kind: 'monthly', day: 1 } }]],
+      ['upsertSeries', [{ ...series, rule: { kind: 'monthly', day: 31 } }]],
       ['stopSession', ['s', 'completed']],
       ['stopSession', ['s', 'completed', { capMin: 5 }]],
       ['listIdeas', []],
@@ -227,7 +229,15 @@ describe('the RPC argument specs', () => {
   it('refuses nested objects that would be stored as sent (F46)', () => {
     const bad: [ApiMethod, unknown[], RegExp][] = [
       ['upsertSeries', [{ ...series, rule: 'weekly' }], /^rule must be an object$/],
-      ['upsertSeries', [{ ...series, rule: { kind: 'monthly' } }], /^rule\.kind must be one of/],
+      ['upsertSeries', [{ ...series, rule: { kind: 'yearly' } }], /^rule\.kind must be one of/],
+      ['upsertSeries', [{ ...series, rule: { kind: 'monthly' } }], /^rule\.day /],
+      ['upsertSeries', [{ ...series, rule: { kind: 'monthly', day: 1.5 } }], /^rule\.day /],
+      ['upsertSeries', [{ ...series, rule: { kind: 'monthly', day: '20' } }], /^rule\.day /],
+      [
+        'upsertSeries',
+        [{ ...series, rule: { kind: 'monthly', day: 20, interval: 2 } }],
+        /Unknown rule field: interval/,
+      ],
       ['upsertSeries', [{ ...series, rule: { kind: 'weekly', daysOfWeek: [7] } }], /0 to 6/],
       [
         'upsertSeries',

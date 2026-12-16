@@ -147,6 +147,8 @@ const rule = oneOf<RecurrenceRule>('rule', 'kind', {
     kind: lit('everyN'),
     interval,
   }),
+  // Shape only: the 1–31 range is the shared seriesCadence's, so every impl refuses it with one message.
+  monthly: obj<{ kind: 'monthly'; day: number }>('rule', { kind: lit('monthly'), day: int }),
 });
 
 // A create/update pair spec'd as one object, every field optional: which ones a create needs is the

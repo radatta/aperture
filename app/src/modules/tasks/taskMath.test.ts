@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { Task, TaskSeries } from '@aperture/shared';
+import type { RecurrenceRule, Task, TaskSeries } from '@aperture/shared';
 import {
   byDueHint,
   plannedDefault,
@@ -154,6 +154,11 @@ describe('ruleSummary', () => {
     expect(ruleSummary({ kind: 'weekdays' })).toBe('Weekdays');
     expect(ruleSummary({ kind: 'weekly', daysOfWeek: [1, 3, 5] })).toBe('Mon, Wed, Fri');
     expect(ruleSummary({ kind: 'everyN', interval: 3 })).toBe('Every 3 days');
+    expect(ruleSummary({ kind: 'monthly', day: 1 })).toBe('Monthly on day 1');
+    expect(ruleSummary({ kind: 'monthly', day: 20 })).toBe('Monthly on day 20');
+    expect(ruleSummary({ kind: 'monthly', day: 31 })).toBe('Monthly on the last day');
+    // a kind a newer build stored reads generically, never blank
+    expect(ruleSummary({ kind: 'yearly' } as unknown as RecurrenceRule)).toBe('Custom');
   });
 });
 
@@ -202,6 +207,22 @@ describe('seriesSummary', () => {
     expect(seriesSummary(series({ until: '2027-03-20' }), '2026-11-04')).toBe(
       'Tue · until Mar 20, 2027',
     );
+  });
+  it('a monthly row names its next day', () => {
+    const monthly = (day: number, over: Partial<TaskSeries> = {}) =>
+      series({ rule: { kind: 'monthly', day }, anchorDate: '2026-12-02', ...over });
+    expect(seriesSummary(monthly(20), '2026-12-02')).toBe('Monthly on day 20 · next Dec 20');
+    expect(seriesSummary(monthly(2), '2026-12-02')).toBe('Monthly on day 2 · next Dec 2');
+    expect(seriesSummary(monthly(1), '2026-12-02')).toBe('Monthly on day 1 · next Jan 1, 2027');
+    expect(seriesSummary(monthly(31, { dueOffsetDays: 0 }), '2027-02-01')).toBe(
+      'Monthly on the last day · next Feb 28 · due same day',
+    );
+    // until before the next day: no next, the until reads as usual
+    expect(seriesSummary(monthly(20, { until: '2026-12-10' }), '2026-12-02')).toBe(
+      'Monthly on day 20 · until Dec 10',
+    );
+    // an older kind never gains a next day
+    expect(seriesSummary(series({}), '2026-12-02')).toBe('Tue');
   });
 });
 

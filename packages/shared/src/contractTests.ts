@@ -13,6 +13,7 @@ import { financeSplitContract } from './financeSplitContract';
 import { FUTURE_DAY_ERROR, TIMED_NO_PLAN_ERROR } from './machines';
 import { PULSE_GRACE_MIN, PULSE_PARENT_ERROR, PULSE_WINDOW_MIN } from './pulse';
 import {
+  SERIES_MONTH_DAY_ERROR,
   SERIES_OFFSET_ERROR,
   SERIES_TIME_ERROR,
   SERIES_TIME_NEEDS_DUE_ERROR,
@@ -1672,6 +1673,43 @@ export function runApiContract(
         SERIES_OFFSET_ERROR,
       );
       expect((await api.listSeries())[0]).toMatchObject({ dueOffsetDays: null });
+    });
+
+    it('series: a monthly series spawns on its day, or the last day of a shorter month', async () => {
+      const s = await api.upsertSeries({
+        title: 'A bill at month end',
+        categoryId: null,
+        defaultEstimateMin: 15,
+        rule: { kind: 'monthly', day: 31 },
+        anchorDate: '2027-01-15',
+        dueOffsetDays: 1,
+      });
+      expect((await api.listSeries()).find((x) => x.id === s.id)?.rule).toEqual({
+        kind: 'monthly',
+        day: 31,
+      });
+      const mine = async () => (await api.listTasks()).filter((t) => t.seriesId === s.id);
+      at('2027-02-27');
+      await api.getDay('2027-02-27');
+      expect(await mine()).toHaveLength(0);
+      at('2027-02-28');
+      await api.getDay('2027-02-28');
+      await api.getDay('2027-02-28');
+      expect(await mine()).toMatchObject([{ seriesDay: '2027-02-28', dueDay: '2027-03-01' }]);
+    });
+
+    it('series: a monthly day outside 1 to 31 is refused before any write', async () => {
+      const input = {
+        title: 'Rent on the 1st',
+        categoryId: null,
+        defaultEstimateMin: null,
+        anchorDate: '2026-08-01',
+      };
+      for (const day of [0, 32])
+        await expect(
+          api.upsertSeries({ ...input, rule: { kind: 'monthly', day } }),
+        ).rejects.toThrow(SERIES_MONTH_DAY_ERROR);
+      expect(await api.listSeries()).toHaveLength(0);
     });
 
     it('series: a due time — offset ≥ 1 spawns planned on its day with the deadline, and plans like untimed (D8)', async () => {
