@@ -6,6 +6,7 @@ import type { LegacyLeetcodeAttempt } from './types';
 import type { Area } from './areas';
 import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_TASK, UPLOAD_URL_TTL_MS } from './attachments';
 import { TASK_NOTES_MAX, TASK_REFLECTION_MAX } from './taskNotes';
+import { HABIT_HOURS_ERROR, HABIT_SETTINGS_DEFAULTS } from './habitNudges';
 import { addDays, dayKeyInZone, USER_TIME_ZONE } from './dates';
 import { fluxWeekStart } from './flux/history';
 import { REP_NO_SPLIT_ERROR } from './split';
@@ -2197,6 +2198,39 @@ export function runApiContract(
         api.updateSettings({ nudgeNight: 'false' } as unknown as SettingsPatch),
       ).rejects.toThrow('nudgeNight must be true or false');
       expect((await api.getSettings()).nudgeNight).toBe(true);
+    });
+
+    it('the habit nudges: both on at 8–21, a 3 h gap and 2 Flux sessions; their numbers checked together', async () => {
+      expect(await api.getSettings()).toMatchObject({
+        nudgeJournal: true,
+        nudgeFlux: true,
+        ...HABIT_SETTINGS_DEFAULTS,
+      });
+      expect(await api.updateSettings({ nudgeFlux: false })).toMatchObject({
+        nudgeFlux: false,
+        nudgeJournal: true,
+      });
+      await expect(
+        api.updateSettings({ nudgeJournal: 'false' } as unknown as SettingsPatch),
+      ).rejects.toThrow('nudgeJournal must be true or false');
+      // Two hours in one patch are checked against each other; alone, against the stored other.
+      const moved = await api.updateSettings({ nudgeStartHour: 22, nudgeEndHour: 24 });
+      expect(moved).toMatchObject({ nudgeStartHour: 22, nudgeEndHour: 24 });
+      await expect(api.updateSettings({ nudgeEndHour: 22 })).rejects.toThrow(HABIT_HOURS_ERROR);
+      for (const [patch, msg] of [
+        [{ nudgeJournalGapHours: 0 }, 'Log gap must be a whole number from 1 to 8'],
+        [{ nudgeJournalGapHours: 2.5 }, 'Log gap must be a whole number from 1 to 8'],
+        [{ nudgeFluxTarget: 7 }, 'Flux target must be a whole number from 1 to 6'],
+        [{ nudgeStartHour: -1 }, 'Nudge start hour must be a whole number from 0 to 23'],
+      ] as const)
+        await expect(api.updateSettings(patch)).rejects.toThrow(msg);
+      // Nothing a refusal touched was written, and an unrelated patch still goes.
+      expect(await api.updateSettings({ dayStartHour: 4 })).toMatchObject({
+        nudgeStartHour: 22,
+        nudgeEndHour: 24,
+        nudgeJournalGapHours: 3,
+        nudgeFluxTarget: 2,
+      });
     });
 
     it('updateStory and updateSettings refuse a key outside their patch type, writing nothing', async () => {

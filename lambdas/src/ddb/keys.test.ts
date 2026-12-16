@@ -189,6 +189,10 @@ describe('the poller’s one range read', () => {
         before,
       );
     }
+    // The habit nudges' state rides in the same read, outside the retry and catch-up prefixes.
+    expect(sk.pushHabit() >= from && sk.pushHabit() <= to).toBe(true);
+    for (const prefix of [sk.pushRetryPrefix(), sk.pushMissPrefix()])
+      expect(sk.pushHabit().startsWith(prefix)).toBe(false);
     const inside = samples.filter((k) => k >= from && k <= to);
     expect(inside.length).toBeGreaterThan(0);
     for (const k of inside) expect(k).toMatch(/^(pq#|psent#|ptest#)/);

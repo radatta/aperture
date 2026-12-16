@@ -1062,7 +1062,7 @@ describe('ApertureAppStack push dispatch (reminders)', () => {
     });
   });
 
-  it('its role gets Get/Put/Query/Delete on the table + GSI1 and the private key only — nothing else', () => {
+  it('its role gets Get/Put/Query/Delete on the table + GSI1, the private key and the Google reads only — nothing else', () => {
     const stmts = statementsOf(dev, poller.props.Role);
     const actions = actionsOf(stmts);
     expect(actions.filter((a) => String(a).startsWith('dynamodb:')).sort()).toEqual([
@@ -1078,9 +1078,18 @@ describe('ApertureAppStack push dispatch (reminders)', () => {
     ]);
     const ssm = stmts.filter((st) => actionsOf([st]).includes('ssm:GetParameter'));
     expect(
-      JSON.stringify(ssm.map((st) => st.Resource)).match(/parameter\/aperture\/[^"]*/g),
-    ).toEqual(['parameter/aperture/dev/push/vapid_private_key']);
-    expect(JSON.stringify(stmts)).not.toMatch(/\*"|index\/\*|s3:|lambda:/);
+      JSON.stringify(ssm.map((st) => st.Resource))
+        .match(/parameter\/aperture\/[^"]*/g)
+        ?.sort(),
+    ).toEqual([
+      'parameter/aperture/dev/google/client_id',
+      'parameter/aperture/dev/google/client_secret',
+      'parameter/aperture/dev/google/tokens/*',
+      'parameter/aperture/dev/push/vapid_private_key',
+    ]);
+    // The one wildcard is the refresh tokens' read; any other `*` resource fails.
+    const TOKENS = 'parameter/aperture/dev/google/tokens/*"';
+    expect(JSON.stringify(stmts).split(TOKENS).join('')).not.toMatch(/\*"|index\/\*|s3:|lambda:/);
   });
 
   it('its role is its own: no managed policy, so it can never re-create its log group outside the stack', () => {

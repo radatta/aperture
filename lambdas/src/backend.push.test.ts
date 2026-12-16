@@ -619,6 +619,19 @@ describe('reminder settings', () => {
       expect((await arm())?.[kind]).toBe(NOW);
     }
   });
+
+  it('the habit toggles are armed the same way, each on its own', async () => {
+    const e = env();
+    const b = e.make();
+    const arm = () => new Repo(e.doc, liveWrites(e.doc), 'u1').getPushArm();
+    await b.updateSettings({ nudgeJournal: false, nudgeFlux: false });
+    await b.updateSettings({ nudgeFlux: true });
+    expect(await arm()).toMatchObject({ nudgeFlux: NOW });
+    expect((await arm())?.nudgeJournal).toBeUndefined();
+    // A number patch arms nothing.
+    await b.updateSettings({ nudgeJournalGapHours: 2 });
+    expect((await arm())?.nudgeJournal).toBeUndefined();
+  });
 });
 
 describe('through handleRpc', () => {

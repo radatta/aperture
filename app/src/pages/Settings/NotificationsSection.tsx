@@ -4,15 +4,29 @@ import {
   FUEL_LOG_SINCE,
   FUEL_NUDGE_TIMES,
   FUEL_PROTEIN_SHORT_G,
+  HABIT_DAILY_CAP,
+  HABIT_HOLD_MAX_MS,
+  HABIT_RANGES,
+  HABIT_SETTING_KEYS,
+  HABIT_SETTINGS_DEFAULTS,
   RITUAL_TIMES,
   fmtClock12,
+  habitSettingsError,
   PUSH_NO_DEVICE_ERROR,
   PUSH_UNCONFIGURED_ERROR,
 } from '@aperture/shared';
-import type { PushDevice, PushStatus, ReminderSettingKey, Settings } from '@aperture/shared';
+import type {
+  HabitSettingKey,
+  HabitSettings,
+  PushDevice,
+  PushStatus,
+  ReminderSettingKey,
+  Settings,
+} from '@aperture/shared';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { LoadError } from '../../components/LoadError';
+import { Select } from '../../components/Select';
 import { Text } from '../../components/Text';
 import { useNow } from '../../lib/useNow';
 import { useSettings, useUpdateSettings } from '../../data/hooks/useSettings';
@@ -82,7 +96,54 @@ const KINDS: { key: ReminderSettingKey; label: string; hint: string }[] = [
     label: `Protein at ${fmtClock12(FUEL_NUDGE_TIMES.fuelProtein)}`,
     hint: `When protein is ${FUEL_PROTEIN_SHORT_G} g or more short of target.`,
   },
+  {
+    key: 'nudgeJournal',
+    label: 'Log after a quiet stretch',
+    hint: 'Within nudge hours, once nothing has been logged for the gap below.',
+  },
+  {
+    key: 'nudgeFlux',
+    label: 'Flux toward a daily target',
+    hint: 'Spread across nudge hours, until today’s sessions reach the target.',
+  },
 ];
+
+// The habit nudges' pace (reminders.md → §2b). Whole-hour choices, so the only refusal left is a window
+// that doesn't start before it ends.
+const hourLabel = (h: number) =>
+  h === 24 ? 'midnight' : fmtClock12(`${String(h).padStart(2, '0')}:00`);
+const range = (key: HabitSettingKey, label: (n: number) => string) => {
+  const [min, max] = HABIT_RANGES[key];
+  return Array.from({ length: max - min + 1 }, (_, i) => ({
+    value: String(min + i),
+    label: label(min + i),
+  }));
+};
+const PACE: { key: HabitSettingKey; label: string; options: { value: string; label: string }[] }[] =
+  [
+    {
+      key: 'nudgeStartHour',
+      label: 'Nudge hours from',
+      options: range('nudgeStartHour', hourLabel),
+    },
+    { key: 'nudgeEndHour', label: 'until', options: range('nudgeEndHour', hourLabel) },
+    {
+      key: 'nudgeJournalGapHours',
+      label: 'Log gap',
+      options: range('nudgeJournalGapHours', (n) => `${n} h`),
+    },
+    {
+      key: 'nudgeFluxTarget',
+      label: 'Flux sessions a day',
+      options: range('nudgeFluxTarget', String),
+    },
+  ];
+const paceOf = (s: Settings): HabitSettings => ({
+  nudgeStartHour: s.nudgeStartHour ?? HABIT_SETTINGS_DEFAULTS.nudgeStartHour,
+  nudgeEndHour: s.nudgeEndHour ?? HABIT_SETTINGS_DEFAULTS.nudgeEndHour,
+  nudgeJournalGapHours: s.nudgeJournalGapHours ?? HABIT_SETTINGS_DEFAULTS.nudgeJournalGapHours,
+  nudgeFluxTarget: s.nudgeFluxTarget ?? HABIT_SETTINGS_DEFAULTS.nudgeFluxTarget,
+});
 
 // Settings › Notifications (docs/areas/tasks/reminders.md): which reminders ping, which devices get them,
 // and whether it's all working — the poller's heartbeat, its last send or error, each device's (D6).
@@ -93,6 +154,7 @@ export function NotificationsSection() {
   return (
     <SettingsSection id="notifications" title="Notifications">
       {settings && <KindToggles settings={settings} />}
+      {settings && <HabitPace settings={settings} />}
       <DevicesCard />
     </SettingsSection>
   );
@@ -130,6 +192,53 @@ function KindToggles({ settings }: { settings: Settings }) {
           <SectionFlag tone="danger" label="Not saved" />
           <Text size="xs" tone="danger">
             Couldn&apos;t save that — try again.
+          </Text>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+// Each choice saves at once; a pair that can't be saved (hours that don't start first) stays on screen
+// with the reason, unsaved, until the other hour fixes it — then both go in one patch.
+function HabitPace({ settings }: { settings: Settings }) {
+  const update = useUpdateSettings();
+  const saved = paceOf(settings);
+  const [draft, setDraft] = useState<HabitSettings>(saved);
+  const invalid = habitSettingsError(draft);
+  function choose(key: HabitSettingKey, value: number) {
+    const next = { ...draft, [key]: value };
+    setDraft(next);
+    if (habitSettingsError(next)) return;
+    const patch: Partial<HabitSettings> = {};
+    for (const k of HABIT_SETTING_KEYS) if (next[k] !== saved[k]) patch[k] = next[k];
+    if (Object.keys(patch).length > 0) update.mutate(patch);
+  }
+  return (
+    <Card className="flex flex-col gap-3">
+      <Text size="sm" tone="muted">
+        Log and Flux nudges:
+      </Text>
+      <div className="flex flex-wrap gap-3">
+        {PACE.map((p) => (
+          <Select
+            key={p.key}
+            label={p.label}
+            value={String(draft[p.key])}
+            disabled={update.isPending}
+            options={p.options}
+            onChange={(e) => choose(p.key, Number(e.target.value))}
+            className="w-32"
+          />
+        ))}
+      </div>
+      <Text size="xs" tone="muted">
+        {`Never more than ${HABIT_DAILY_CAP} of each a day. One due during a calendar event waits for it to end, up to ${HABIT_HOLD_MAX_MS / 60_000} min.`}
+      </Text>
+      {(invalid || update.isError) && (
+        <div role="alert">
+          <Text size="xs" tone="danger" className="break-words">
+            {invalid ? `${invalid} — not saved.` : `Couldn’t save that: ${errText(update.error)}`}
           </Text>
         </div>
       )}

@@ -107,6 +107,82 @@ describe('Settings › Notifications: the toggles', () => {
   });
 });
 
+describe('Settings › Notifications: Log and Flux nudges', () => {
+  const pick = (name: RegExp) => screen.findByRole<HTMLSelectElement>('combobox', { name });
+
+  it('both start on, at 8am until 9pm, a 3 h gap and 2 Flux sessions; each toggle persists', async () => {
+    const api = stub();
+    const user = userEvent.setup();
+    renderWithProviders(<NotificationsSection />, { api });
+    const log = await toggle(/^Log after a quiet stretch$/);
+    const flux = await toggle(/^Flux toward a daily target$/);
+    expect([log.checked, flux.checked]).toEqual([true, true]);
+    expect((await pick(/^Nudge hours from$/)).selectedOptions[0]!.textContent).toBe('8am');
+    expect((await pick(/^until$/)).selectedOptions[0]!.textContent).toBe('9pm');
+    expect((await pick(/^Log gap$/)).value).toBe('3');
+    expect((await pick(/^Flux sessions a day$/)).value).toBe('2');
+    expect(screen.getByText(/Never more than 6 of each a day/)).toBeTruthy();
+    await user.click(flux);
+    await waitFor(async () =>
+      expect(await api.getSettings()).toMatchObject({ nudgeJournal: true, nudgeFlux: false }),
+    );
+  });
+
+  it('a choice saves at once', async () => {
+    const api = stub();
+    const user = userEvent.setup();
+    renderWithProviders(<NotificationsSection />, { api });
+    await user.selectOptions(await pick(/^Log gap$/), '5');
+    await user.selectOptions(await pick(/^Flux sessions a day$/), '4');
+    await waitFor(async () =>
+      expect(await api.getSettings()).toMatchObject({
+        nudgeJournalGapHours: 5,
+        nudgeFluxTarget: 4,
+        nudgeStartHour: 8,
+        nudgeEndHour: 21,
+      }),
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('hours that don’t start first stay on screen, unsaved, with why — the other hour fixes both', async () => {
+    const api = stub();
+    const update = vi.spyOn(api, 'updateSettings');
+    const user = userEvent.setup();
+    renderWithProviders(<NotificationsSection />, { api });
+    const from = await pick(/^Nudge hours from$/);
+    await user.selectOptions(from, '22');
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Nudge hours must start before they end — not saved.',
+    );
+    expect(from.value).toBe('22');
+    expect(update).not.toHaveBeenCalled();
+    expect((await api.getSettings()).nudgeStartHour).toBe(8);
+    await user.selectOptions(await pick(/^until$/), '24');
+    await waitFor(async () =>
+      expect(await api.getSettings()).toMatchObject({ nudgeStartHour: 22, nudgeEndHour: 24 }),
+    );
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledWith({ nudgeStartHour: 22, nudgeEndHour: 24 });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect((await pick(/^until$/)).selectedOptions[0]!.textContent).toBe('midnight');
+  });
+
+  it('a refused save says why and keeps the choice on screen', async () => {
+    const api = stub();
+    vi.spyOn(api, 'updateSettings').mockRejectedValueOnce(new Error('updateSettings failed (503)'));
+    const user = userEvent.setup();
+    renderWithProviders(<NotificationsSection />, { api });
+    const gap = await pick(/^Log gap$/);
+    await user.selectOptions(gap, '2');
+    expect((await screen.findByRole('alert')).textContent).toMatch(
+      /Couldn’t save that: updateSettings failed \(503\)/,
+    );
+    expect(gap.value).toBe('2');
+    expect((await api.getSettings()).nudgeJournalGapHours).toBe(3);
+  });
+});
+
 describe('Settings › Notifications: this device', () => {
   it('a browser without Web Push says so, offers no Enable, and Send test waits for a device', async () => {
     renderWithProviders(<NotificationsSection />, { api: stub() });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { userDueEpoch } from '@aperture/shared';
-import type { PushSub, Task } from '@aperture/shared';
+import type { PushSub, Settings, Task } from '@aperture/shared';
 import { InMemoryDoc } from './ddb/DocClient';
 import { PushRegistry } from './ddb/pushRegistry';
 import { Repo } from './ddb/repo';
@@ -71,6 +71,41 @@ describe('push dispatch Lambda edge', () => {
     expect(doc.snapshot()).toEqual(before);
     await expect(handlePushTick(doc, push, { mode: 'scheduled' })).rejects.toThrow(/mode/);
     expect(doc.snapshot()).toEqual(before);
+  });
+
+  it('a testMode tick never reads a calendar for a due habit nudge; a real one does', async () => {
+    const habitDue = async () => {
+      const { doc, repo } = await seeded();
+      await repo.putSettings({
+        dayStartHour: 4,
+        nudgeFlux: false,
+        calendarShapeRefs: [{ accountSub: 'g1', calendarId: 'me@example.com' }],
+      } as Settings);
+      // First seen a gap ago: the Log nudge is due now.
+      await repo.putPushHabitIf({ firstSeen: NOW - 3 * 3600_000, kinds: {}, updatedAt: 1 }, null);
+      return doc;
+    };
+    const calls: number[] = [];
+    const busy = async (_r: unknown, from: number) => (calls.push(from), []);
+    const doc = await habitDue();
+    const before = doc.snapshot();
+    await handlePushTick(
+      doc,
+      new InMemoryPush(),
+      { mode: 'tick', testMode: true },
+      { now: () => NOW, appUrl: APP, log: () => {}, busy },
+    );
+    expect(calls).toEqual([]);
+    expect(doc.snapshot()).toEqual(before);
+    const push = new InMemoryPush();
+    await handlePushTick(
+      await habitDue(),
+      push,
+      { mode: 'tick' },
+      { now: () => NOW, appUrl: APP, log: () => {}, busy },
+    );
+    expect(calls).toEqual([NOW]);
+    expect(push.sends.map((x) => x.opts.topic)).toContain('habitJournal');
   });
 
   it('a real tick sends through the given gateway', async () => {

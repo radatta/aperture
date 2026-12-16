@@ -121,3 +121,41 @@ describe('a failed settings read', () => {
     await waitFor(() => expect(screen.queryByText(/running on defaults/)).toBeNull());
   });
 });
+
+// A Log nudge's tap opens /log?capture=log (reminders.md → §2b); a Flux nudge's opens /flux.
+describe('a habit nudge’s tap', () => {
+  it('opens the capture field focused, in Log mode, and drops the param', async () => {
+    const { router } = renderApp({ path: '/log?capture=log' });
+    const field = await screen.findByRole('textbox', { name: 'Capture log' });
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect(screen.getByRole('button', { name: 'Log' }).getAttribute('aria-pressed')).toBe('true');
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    expect(router.state.location.pathname).toBe('/log');
+  });
+
+  it('switches a bar left in Task mode back to Log', async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp({ path: '/settings' });
+    await user.click(await screen.findByRole('button', { name: 'Task' }));
+    (document.activeElement as HTMLElement | null)?.blur();
+    await act(() => router.navigate('/log?capture=log'));
+    const field = await screen.findByRole('textbox', { name: 'Capture log' });
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+
+  it('a page without the bar only drops the param; an unknown ask focuses nothing', async () => {
+    const { router } = renderApp({ path: '/log?capture=task' });
+    const field = await screen.findByRole('textbox', { name: 'Capture log' });
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    expect(document.activeElement).not.toBe(field);
+  });
+
+  it('a Flux tap lands on the exercise library', async () => {
+    setFluxEngineFactory(() => createFakeEngine().engine);
+    const api = createStubClient({ seed: false, storageKey: `shell-${Math.random()}` });
+    await api.updateSettings({ fluxDisclaimerAckAt: 1 });
+    renderApp({ api, path: '/flux' });
+    expect(await screen.findByText('Chin Tuck (Cervical Retraction)')).toBeTruthy();
+  });
+});
