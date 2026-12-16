@@ -148,7 +148,32 @@ const SECTIONS: ((v: BriefView, f: Fmt) => string[])[] = [
       `CTX ${[x.bad.length ? `≥50 ${names(x.bad)}` : null, x.warn.length ? `≥40 ${names(x.warn)}` : null].filter(Boolean).join(' · ')}`,
     ];
   },
+  (v) => [retroLine(v.retro, v.now, queueState(v))],
 ];
+
+const queueState = (v: BriefView) =>
+  v.sources.find((x) => x.name === 'queue.json')?.state === 'missing' ? 'missing' : 'unreadable';
+
+// a span as the brief says it: minutes under an hour, hours under two days, else days
+const span = (ms: number) => {
+  const m = Math.round(Math.abs(ms) / 60e3);
+  return m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
+};
+
+// When `pnpm board retro` is next due (queue.json retroDueAt; docs/ops/SESSION-BOARD.md → Retro). Exported so the
+// hub's own pq-check can print the same line.
+export function retroLine(
+  r: View['retro'],
+  now: number,
+  queue: 'missing' | 'unreadable' = 'unreadable',
+): string {
+  if (!r) return `RETRO unknown (queue.json ${queue})`;
+  if (r.bad) return 'RETRO unknown (queue.json retroDueAt is not an ISO time)';
+  if (r.dueAt === null) return 'RETRO not set (queue.json retroDueAt)';
+  return r.dueAt <= now
+    ? `RETRO due ${span(now - r.dueAt)} ago · pnpm board retro`
+    : `RETRO in ${span(r.dueAt - now)}`;
+}
 
 const macLoad = (v: BriefView) => {
   const s = v.health.mac.stats;

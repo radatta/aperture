@@ -100,6 +100,9 @@ export const staleFollowups = (fu: Followup[], now: number) =>
     (f) => f.status === 'open' && f.after === 'now' && f.since !== null && now - f.since > STALE_MS,
   );
 
+// The problem a bad `retroDueAt` adds; the brief tells it apart from "not set" (brief.ts retroLine).
+export const RETRO_BAD = 'retroDueAt is not an ISO time';
+
 const QUEUE_KEYS = [
   'v',
   'updatedAt',
@@ -112,6 +115,7 @@ const QUEUE_KEYS = [
   'mergeOrder',
   'planNotes',
   'planAt',
+  'retroDueAt',
   'asks',
   'askSeq',
 ];
@@ -219,6 +223,7 @@ export type QueueData = {
   plan: PlanItem[]; // by `at`, the `at`-less last in file order
   planNotes: string[]; // dispatch's notes on the plan as a whole: what slips, what moved and why
   planAt: number | null; // when dispatch last rewrote the plan
+  retroDueAt?: number | null; // when `pnpm board retro` is next due (the hub pastes the value retro prints)
   followups: Followup[];
   mergeOrder: MergeOrderItem[];
   autoStart?: string[]; // dispatch's auto-start queue, branches only (its shape is pq-check's); read leniently
@@ -422,6 +427,8 @@ function parse(text: string | null, prev: QueueData | null): Queue {
   });
   const planAtV = raw.planAt == null ? null : planAt(raw.planAt);
   if (raw.planAt != null && planAtV === null) problems.push('planAt is not an ISO time');
+  const retroDueAt = raw.retroDueAt == null ? null : planAt(raw.retroDueAt);
+  if (raw.retroDueAt != null && retroDueAt === null) problems.push(RETRO_BAD);
 
   const followups: Followup[] = [];
   const ids = new Set<string>();
@@ -486,6 +493,7 @@ function parse(text: string | null, prev: QueueData | null): Queue {
       plan,
       planNotes,
       planAt: planAtV,
+      retroDueAt,
       followups,
       mergeOrder,
       autoStart,

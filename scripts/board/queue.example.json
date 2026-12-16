@@ -131,6 +131,7 @@
     }
   ],
   "planAt": "2026-11-08T06:00:00Z",
+  "retroDueAt": "2026-11-10T06:00:00Z",
   "planNotes": ["hotel-branch waits on charlie: they share the tower files"],
   "mergeOrder": [
     {
