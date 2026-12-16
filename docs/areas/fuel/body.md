@@ -46,8 +46,7 @@ Each row sits in the food day's collection, so one day read returns food and bod
 - **Trend.** An exponential moving average, α 0.1 a day, adjusted for gaps:
   `trend += (1 − 0.9^Δd)(kg − trend)`. It is seeded at the window's first weigh-in.
 - **Rate.** The least-squares slope of the raw weigh-ins over the last 21 days, ×7 for kg a week. It is null
-  with fewer than 4 weigh-ins. One function serves the write's answer, `listWeights` and (next PR) the Body
-  page.
+  with fewer than 4 weigh-ins. One function serves the write's answer, `listWeights` and the Body page.
 - **Activity.**
   - `kind` is one of `walk`, `light_gym`, `sport` or `other`. A Flux session is refused with a pointer to
     Flux, which is joined on read.

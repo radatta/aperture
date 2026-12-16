@@ -10,6 +10,7 @@ import { Text } from '../../components/Text';
 import { Textarea } from '../../components/Textarea';
 import { ChevronLeftIcon, ChevronRightIcon } from '../../components/icons';
 import { useFuelDay, useFuelToday, useSetFoodDay } from '../../data/hooks/useFuel';
+import { dotLine } from '../../lib/format';
 import { isTypingTarget } from '../../lib/keys';
 import { dayLabel } from '../../modules/log/dayLabel';
 import { EntrySheet } from './EntrySheet';
@@ -270,7 +271,11 @@ function DayFacts({ view }: { view: FuelDayView }) {
 const statText = (s: FuelStats) =>
   s.daysCounted === 0
     ? `${s.window} days: no full days yet`
-    : `${s.window} days: ${fmtCal(s.avgCal ?? 0)} cal, ${Math.round(s.avgProteinG ?? 0)} g protein a day · ${s.hit} on target${s.streak > 1 ? ` · ${s.streak}-day streak` : ''}`;
+    : dotLine([
+        `${s.window} days: ${fmtCal(s.avgCal ?? 0)} cal, ${Math.round(s.avgProteinG ?? 0)} g protein a day`,
+        `${s.hit} on target`,
+        s.streak > 1 && `${s.streak}-day streak`,
+      ]);
 
 function StatsLine({ d7, d30 }: { d7: FuelStats; d30: FuelStats }) {
   return (

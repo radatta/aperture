@@ -970,7 +970,7 @@ export const fuelBody: Scenario = {
           await ctx.page.getByRole('button', { name: 'Morning', exact: true }).click();
           await weights;
           await ctx.page
-            .getByText(/^Fuel ·.*Flux/)
+            .getByText(/^Fuel\s·.*Flux/)
             .first()
             .waitFor({ timeout: 15_000 });
         };

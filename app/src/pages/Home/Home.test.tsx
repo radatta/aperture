@@ -216,10 +216,14 @@ describe('the Fuel card (T35)', () => {
     await timersAdopted();
     await user.click(screen.getByRole('button', { name: 'Morning' }));
     const line = await screen.findByText(/^Fuel · 2,000 cal, 120 g protein today/);
-    expect(line.textContent).toMatch(/no Flux in 60 days|since Flux|Flux today/);
+    expect(line.textContent).toMatch(/no\sFlux\sin\s60\sdays|since\sFlux|Flux\stoday/);
+    expect(line.textContent).toContain(whole('Fuel_· 2,000_cal,_120_g_protein_today_· '));
     expect(screen.queryByText('Fuel', { selector: 'span.uppercase' })).toBeNull();
   });
 });
+
+// "_" stands for a space that can't break: a line wraps only after a dot.
+const whole = (s: string) => s.replaceAll('_', '\u00a0');
 
 describe('the Fuel card: the states a seeded run never shows', () => {
   const card = async (patch: Record<string, unknown>, mode: 'day' | 'morning' = 'day') => {
@@ -244,7 +248,8 @@ describe('the Fuel card: the states a seeded run never shows', () => {
 
   it('days since Flux, and steps with no target', async () => {
     await card({ steps: { count: 900, target: null, updatedAt: 1 }, daysSinceFlux: 3 });
-    await screen.findByText(/900 steps · 3d since Flux/);
+    const line = await screen.findByText(/900 steps · 3d since Flux/);
+    expect(line.textContent).toBe(whole('0_g_protein_· 900_steps_· 3d_since_Flux'));
   });
 
   it('over target reads “+N over” in the danger tone, never a negative', async () => {

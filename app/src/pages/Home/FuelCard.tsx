@@ -78,10 +78,11 @@ export function FuelCard({ today, mode }: { today: string; mode: 'morning' | 'da
           className="flex items-start justify-between gap-2 px-1 text-sm hover:text-ink"
         >
           <Text size="sm" tone="muted" tabular>
-            {v.target
-              ? `Fuel · ${n(v.target.cal)} cal, ${n(v.target.proteinG)} g protein today`
-              : 'Fuel'}{' '}
-            · {fluxText(v)}
+            {dotLine([
+              'Fuel',
+              v.target && `${n(v.target.cal)} cal, ${n(v.target.proteinG)} g protein today`,
+              fluxText(v),
+            ])}
           </Text>
           <Text size="sm" tone="muted" aria-hidden className="shrink-0 whitespace-nowrap">
             Fuel →
