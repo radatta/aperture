@@ -1,0 +1,302 @@
+// The update bar (app/src/modules/update): "A new version is ready", shown when the shell a reload would load
+// carries another build than the one the page runs. A run has one build, so the steps stand a second one in: they
+// rewrite the build marker in the service worker's cached shell, which is what both the bar and a reload read.
+// Each step puts the shell back itself, so nothing later in the run meets the bar. A real second build arriving
+// is what the two needs-you rows are for. Creates nothing.
+import { targetOrigin } from '../config';
+import { noConsoleErrors, type Ctx, type Scenario } from '../scenario';
+
+const WATCH = 'app/src/modules/update/updateCheck.test.ts';
+const OTHER = '0ther00'; // no real build: a short sha is hex
+const MESSAGE = 'A new version is ready.';
+
+const bar = (ctx: Ctx) => ctx.page.getByText(MESSAGE, { exact: true });
+const button = (ctx: Ctx, name: string) => ctx.page.getByRole('button', { name, exact: true });
+const fail = (msg: string): never => {
+  throw new Error(msg);
+};
+
+const running = (ctx: Ctx) =>
+  ctx.page.evaluate<string>(`document.querySelector('meta[name="aperture-build"]').content`);
+
+// Rewrites the marker in every cached copy of the shell; returns how many it found.
+const stampShell = (ctx: Ctx, build: string) =>
+  ctx.page.evaluate<number>(`(async () => {
+    let n = 0;
+    for (const name of await caches.keys()) {
+      const cache = await caches.open(name);
+      for (const req of await cache.keys()) {
+        if (new URL(req.url).pathname !== '/index.html') continue;
+        const old = await cache.match(req);
+        const html = (await old.text()).replace(
+          /(<meta name="aperture-build" content=")[^"]*/, '$1${build}');
+        await cache.put(req, new Response(html, { status: 200, headers: old.headers }));
+        n++;
+      }
+    }
+    return n;
+  })()`);
+
+// The bar's host says which shell build the last check read, so "no bar" is never just "not checked yet".
+const expectShell = (ctx: Ctx, build: string) =>
+  ctx.page
+    .locator(`[data-dock] [data-shell-build="${build}"]`)
+    .waitFor({ state: 'attached', timeout: 15_000 });
+
+const comeBack = (ctx: Ctx) => ctx.page.evaluate(`void window.dispatchEvent(new Event('focus'))`);
+
+async function withOtherShell(ctx: Ctx, run: () => Promise<void>): Promise<void> {
+  await ctx.ui.goto('/');
+  const build = await running(ctx);
+  await expectShell(ctx, build);
+  try {
+    if (!(await stampShell(ctx, OTHER)))
+      fail('no cached shell to rewrite: is the worker installed?');
+    await run();
+  } finally {
+    await stampShell(ctx, build);
+    await ctx.ui.goto('/'); // off any page still showing the bar
+  }
+  await expectShell(ctx, build);
+}
+
+export const updateBar: Scenario = {
+  id: 'update-bar',
+  title: 'The app says when a new version is ready, and one tap loads it',
+  tiers: ['full'],
+  order: 385,
+  rows: [
+    {
+      id: 'current',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'On the latest build there is no bar, and the service worker is registered as before',
+    },
+    {
+      id: 'on-open',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'Opening the app with another build ready shows the bar in the bottom dock',
+    },
+    {
+      id: 'on-return',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'Coming back to an open app shows the bar, and neither the capture field nor the page moves',
+    },
+    {
+      id: 'tap',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'One tap on "Update now" reloads the app',
+    },
+    {
+      id: 'later',
+      entry: 'ui',
+      kind: 'edge',
+      what: '"Later" hides the bar, keeps the keyboard focus in the dock, and a return trigger leaves it hidden',
+    },
+    {
+      id: 'flux-stage',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'The bar stays off the Flux exercise screen and shows again after it',
+    },
+    {
+      id: 'withdrawn',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'If the builds match again, the bar goes away by itself',
+    },
+    {
+      id: 'under-dialog',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'An open dialog covers the bar, so it never takes a tap meant for the dialog',
+    },
+    {
+      id: 'installing',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'While the new version is still installing there is no bar, so a tap can’t land on the old one',
+      offDev: {
+        file: WATCH,
+        test: 'waits for an installing worker to take over before reading the shell again',
+        why: 'a run has one build, so no second worker ever installs on dev',
+      },
+    },
+    {
+      id: 'hourly',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'An app that just stays open checks once an hour',
+      offDev: {
+        file: WATCH,
+        test: 'checks once an hour while it just stays open, and says so',
+        why: 'an hour of wall clock; the check it runs is the one on-return drives',
+      },
+    },
+    {
+      id: 'offline',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'Offline the check fails quietly and shows nothing new',
+      offDev: {
+        file: WATCH,
+        test: 'survives an update that is refused, and still reads the shell',
+        why: 'the harness has no offline switch, and a route can’t hold a worker’s own update request',
+      },
+    },
+    {
+      id: 'iphone',
+      entry: 'ios',
+      kind: 'nominal',
+      what: 'iPhone Home Screen app, at the deploy after this one: the bar shows on open or return, and one tap lands on the new build (Settings shows it)',
+      needsYou: 'only a real deploy on the installed app shows what iOS does when it wakes it',
+    },
+    {
+      id: 'mac-app',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'The Mac web app left open across that deploy: the bar shows, and one tap lands on the new build',
+      needsYou: 'only a Safari web app window left open across a real deploy shows it',
+    },
+  ],
+  steps: [
+    {
+      id: 'current',
+      entry: 'ui',
+      proves: ['current'],
+      title: 'Home on the latest build: checked, no bar, /sw.js active',
+      async run(ctx) {
+        await ctx.ui.goto('/');
+        await expectShell(ctx, await running(ctx));
+        if (await bar(ctx).count()) fail('the bar shows though the builds match');
+        const worker = await ctx.page.evaluate<string | null>(
+          `navigator.serviceWorker.getRegistration().then((r) => r?.active?.scriptURL ?? null)`,
+        );
+        if (worker !== `${targetOrigin()}/sw.js`) fail(`the active worker is ${worker}`);
+        if (!(await ctx.page.locator('script[src="/registerSW.js"]').count()))
+          fail('the page no longer loads /registerSW.js');
+      },
+    },
+    {
+      id: 'on-open',
+      entry: 'ui',
+      proves: ['on-open', 'tap'],
+      title: 'Open with another build ready: the bar shows; one tap reloads',
+      async run(ctx) {
+        await withOtherShell(ctx, async () => {
+          await ctx.ui.goto('/');
+          await bar(ctx).waitFor({ timeout: 15_000 });
+          await expectShell(ctx, OTHER);
+          await ctx.shot('bar');
+          await ctx.page.evaluate(`void (window.__sameDocument = true)`);
+          await button(ctx, 'Update now').click();
+          // The shell is still the stand-in, so the reloaded page shows the bar again: the document is what changed.
+          const deadline = Date.now() + 15_000;
+          for (;;) {
+            const same = await ctx.page
+              .evaluate<boolean>(`window.__sameDocument === true`)
+              .catch(() => true); // asked mid-navigation
+            if (!same) break;
+            if (Date.now() > deadline) fail('"Update now" did not reload the page');
+            await new Promise((r) => setTimeout(r, 100));
+          }
+          await bar(ctx).waitFor({ timeout: 30_000 });
+        });
+      },
+    },
+    {
+      id: 'on-return',
+      entry: 'ui',
+      proves: ['on-return', 'later', 'withdrawn'],
+      title:
+        'Come back to an open page: the bar shows with nothing moved; it goes, and Later holds',
+      async run(ctx) {
+        const build = await running(ctx);
+        await withOtherShell(ctx, async () => {
+          const place = async () => {
+            const box = await ctx.page.getByLabel('Capture log', { exact: true }).boundingBox();
+            const scroll = await ctx.page.evaluate<number>(`Math.round(window.scrollY)`);
+            return `field top ${Math.round(box?.y ?? -1)}, height ${Math.round(box?.height ?? -1)}, scroll ${scroll}`;
+          };
+          // A page whose content is still arriving moves by itself.
+          await button(ctx, 'Night').waitFor({ timeout: 15_000 });
+          await ctx.ui.settle();
+          const before = await place();
+          await comeBack(ctx);
+          await bar(ctx).waitFor({ timeout: 15_000 });
+          await ctx.ui.settle();
+          const after = await place();
+          if (before !== after) fail(`the bar moved the page: ${before} → ${after}`);
+
+          await stampShell(ctx, build);
+          await comeBack(ctx);
+          await bar(ctx).waitFor({ state: 'hidden', timeout: 15_000 });
+
+          await stampShell(ctx, OTHER);
+          await comeBack(ctx);
+          await bar(ctx).waitFor({ timeout: 15_000 });
+          await button(ctx, 'Later').click();
+          await bar(ctx).waitFor({ state: 'hidden', timeout: 5_000 });
+          const kept = await ctx.page.evaluate<boolean>(
+            `document.activeElement !== document.body && !!document.activeElement.closest('[data-dock]')`,
+          );
+          if (!kept) fail('"Later" dropped the keyboard focus to the page');
+          await comeBack(ctx);
+          await new Promise((r) => setTimeout(r, 1_000));
+          if (await bar(ctx).count()) fail('a return trigger brought the bar back after "Later"');
+        });
+      },
+    },
+    {
+      id: 'flux-stage',
+      entry: 'ui',
+      proves: ['flux-stage'],
+      title: 'The Flux exercise screen has no bar; the Library after it does',
+      async run(ctx) {
+        await withOtherShell(ctx, async () => {
+          await ctx.ui.goto('/flux');
+          const gate = ctx.page.getByRole('button', { name: /I understand/ });
+          const tabs = ctx.page.getByRole('navigation', { name: 'Flux sections' });
+          await gate.or(tabs).first().waitFor({ timeout: 15_000 });
+          if (await gate.isVisible()) await gate.click();
+          await bar(ctx).waitFor({ timeout: 15_000 });
+          await ctx.page.getByText('Chin Tuck (Cervical Retraction)').first().click();
+          await button(ctx, 'Start camera').waitFor({ timeout: 15_000 });
+          if (await bar(ctx).count()) fail('the bar shows on the exercise screen');
+          await ctx.shot('flux-stage');
+          await ctx.page.getByRole('link', { name: /All exercises/ }).click();
+          await bar(ctx).waitFor({ timeout: 15_000 });
+        });
+      },
+    },
+    {
+      id: 'under-dialog',
+      entry: 'ui',
+      proves: ['under-dialog'],
+      title: 'With Add to today open, the point over "Update now" is not the bar’s',
+      async run(ctx) {
+        await withOtherShell(ctx, async () => {
+          await ctx.ui.goto('/');
+          await bar(ctx).waitFor({ timeout: 15_000 });
+          await button(ctx, 'Add to today').click();
+          const dialog = ctx.page.getByRole('dialog', { name: 'Add to today' });
+          await dialog.getByLabel('Find a task').waitFor({ timeout: 15_000 });
+          await ctx.ui.settle();
+          // elementFromPoint sees what a tap would hit, the dialog's backdrop included.
+          const hit = await ctx.page.evaluate<string>(`(() => {
+            const b = [...document.querySelectorAll('[data-dock] button')]
+              .find((x) => x.textContent === 'Update now').getBoundingClientRect();
+            const el = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+            return el?.closest('[data-dock]') ? 'bar' : 'dialog';
+          })()`);
+          if (hit !== 'dialog') fail('a tap there would land on the bar under the open dialog');
+          await ctx.shot('under-dialog');
+        });
+      },
+    },
+    noConsoleErrors,
+  ],
+};

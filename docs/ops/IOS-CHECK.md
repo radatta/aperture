@@ -137,7 +137,7 @@ A result also carries `device {name, udid, runtime, axe, xcode}`, `booted` (warm
 
 ## The build guard
 
-Dev is redeployed often, and an iOS step doesn't hold the dev lock for its own sake. Every job carries the expected `sha`; `readBuild` reads the **running** build from the Settings stamp, and results are credited to it. `expectBuild` relaunches once when a service worker still runs the previous build — that is the two-launch refresh row. The devcheck's own end-of-run check (`DEV_CHANGED_MID_RUN`) unproves every row if dev's served build moved.
+Dev is redeployed often, and an iOS step doesn't hold the dev lock for its own sake. Every job carries the expected `sha`; `readBuild` reads the **running** build from the Settings stamp, and results are credited to it. `expectBuild` relaunches once when a service worker still runs the previous build — that is the two-launch refresh row. That stale launch can show the update bar on top of the dock (`app/src/modules/update`): no step taps it, and it goes with the relaunch. The devcheck's own end-of-run check (`DEV_CHANGED_MID_RUN`) unproves every row if dev's served build moved.
 
 ## Runtime
 

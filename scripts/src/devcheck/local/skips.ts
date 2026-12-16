@@ -12,6 +12,10 @@ export const LOCAL_SKIPS: Record<string, { steps?: string[]; reason: string }> =
     reason:
       'local: the service-worker precache and brotli wasm are the CloudFront build’s — runs on dev',
   },
+  'update-bar': {
+    reason:
+      'local: the bar reads the service worker’s cached shell, the CloudFront build’s — runs on dev',
+  },
   'attachment-delete': {
     reason: 'local: presigned S3 URLs and the dev Files bucket — runs on dev',
   },

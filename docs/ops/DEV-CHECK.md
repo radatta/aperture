@@ -302,7 +302,9 @@ session before launch`.
 - **The right build.** The dispatched `deploy-dev <sha> <key>` run for the SHA (matched by name; `dev` pushes were
   retired at dev-cutover) must succeed, then the edge must serve that SHA in `<meta name="aperture-build">`.
   In the page it reloads up to 3 times — the PWA's service worker can serve the previous shell first — else
-  `BUILD_MISMATCH_IN_PAGE`. If dev's build changes before the run ends, `DEV_CHANGED_MID_RUN`, and no row
+  `BUILD_MISMATCH_IN_PAGE`. From there the page runs the newest build, so no scenario meets the update bar
+  (`app/src/modules/update`) but `update-bar`, which rewrites the cached shell's marker to raise it and puts it back
+  in each step. If dev's build changes before the run ends, `DEV_CHANGED_MID_RUN`, and no row
   counts as proven — its steps may have driven another build.
 
 ## Throttles (429)

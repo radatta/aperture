@@ -84,6 +84,8 @@ export default defineConfig({
         navigateFallback: 'index.html',
         navigateFallbackDenylist: [/^\/api\//],
         cleanupOutdatedCaches: true,
+        // One file, so the update bar's check is one request: apart, the browser asks for both every time.
+        inlineWorkboxRuntime: true,
         // Flux's wasm + model (~17 MB) stay out of the precache (the globs skip .wasm/.task) — only Flux
         // users pay for them, and modules/flux/engine/assets.ts caches them itself. No SW runtime cache on
         // top: it would store them twice and could cache a missing asset's SPA-fallback HTML.

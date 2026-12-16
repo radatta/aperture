@@ -83,6 +83,7 @@ describe('the service worker setup', () => {
   it('keeps autoUpdate, and nothing in the app imports the plugin’s self-reloading client', () => {
     expect(viteConfig).toMatch(/^\s*registerType: 'autoUpdate',/m);
     expect(packageJson).not.toContain('workbox-window');
+    expect(viteConfig).toMatch(/^\s*inlineWorkboxRuntime: true,/m); // one request a check, not two
     const sources = import.meta.glob<string>('../../**/*.{ts,tsx}', {
       query: '?raw',
       import: 'default',
