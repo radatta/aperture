@@ -15,7 +15,6 @@ const APP = 'https://app.example';
 const DAY = '2026-11-04';
 const NEXT = '2026-11-05';
 const AT = (hhmm: string, day = DAY) => userDueEpoch(day, hhmm);
-const MIN = 60_000;
 const REF = { accountSub: 'g1', calendarId: 'me@example.com' };
 
 const sub = (id: string, userId: string): PushSub => ({
