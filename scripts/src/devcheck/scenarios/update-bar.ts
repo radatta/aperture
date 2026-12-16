@@ -26,8 +26,8 @@ const served = (ctx: Ctx) =>
       .then((t) => /<meta name="aperture-build" content="([^"]*)"/.exec(t)[1])`,
   );
 
-// The page's /api calls: those still open, and the time it must stay quiet until. A 429 is asked again by the app up
-// to 2.2 s later, so one answered just now isn't quiet yet.
+// The page's /api calls: those still open, and the time it must stay quiet until. The app asks again up to 2.2 s
+// after a 429, a 5xx or a dropped call, so one that ended that way just now isn't quiet yet.
 interface Calls {
   open: Set<object>;
   quietAt: number;
@@ -42,8 +42,10 @@ function watchCalls(ctx: Ctx): Calls {
     if (c.open.delete(req)) c.quietAt = Math.max(c.quietAt, Date.now() + wait);
   };
   ctx.page.on('request', (r) => void (r.url().includes('/api/') && c.open.add(r)));
-  ctx.page.on('requestfailed', (r) => ended(r, 500));
-  ctx.page.on('response', (r) => ended(r.request(), r.status() === 429 ? 2_500 : 500));
+  ctx.page.on('requestfailed', (r) => ended(r, 2_500));
+  ctx.page.on('response', (r) =>
+    ended(r.request(), r.status() === 429 || r.status() >= 500 ? 2_500 : 500),
+  );
   return c;
 }
 
@@ -92,6 +94,7 @@ const comeBack = (ctx: Ctx) => ctx.page.evaluate(`void window.dispatchEvent(new 
 // again: the document is what changes.
 async function reloads(ctx: Ctx, tap: () => Promise<void>): Promise<void> {
   await ctx.page.evaluate(`void (window.__sameDocument = true)`);
+  watchCalls(ctx).open.clear(); // as in openHome
   await tap();
   const deadline = Date.now() + 15_000;
   for (;;) {

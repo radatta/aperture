@@ -51,12 +51,13 @@ export function LogEntryRow({
     setEditing(true);
   }
 
-  function commit() {
+  function commit(enter: boolean) {
     const value = draft.trim();
     setEditing(false);
     // Compared with what it opened on, not with `entry.text`: that may have changed under the open editor, and
-    // would be overwritten by a tap away. An edit not stored yet is sent again (its save may have failed).
-    if (!value || (value === opened.trim() && sent === null)) return;
+    // would be overwritten by a tap away. Nothing typed writes nothing, but Enter sends an edit not stored yet
+    // again: its save may have failed.
+    if (!value || (value === opened.trim() && !(enter && sent !== null))) return;
     setSent({ text: value, over: [...(sent ? [...sent.over, sent.text] : []), entry.text] });
     onSave(value);
   }
@@ -64,7 +65,7 @@ export function LogEntryRow({
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      commit();
+      commit(true);
     } else if (e.key === 'Escape') {
       setEditing(false);
     }
@@ -85,7 +86,7 @@ export function LogEntryRow({
           rows={1}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          onBlur={commit}
+          onBlur={() => commit(false)}
           onKeyDown={onKeyDown}
           aria-label="Edit entry"
           className="min-w-0 flex-1 resize-none rounded-lg border border-line bg-surface px-2 py-1 text-ink outline-none focus:border-teal"
@@ -97,7 +98,7 @@ export function LogEntryRow({
           onClick={open}
           disabled={saving}
           title="Edit this entry"
-          className="-mx-2 flex min-w-0 flex-1 items-start gap-2 rounded-lg px-2 py-0.5 text-left transition hover:bg-panel"
+          className="-mx-2 flex min-w-0 flex-1 items-start gap-2 rounded-lg px-2 py-0.5 text-left transition enabled:hover:bg-panel disabled:cursor-default disabled:opacity-70"
         >
           <span className="flex min-w-0 flex-1 flex-col">
             <Text id={textId} className="whitespace-pre-wrap break-words">

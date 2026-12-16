@@ -31,6 +31,11 @@ function showSpot(spot: HTMLElement) {
     closed && document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(closed.id)}"]`);
   if (header) flushSync(() => header.click());
   revealFocus(spot);
+  // A growing field that was hidden takes its text's height only once a frame has laid it out: scroll to it again then.
+  if (header)
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => document.activeElement === spot && revealFocus(spot)),
+    );
 }
 
 // "A new version is ready", as the top panel of the bottom dock (AppShell). It never reloads by itself: typing, a
@@ -119,9 +124,14 @@ export function UpdateBarView({
       <div role="status" aria-live="polite" className="pr-2">
         {shown && (
           <Text size="sm">
-            {stakes
-              ? `${stakes.map((s) => WHY[s]).join(' ')} Updating reloads the app.`
-              : 'A new version is ready.'}
+            {stakes ? (
+              <>
+                {stakes.map((s) => WHY[s]).join(' ')}{' '}
+                <span className="inline-block">Updating reloads the app.</span>
+              </>
+            ) : (
+              'A new version is ready.'
+            )}
             {working && <span className="sr-only"> Updating…</span>}
           </Text>
         )}

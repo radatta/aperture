@@ -115,6 +115,19 @@ describe('LogEntryRow edit over a changed entry', () => {
     expect(screen.queryByText('Not saved yet')).toBeNull();
   });
 
+  it('an edit not stored yet, opened again: leaving writes nothing, Enter sends it again', async () => {
+    const { onSave } = setup({ text: 'a' });
+    await tapRow();
+    await userEvent.type(editor(), 'b{Enter}');
+    await tapRow();
+    await tapAway();
+    expect(onSave.mock.calls).toEqual([['ab']]);
+    expect(screen.getByText('Not saved yet')).toBeTruthy();
+    await tapRow();
+    await userEvent.keyboard('{Enter}');
+    expect(onSave.mock.calls).toEqual([['ab'], ['ab']]);
+  });
+
   it('Escape drops what was typed, not an edit already sent', async () => {
     const { onSave } = setup({ text: 'a' });
     await tapRow();
