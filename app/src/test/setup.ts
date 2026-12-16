@@ -2,6 +2,7 @@ import { afterAll, afterEach, vi } from 'vitest';
 import { cleanup, configure } from '@testing-library/react';
 import { queryClient } from '../data/queryClient';
 import { setAuthToken, setReauthHandler } from '../auth/tokenStore';
+import { resetCalls } from '../data/calls';
 import { forgetStubBlobs } from '../data/attachmentTransport';
 import { resetInputModality } from '../lib/useDisclosure';
 import { forgetPlaidScript } from '../modules/finances/usePlaidLink';
@@ -38,6 +39,7 @@ afterEach(() => {
   setAuthToken(null);
   setReauthHandler(null);
   forgetStubBlobs();
+  resetCalls();
   resetInputModality();
   forgetPlaidScript();
   forgetAudio();
