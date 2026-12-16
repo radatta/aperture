@@ -369,6 +369,13 @@ import type {
   FuelDaySummary,
   FuelDayView,
   FuelImportChunk,
+  ActivityInput,
+  ActivityPatch,
+  BodyWriteResult,
+  CheckinPatch,
+  WeighInInput,
+  WeighInWriteResult,
+  WeightSeries,
   FuelImportResult,
   FuelWarning,
   FuelWriteResult,
@@ -3897,6 +3904,27 @@ export class BackendClient implements ApiClient {
   }
   importFuel(chunk: FuelImportChunk): Promise<FuelImportResult> {
     return this.fuel.importFuel(chunk);
+  }
+  setCheckin(day: string | null | undefined, patch: CheckinPatch): Promise<BodyWriteResult> {
+    return this.fuel.setCheckin(day, patch);
+  }
+  setWeighIn(
+    day: string | null | undefined,
+    input: WeighInInput | null,
+  ): Promise<WeighInWriteResult> {
+    return this.fuel.setWeighIn(day, input);
+  }
+  listWeights(range: DateRange): Promise<WeightSeries> {
+    return this.fuel.listWeights(range);
+  }
+  logActivity(input: ActivityInput): Promise<BodyWriteResult> {
+    return this.fuel.logActivity(input);
+  }
+  updateActivity(day: string, id: string, patch: ActivityPatch): Promise<BodyWriteResult> {
+    return this.fuel.updateActivity(day, id, patch);
+  }
+  deleteActivity(day: string, id: string): Promise<BodyWriteResult> {
+    return this.fuel.deleteActivity(day, id);
   }
 
   // --- Finances (finance/service.ts) ---

@@ -101,8 +101,9 @@ type Fields<T> = { [K in keyof Required<T>]: Check<T[K]> };
 // A plain object holding only its type's keys, each checked. An undefined value is an absent key (JSON drops
 // it; in-process callers pass it). Unknown keys are refused by name — Object.keys sees a parsed own
 // `__proto__` too. `what` names the object in its messages; `notObject` overrides that one message;
-// `extraKeys: 'allow'` is for a third party's object we read but never store (Plaid's account metadata,
-// whose field set isn't closed).
+// `extraKeys: 'allow'` is for an object whose extra keys are never stored: a third party's we only read
+// (Plaid's account metadata, whose field set isn't closed), or one a domain rule refuses by name and rebuilds
+// field by field (the check-in patch: checkCheckinPatch).
 export interface ObjOptions {
   notObject?: string;
   extraKeys?: 'allow';

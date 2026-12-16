@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chunkFuelImport, normConfidence, parseFuelImport, stableId } from './import';
+import { chunkFuelImport, dryRunChunks, normConfidence, parseFuelImport, stableId } from './import';
 import { fuelLibraryFixtureMd, fuelSeedFixture, FX_ALLERGEN } from './fixtures';
 import { isUlid } from '../ulid';
 import { summarizeDay } from './calc';
@@ -98,6 +98,18 @@ describe('fuel import', () => {
     expect(stableId('2026-01-08', 'k')).not.toBe(stableId('2026-01-09', 'k'));
   });
 
+  it('every chunk of a check carries the file’s profile, and the import’s only the first', () => {
+    const row = (i: number) => ({ item: `Sample ${i}`, cal: 1, p: 1, f: 1, c: 1 });
+    const foods = Array.from({ length: 5 }, (_, i) => row(i));
+    const p = parseFuelImport(JSON.stringify({ foods, profile: { allergens: [FX_ALLERGEN] } }));
+    expect(chunkFuelImport(p, 2).map((c) => !!c.profile)).toEqual([true, false, false]);
+    expect(dryRunChunks(p, 2).map((c) => [c.dryRun, c.profile?.allergens])).toEqual([
+      [true, [FX_ALLERGEN]],
+      [true, [FX_ALLERGEN]],
+      [true, [FX_ALLERGEN]],
+    ]);
+  });
+
   it('a library markdown file maps both row shapes; a missing macro is skipped, never zeroed', () => {
     const p = parseFuelImport(fuelLibraryFixtureMd());
     expect(p.kind).toBe('library');
@@ -112,7 +124,7 @@ describe('fuel import', () => {
     });
     expect(p.foods[1]).toMatchObject({
       brand: 'Fixture Drinks',
-      place: null,
+      place: undefined, // the file doesn't say
       servingUnit: 'ml',
       confidence: 'low',
       allergens: null,

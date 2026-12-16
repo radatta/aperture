@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AUTH_HEADER, chunkFuelImport, parseFuelImport } from '@aperture/shared';
+import { AUTH_HEADER, chunkFuelImport, dryRunChunks, parseFuelImport } from '@aperture/shared';
 import type {
   FuelImportResult,
   FuelWarning,
@@ -54,6 +54,7 @@ export function FuelSection() {
 
 // --- Targets ----------------------------------------------------------------
 
+// A line wraps only after a dot: never before one, and never inside "150 g protein".
 const targetLine = (t: NutritionTargets) =>
   [
     `${n(t.cal)} cal`,
@@ -61,7 +62,9 @@ const targetLine = (t: NutritionTargets) =>
     `${n(t.fatG)} g fat`,
     `${n(t.carbsG)} g carbs`,
     ...(t.steps != null ? [`${n(t.steps)} steps`] : []),
-  ].join(' · ');
+  ]
+    .map((part) => part.replaceAll(' ', '\u00a0'))
+    .join('\u00a0· ');
 
 const TARGET_FIELDS = [
   ['cal', 'Cal'],
@@ -455,8 +458,7 @@ function ImportCard() {
     }
     try {
       let dry = EMPTY_RESULT;
-      for (const c of chunkFuelImport(parsed))
-        dry = addResult(dry, await imp.mutateAsync({ ...c, dryRun: true }));
+      for (const c of dryRunChunks(parsed)) dry = addResult(dry, await imp.mutateAsync(c));
       setState({ step: 'checked', parsed, dry });
     } catch (e) {
       setError(`Couldn’t check the import: ${errText(e)}`);

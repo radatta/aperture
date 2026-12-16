@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  allergenFacts,
   allergenHits,
   checkEatenAt,
   checkFoodInput,
@@ -12,6 +13,7 @@ import {
   resolveFoods,
   searchFoodList,
 } from './foods';
+import { FUEL_LIMITS } from './types';
 import type { Food } from './types';
 
 const food = (p: Partial<Food>): Food =>
@@ -98,6 +100,37 @@ describe('fuel foods', () => {
     ];
     expect(searchFoodList(list, { query: 'sample' }).map((f) => f.id)).toEqual(['3', '2', '1']);
     expect(searchFoodList(list, { query: 'yog' }).map((f) => f.id)).toEqual(['2']);
+  });
+
+  it('a combo’s allergen facts: a component that is gone counts as not published', () => {
+    const c = (foodId: string) => ({ foodId, amount: 1, unit: 'serving' as const });
+    const known = new Map([['a', { allergens: ['allergen_x'] }]]);
+    expect(allergenFacts({ allergens: [], components: [c('a')] }, known)).toEqual({
+      tags: ['allergen_x'],
+      unpublished: false,
+    });
+    expect(allergenFacts({ allergens: [], components: [c('a'), c('gone')] }, known)).toEqual({
+      tags: ['allergen_x'],
+      unpublished: true,
+    });
+  });
+
+  it('a macro over the cap is refused in the screens’ words, for a food, a log item and targets', () => {
+    const over = FUEL_LIMITS.macroMax + 1;
+    const item = { name: 'x', cal: 1, proteinG: 1, fatG: 1, carbsG: 1 };
+    for (const [k, word] of [
+      ['cal', 'cal'],
+      ['proteinG', 'protein'],
+      ['fatG', 'fat'],
+      ['carbsG', 'carbs'],
+    ] as const) {
+      const why = new RegExp(`^${word} must be a number from 0 to`);
+      expect(() => checkLogItem({ ...item, [k]: over })).toThrow(why);
+      expect(() => checkFoodInput({ ...item, basis: 'per_serving', [k]: over })).toThrow(why);
+      expect(() => checkTargetsInput({ effectiveFrom: '2026-01-01', [k]: over }, null)).toThrow(
+        why,
+      );
+    }
   });
 
   it('refusals name the problem', () => {

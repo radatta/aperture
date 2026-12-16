@@ -145,6 +145,12 @@ export const fuel: Scenario = {
       what: 'A food tagged with a profile allergen logs with a warning, never a refusal',
     },
     {
+      id: 'mcp-combo',
+      entry: 'mcp',
+      kind: 'edge',
+      what: 'A food saved without allergens reads not published, never "none"; a combo of it and a tagged food warns for both, on save, parse and log',
+    },
+    {
       id: 'mcp-reads',
       entry: 'mcp',
       kind: 'nominal',
@@ -181,6 +187,12 @@ export const fuel: Scenario = {
       what: 'A usual chip and quick add log; an unknown food blocks with the text kept; an entry’s eaten share and delete follow into the totals and survive a reload',
     },
     {
+      id: 'ui-share',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'Half of an unknown food: its row shows the share, and the numbers typed are the numbers logged',
+    },
+    {
       id: 'ui-day',
       entry: 'ui',
       kind: 'nominal',
@@ -196,7 +208,7 @@ export const fuel: Scenario = {
       id: 'ui-settings',
       entry: 'ui',
       kind: 'nominal',
-      what: 'Settings: both nudge toggles survive a reload, a targets version adds and removes with the Fuel header following its calories, the allergen tags save, a health token mints and revokes, a pasted library imports once',
+      what: 'Settings: both nudge toggles survive a reload, a targets version adds and removes with the Fuel header following its calories, its line breaks only after a dot, the allergen tags save, a health token mints and revokes, a pasted library imports once',
     },
   ],
   steps: [
@@ -331,6 +343,50 @@ export const fuel: Scenario = {
           'the API reads the delete back',
           gone,
         );
+      },
+    },
+    {
+      id: 'mcp-combo',
+      title: 'An omitted allergens is not published; a combo warns for what its parts hold',
+      entry: 'mcp',
+      proves: ['mcp-combo'],
+      async run(ctx) {
+        await ready(ctx, 'food');
+        const numbers = { basis: 'per_serving', cal: 100, proteinG: 5, fatG: 5, carbsG: 10 };
+        const plain = await ctx.mcp.writes.upsertFood({ name: foodName(ctx, 'dip'), ...numbers });
+        expect(plain.food.allergens === null, 'no allergens sent = not published', plain.food);
+        const both = (what: string, w: { kind: string }[]) =>
+          expect(
+            w.some((x) => x.kind === 'allergen') &&
+              w.some((x) => x.kind === 'allergens_unpublished'),
+            `${what} warns for the match and the unpublished part`,
+            w,
+          );
+        const combo = await ctx.mcp.writes.upsertFood({
+          name: foodName(ctx, 'box'),
+          ...numbers,
+          allergens: [], // a combo's own "none" never hides its parts
+          components: [made.foodId, plain.food.id].map((foodId) => ({
+            foodId,
+            amount: 1,
+            unit: 'serving',
+          })),
+        });
+        both('upsert_food', combo.warnings);
+        // A read may trail the save by a moment on dev.
+        const parsed = await poll(
+          () => ctx.mcp.reads.parseFood(foodName(ctx, 'box')),
+          (p) => p.items[0]?.foodId === combo.food.id,
+        );
+        both('parse_food', parsed.warnings);
+        const r = await ctx.mcp.writes.logFood({
+          day: made.past,
+          items: [{ foodId: combo.food.id }],
+        });
+        both('log_food', r.warnings);
+        const entry = r.day.entries.find((e) => e.id === r.created[0]);
+        expect(entry?.cal === 300, 'the combo logs its parts’ sum (200 + 100)', entry);
+        await ctx.mcp.writes.deleteFoodEntry(`fuel-entry:${made.past}:${r.created[0]}`);
       },
     },
     {
@@ -665,6 +721,60 @@ export const fuel: Scenario = {
       },
     },
     {
+      id: 'ui-share',
+      title: 'Half of an unknown food logs the numbers typed for it, once',
+      entry: 'ui',
+      proves: ['ui-share'],
+      async run(ctx) {
+        await ready(ctx);
+        const name = `stew${ctx.nonce}`;
+        const add = ctx.page.getByRole('form', { name: 'Add food' });
+        await add.getByLabel('Quick add', { exact: true }).fill(`half a ${name}`);
+        await add.getByRole('button', { name: 'Check', exact: true }).click();
+        const row = add
+          .getByRole('list', { name: 'What quick add read' })
+          .getByRole('listitem')
+          .filter({ hasText: name });
+        await row.waitFor();
+        const text = (await row.textContent()) ?? '';
+        expect(/half/.test(text) && /what you ate/.test(text), 'the row shows the share', text);
+        for (const [label, v] of [
+          ['Cal', '400'],
+          ['Protein g', '20'],
+          ['Fat g', '15'],
+          ['Carbs g', '45'],
+        ] as const)
+          await row.getByLabel(label, { exact: true }).fill(v);
+        await ctx.shot('quick-add-share');
+        const before = await apiDay(ctx, made.today);
+        await add.getByRole('button', { name: 'Log', exact: true }).click();
+        const named = (d: DevFuelDay) => d.entries.filter((e) => e.name === name);
+        const after = await poll(
+          () => apiDay(ctx, made.today),
+          (d) => named(d).length > 0,
+        );
+        const [e, ...more] = named(after);
+        expect(!!e && !more.length, 'logged once', after.entries);
+        expect(e!.cal === 400 && e!.fractionEaten === 1, 'the entry holds what was typed', e);
+        expect(
+          Math.round(after.totals.cal - before.totals.cal) === 400,
+          'the day went up by what was typed',
+          [before.totals, after.totals],
+        );
+        // Off the day again: the next step needs today under the partial line.
+        // The API can answer before the page's own response is in the ledger, which the delete needs.
+        const ledgerId = `fuel-entry:${made.today}:${e!.id}`;
+        const inLedger = await poll(
+          async () => ctx.createdIds().includes(ledgerId),
+          (v) => v,
+        );
+        expect(inLedger, 'the recorder filed the entry', ledgerId);
+        await ctx.api.writes.deleteFoodEntry(ledgerId);
+        await ctx.page.reload();
+        await ctx.page.getByRole('region', { name: 'Day totals' }).waitFor();
+      },
+    },
+    {
       id: 'ui-day',
       title: 'Day arrows, Today; partial and note persist on their day only',
       entry: 'ui',
@@ -676,26 +786,37 @@ export const fuel: Scenario = {
         // A day under the partial line starts checked (automatic): the first click sets it false, so set
         // false, wait for the box to follow, then true — both of the user's settings go through the page.
         const box = ctx.page.getByRole('checkbox', { name: /Partial day/ });
-        if (await box.isChecked()) {
-          await box.click();
-          const off = await poll(
-            () => apiDay(ctx, made.today),
-            (d) => d.partial.flag === false,
-          );
-          expect(
-            off.partial.flag === false,
-            'unticking an automatic partial day saved false',
-            off.partial,
-          );
-          expect(
-            !(await poll(
-              () => box.isChecked(),
-              (v) => !v,
-            )),
-            'the box follows the saved flag',
-            null,
-          );
-        }
+        const start = await poll(
+          () => apiDay(ctx, made.today),
+          (d) => d.partial.auto,
+        );
+        expect(start.partial.auto, 'today starts under the partial line', start.totals);
+        expect(
+          await poll(
+            () => box.isChecked(),
+            (v) => v,
+          ),
+          'the box starts ticked on an automatic partial day',
+          start.partial,
+        );
+        await box.click();
+        const off = await poll(
+          () => apiDay(ctx, made.today),
+          (d) => d.partial.flag === false,
+        );
+        expect(
+          off.partial.flag === false,
+          'unticking an automatic partial day saved false',
+          off.partial,
+        );
+        expect(
+          !(await poll(
+            () => box.isChecked(),
+            (v) => !v,
+          )),
+          'the box follows the saved flag',
+          null,
+        );
         await box.click();
         const note = ctx.page.getByLabel('Day note');
         await note.fill(`devcheck ${ctx.nonce} note`);
@@ -885,6 +1006,12 @@ export const fuel: Scenario = {
           !!mine && ctx.createdIds().includes(fuelTargetsId(mine.id)) && added.live?.id === mine.id,
           'the new version is live and recorded',
           added,
+        );
+        const line = (await section.getByText(/^Today:/).textContent()) ?? '';
+        expect(
+          line.includes('2,345\u00a0cal\u00a0· ') && !line.includes(' ·'),
+          'the target line can break only after a dot',
+          line,
         );
         const header = settingsHeader(ctx.page, 'fuel');
         await header.filter({ hasText: /2,345 cal$/ }).waitFor();

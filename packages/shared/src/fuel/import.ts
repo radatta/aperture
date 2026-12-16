@@ -128,31 +128,44 @@ function libraryRow(r: Record<string, unknown>, i: number, out: ParsedFuelImport
   }
   const allergens = Array.isArray(r.allergens)
     ? (r.allergens as unknown[]).filter((a): a is string => typeof a === 'string' && !!foldTag(a))
-    : null;
+    : r.allergens === undefined
+      ? undefined
+      : null;
   for (const a of allergens ?? []) if (!out.tags.includes(foldTag(a))) out.tags.push(foldTag(a));
   const src = str(r.source);
+  // A column the file lacks stays undefined: a new food takes its default, a known one keeps what it has.
+  const given = <T>(keys: string[], v: T) => (keys.some((k) => r[k] !== undefined) ? v : undefined);
   out.foods.push({
     name: name.slice(0, FUEL_LIMITS.name),
     brand,
-    kind: chain ? 'restaurant' : null,
+    kind: chain ? 'restaurant' : undefined,
     basis,
-    servingLabel: str(r.serving_label ?? r.servingLabel),
-    servingSize: servingSize != null && servingSize > 0 ? servingSize : null,
-    servingUnit,
+    servingLabel: given(['serving_label', 'servingLabel'], str(r.serving_label ?? r.servingLabel)),
+    servingSize: given(
+      ['serving_g_or_ml', 'servingSize'],
+      servingSize != null && servingSize > 0 ? servingSize : null,
+    ),
+    servingUnit: servingUnit ?? given(['serving_unit', 'servingUnit'], null),
     cal,
     proteinG: p,
     fatG: f,
     carbsG: c,
-    sugarG: num(r.sugar_g ?? r.sugarG),
-    fiberG: num(r.fiber_g ?? r.fiberG),
-    sodiumMg: num(r.sodium_mg ?? r.sodiumMg),
+    sugarG: given(['sugar_g', 'sugarG'], num(r.sugar_g ?? r.sugarG)),
+    fiberG: given(['fiber_g', 'fiberG'], num(r.fiber_g ?? r.fiberG)),
+    sodiumMg: given(['sodium_mg', 'sodiumMg'], num(r.sodium_mg ?? r.sodiumMg)),
     allergens,
-    source: src && SOURCES.includes(src as FoodSource) ? (src as FoodSource) : 'import',
-    sourceUrl: str(r.source_url ?? r.sourceUrl),
-    asOf: str(r.as_of ?? r.asOf),
-    confidence: normConfidence(r.confidence),
-    place: chain,
-    notes: (str(r.note ?? r.notes ?? r.detail) ?? '').slice(0, FUEL_LIMITS.note),
+    source: given(
+      ['source'],
+      src && SOURCES.includes(src as FoodSource) ? (src as FoodSource) : 'import',
+    ),
+    sourceUrl: given(['source_url', 'sourceUrl'], str(r.source_url ?? r.sourceUrl)),
+    asOf: given(['as_of', 'asOf'], str(r.as_of ?? r.asOf)),
+    confidence: given(['confidence'], normConfidence(r.confidence)),
+    place: chain ?? undefined,
+    notes: given(
+      ['note', 'notes', 'detail'],
+      (str(r.note ?? r.notes ?? r.detail) ?? '').slice(0, FUEL_LIMITS.note),
+    ),
   });
 }
 
@@ -335,6 +348,15 @@ export function chunkFuelImport(
   if (p.profile) (chunks[0] ??= {}).profile = p.profile;
   return chunks;
 }
+
+// A check writes nothing, so each chunk brings the file's profile: its warnings match the import's, where the
+// first chunk has saved it.
+export const dryRunChunks = (p: ParsedFuelImport, size?: number): FuelImportChunk[] =>
+  chunkFuelImport(p, size).map((c) => ({
+    ...c,
+    ...(p.profile && { profile: p.profile }),
+    dryRun: true,
+  }));
 
 // The span of days a seed covers, for the read-back after an import.
 export const importSpan = (p: ParsedFuelImport): { from: string; to: string } | null => {

@@ -34,7 +34,7 @@ describe('Settings › Fuel: targets', () => {
     await screen.findByText(/No targets yet/);
     await user.type(screen.getByLabelText('Cal'), '2000');
     await user.click(screen.getByRole('button', { name: 'Save targets' }));
-    await waitFor(() => expect(alerts()).toMatch(/cal, proteinG, fatG and carbsG/));
+    await waitFor(() => expect(alerts()).toMatch(/need cal, protein, fat and carbs/));
     expect(screen.getByLabelText<HTMLInputElement>('Cal').value).toBe('2000');
     expect((await api.getNutritionTargets()).versions).toHaveLength(0);
     expect(await closedHeader(user)).toBe('FuelNot saved');
@@ -50,6 +50,16 @@ describe('Settings › Fuel: targets', () => {
     await user.click(screen.getByRole('button', { name: 'Save targets' }));
     expect(alerts()).toMatch(/Protein g must be a number/);
     expect(set).not.toHaveBeenCalled();
+  });
+
+  it('a number over the cap is refused in the form’s words', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<FuelSection />, { api: stub() });
+    await screen.findByText(/No targets yet/);
+    await user.type(screen.getByLabelText('Protein g'), '99999');
+    await user.click(screen.getByRole('button', { name: 'Save targets' }));
+    await waitFor(() => expect(alerts()).toMatch(/protein must be a number from 0 to/));
+    expect(alerts()).not.toMatch(/proteinG/);
   });
 
   it('saves a version, lists it, and a later version carries blank numbers over', async () => {
@@ -69,6 +79,13 @@ describe('Settings › Fuel: targets', () => {
     await screen.findByText(
       /Today: 2,000 cal · 150 g protein · 60 g fat · 200 g carbs · 8,000 steps/,
     );
+    // Only the space after a dot can break: no line starts with a dot or splits a number from its word.
+    expect(screen.getByText(/^Today:/).textContent).toBe(
+      'Today: 2,000_cal_· 150_g_protein_· 60_g_fat_· 200_g_carbs_· 8,000_steps'.replaceAll(
+        '_',
+        '\u00a0',
+      ),
+    );
     expect(screen.getByLabelText<HTMLInputElement>('Cal').value).toBe('');
     expect(
       within(screen.getByRole('list', { name: 'Target versions' })).getAllByRole('listitem'),
@@ -80,7 +97,7 @@ describe('Settings › Fuel: targets', () => {
     await user.click(screen.getByRole('button', { name: 'Save targets' }));
     await waitFor(() =>
       expect(screen.getByText(/2099-01-01/).closest('li')!.textContent).toMatch(
-        /2,000 cal · 160 g protein · 60 g fat/,
+        /2,000\scal\s· 160\sg\sprotein\s· 60\sg\sfat/,
       ),
     );
     const { versions } = await api.getNutritionTargets();

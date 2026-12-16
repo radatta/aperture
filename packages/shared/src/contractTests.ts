@@ -11,6 +11,7 @@ import { fluxWeekStart } from './flux/history';
 import { REP_NO_SPLIT_ERROR } from './split';
 import { financeSplitContract } from './financeSplitContract';
 import { fuelContract } from './fuel/contract';
+import { bodyContract } from './fuel/bodyContract';
 import { FUTURE_DAY_ERROR, TIMED_NO_PLAN_ERROR } from './machines';
 import { PULSE_GRACE_MIN, PULSE_PARENT_ERROR, PULSE_WINDOW_MIN } from './pulse';
 import {
@@ -192,6 +193,7 @@ export function runApiContract(
     };
 
     fuelContract({ api: () => api, at, advance });
+    bodyContract({ api: () => api, at, advance });
 
     it('logs: create is retrievable by its own day, and updates', async () => {
       const e = await api.createLogEntry('shipped it', '2026-08-04');
@@ -2630,6 +2632,8 @@ export function runApiContract(
       expect(Object.keys(data).sort()).toEqual(
         [
           'attachments',
+          'bodyActivities',
+          'bodyCheckins',
           'categories',
           'coachAttempts',
           'coachDays',
@@ -2669,6 +2673,7 @@ export function runApiContract(
           'stories',
           'tasks',
           'userId',
+          'weighIns',
         ].sort(),
       );
       expect(data.tasks.map((x) => x.id)).toContain(t.id);

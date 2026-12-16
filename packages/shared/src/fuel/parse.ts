@@ -3,6 +3,7 @@
 // (A model-backed fallback for unknown or low items in the in-app quick add could sit behind this later.)
 import type { Food, FoodUnit, FuelConfidence, ParsedFoodItem, ParseFoodResult } from './types';
 import { FUEL_LIMITS } from './types';
+import type { AllergenFacts } from './foods';
 import { allergenWarnings, normText, scaleFood, wordsOf } from './foods';
 import { UNIT_PATTERN, toMetric } from './units';
 
@@ -233,7 +234,7 @@ export function amountWords(part: string, name: string): string {
   const rest = i < 0 ? '' : part.slice(0, i) + ' ' + part.slice(i + name.length);
   return rest
     .replace(/\b(?:my\s+)?usual\b/gi, ' ')
-    .replace(/\s+(?:of|the)\s*$/i, '')
+    .replace(/(?:\s+(?:of|the|my|an?))+\s*$/i, '') // "half of a" → "half"; "a" alone stays, an amount of one
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -242,6 +243,11 @@ export function parseFoodText(
   text: string,
   foods: readonly Food[],
   profileAllergens: readonly string[] = [],
+  // The engine passes the stored rows' facts: a combo filled in on read may have lost its known tags.
+  factsOf: (f: Food) => AllergenFacts = (f) => ({
+    tags: f.allergens ?? [],
+    unpublished: f.allergens === null,
+  }),
 ): ParseFoodResult {
   if (text.length > FUEL_LIMITS.parseText)
     throw new Error(`Text over ${FUEL_LIMITS.parseText} characters`);
@@ -317,7 +323,7 @@ export function parseFoodText(
       assumptions,
       allergens: m.food.allergens,
     });
-    warnings.push(...allergenWarnings(m.food.name, m.food.allergens, profileAllergens, m.food.id));
+    warnings.push(...allergenWarnings(m.food.name, factsOf(m.food), profileAllergens, m.food.id));
   }
   return { items, warnings };
 }

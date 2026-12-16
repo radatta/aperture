@@ -16,7 +16,9 @@ import {
   targetsOn,
 } from './calc';
 import {
+  allergenFacts,
   allergenWarnings,
+  MACRO_WORDS,
   checkDay,
   checkEatenAt,
   checkEnum,
@@ -29,11 +31,25 @@ import {
   foodKey,
   listUsualFoods,
   normText,
+  resolveFood,
   resolveFoods,
   scaleFood,
   searchFoodList,
 } from './foods';
+import type { AllergenFacts } from './foods';
 import { matchFood, parseFoodText } from './parse';
+import { BodyEngine, liveBody } from './bodyEngine';
+import type { BodyRows, BodyStore } from './bodyEngine';
+import type {
+  ActivityInput,
+  ActivityPatch,
+  BodyExport,
+  BodyWriteResult,
+  CheckinPatch,
+  WeighInInput,
+  WeighInWriteResult,
+  WeightSeries,
+} from './bodyTypes';
 import type {
   Food,
   FoodDay,
@@ -69,10 +85,13 @@ export interface FuelDayRows {
 // Storage. Reads are strongly consistent where the engine decides from them (an import's dedupe, a CAS).
 // Every `replace*` is a compare-and-set on the row's `updatedAt` (null = the row must not exist) and answers
 // whether it won; the engine re-reads and retries a lost one.
-export interface FuelStore {
+// The body rows (bodyEngine.ts) share the day collection, so one store holds both.
+export interface FuelStore extends BodyStore {
   // `consistent`: a strongly consistent read — every read in a write request, so a CAS retry and the view a
   // write answers both see the write.
   dayRows(day: string, consistent?: boolean): Promise<FuelDayRows>;
+  // A day's food and body rows from one read of the day collection (the day view).
+  dayWithBody(day: string, consistent?: boolean): Promise<{ rows: FuelDayRows; body: BodyRows }>;
   rangeRows(from: string, to: string, consistent?: boolean): Promise<FuelDayRows[]>; // only days with a row
   foods(consistent?: boolean): Promise<Food[]>; // tombstones included
   targets(consistent?: boolean): Promise<NutritionTargets[]>; // tombstones included
@@ -89,10 +108,11 @@ export interface FuelStore {
   putTargetsIfAbsent(t: NutritionTargets): Promise<boolean>;
   replaceTargets(t: NutritionTargets, expectedUpdatedAt: number): Promise<boolean>;
   putProfile(p: NutritionProfile): Promise<void>;
-  all(): Promise<FuelExport>;
+  all(): Promise<FoodExport & BodyExport>; // one read of the day collection; body tombstones included
 }
 
-export interface FuelExport {
+// The food rows as the store holds them; the export adds the body rows (FuelExport).
+export interface FoodExport {
   foods: Food[];
   foodEntries: FoodEntry[];
   foodDays: FoodDay[];
@@ -100,6 +120,7 @@ export interface FuelExport {
   nutritionTargets: NutritionTargets[];
   nutritionProfile: NutritionProfile | null;
 }
+export interface FuelExport extends FoodExport, BodyExport {}
 
 export interface FuelContext {
   now(): number;
@@ -150,10 +171,11 @@ export const FOOD_INPUT_KEYS = [
   'components',
 ] as const satisfies readonly (keyof FoodInput)[];
 
-// A stored food back as the input that would write it (the Settings editor, a re-save).
+// A food back as the input that would write it (the Settings editor, a re-save). A combo's allergens are read from
+// its components, so they are left out: sent back, they would stick as its own.
 export function foodInputOf(f: Food): FoodInput & { id: string } {
   const out: Record<string, unknown> = { id: f.id };
-  for (const k of FOOD_INPUT_KEYS) out[k] = f[k];
+  for (const k of FOOD_INPUT_KEYS) if (k !== 'allergens' || !f.components?.length) out[k] = f[k];
   return out as unknown as FoodInput & { id: string };
 }
 
@@ -197,7 +219,7 @@ export function newFoodRow(
     sugarG: input.sugarG ?? null,
     fiberG: input.fiberG ?? null,
     sodiumMg: input.sodiumMg ?? null,
-    allergens: input.allergens === undefined ? [] : input.allergens,
+    allergens: input.allergens ?? null, // left out = not published, never "none"
     source: input.source ?? 'estimate',
     sourceUrl: input.sourceUrl ?? null,
     asOf: input.asOf ?? null,
@@ -249,22 +271,49 @@ const metaSet = (m: FoodDay | null): boolean =>
 export class FuelEngine {
   // Set by the first write: from then on every read is strongly consistent (FuelStore).
   private strong = false;
+  // The body methods' rules (body.md), sharing this engine's store, clock and strong-read flag.
+  private readonly body: BodyEngine<FuelDayView>;
 
   constructor(
     private readonly store: FuelStore,
     private readonly ctx: FuelContext,
-  ) {}
+  ) {
+    this.body = new BodyEngine<FuelDayView>({
+      store,
+      now: ctx.now,
+      newId: ctx.newId,
+      userId: ctx.userId,
+      timeZone: ctx.timeZone,
+      dayStartHour: ctx.dayStartHour,
+      strong: () => this.strong,
+      wrote: () => {
+        this.strong = true;
+      },
+      view: (day) => this.getFuelDay({ day }),
+      activityNote: async () => (await this.getNutritionProfile()).activityNote,
+    });
+  }
 
   private async today(): Promise<string> {
     return entryDay(this.ctx.now(), this.ctx.timeZone, await this.ctx.dayStartHour());
   }
 
-  private async libraryAndProfile(): Promise<{ foods: Food[]; profile: NutritionProfile }> {
+  // Combos filled in, and each food's allergen facts from its stored row.
+  private async libraryAndProfile(): Promise<{
+    foods: Food[];
+    factsOf: (f: Food) => AllergenFacts;
+    profile: NutritionProfile;
+  }> {
     const [foods, profile] = await Promise.all([
       this.store.foods(this.strong),
       this.store.profile(this.strong),
     ]);
-    return { foods: resolveFoods(live(foods)), profile: profile ?? EMPTY_PROFILE };
+    const stored = new Map(live(foods).map((f) => [f.id, f]));
+    return {
+      foods: resolveFoods([...stored.values()]),
+      factsOf: (f) => allergenFacts(stored.get(f.id) ?? f, stored),
+      profile: profile ?? EMPTY_PROFILE,
+    };
   }
 
   // --- reads ---------------------------------------------------------------
@@ -273,15 +322,16 @@ export class FuelEngine {
     const today = await this.today();
     const day = input.day ?? today;
     checkDay(day);
-    const [rows, targets] = await Promise.all([
-      this.store.dayRows(day, this.strong),
+    const [{ rows, body }, targets] = await Promise.all([
+      this.store.dayWithBody(day, this.strong),
       this.store.targets(this.strong),
     ]);
-    return this.compose(rows, targets, today, !!input.stats);
+    return this.compose(rows, body, targets, today, !!input.stats);
   }
 
   private async compose(
     rows: FuelDayRows,
+    body: BodyRows,
     targets: NutritionTargets[],
     today: string,
     withStats: boolean,
@@ -324,6 +374,7 @@ export class FuelEngine {
       lastFluxDay,
       daysSinceFlux: lastFluxDay ? daysBetween(lastFluxDay, day) : null,
       stats,
+      body: this.body.dayView(body),
     };
   }
 
@@ -353,8 +404,8 @@ export class FuelEngine {
 
   async parseFood(text: string): Promise<ParseFoodResult> {
     if (typeof text !== 'string' || !text.trim()) throw new Error('Nothing to parse');
-    const { foods, profile } = await this.libraryAndProfile();
-    return parseFoodText(text, foods, profile.allergens);
+    const { foods, factsOf, profile } = await this.libraryAndProfile();
+    return parseFoodText(text, foods, profile.allergens, factsOf);
   }
 
   async getNutritionTargets(
@@ -378,6 +429,7 @@ export class FuelEngine {
   async exportAll(): Promise<FuelExport> {
     const x = await this.store.all();
     return {
+      ...liveBody(x),
       foods: live(x.foods),
       foodEntries: live(x.foodEntries),
       foodDays: x.foodDays.filter(metaSet),
@@ -385,6 +437,30 @@ export class FuelEngine {
       nutritionTargets: live(x.nutritionTargets),
       nutritionProfile: x.nutritionProfile,
     };
+  }
+
+  // --- body (bodyEngine.ts holds the rules) ------------------------------------
+
+  setCheckin(day: string | null | undefined, patch: CheckinPatch): Promise<BodyWriteResult> {
+    return this.body.setCheckin(day, patch);
+  }
+  setWeighIn(
+    day: string | null | undefined,
+    input: WeighInInput | null,
+  ): Promise<WeighInWriteResult> {
+    return this.body.setWeighIn(day, input);
+  }
+  listWeights(range: { from: string; to: string }): Promise<WeightSeries> {
+    return this.body.listWeights(range);
+  }
+  logActivity(input: ActivityInput): Promise<BodyWriteResult> {
+    return this.body.logActivity(input);
+  }
+  updateActivity(day: string, id: string, patch: ActivityPatch): Promise<BodyWriteResult> {
+    return this.body.updateActivity(day, id, patch);
+  }
+  deleteActivity(day: string, id: string): Promise<BodyWriteResult> {
+    return this.body.deleteActivity(day, id);
   }
 
   // --- entry writes --------------------------------------------------------
@@ -413,7 +489,7 @@ export class FuelEngine {
       input.day ?? (first != null ? entryDay(first, this.ctx.timeZone, dsh) : await this.today());
     checkDay(day);
     const loggedBy = input.loggedBy ?? 'app';
-    const { foods, profile } = await this.libraryAndProfile();
+    const { foods, factsOf, profile } = await this.libraryAndProfile();
     const byId = new Map(foods.map((f) => [f.id, f]));
     const rows = await this.store.dayRows(day, this.strong);
     const existing = live(rows.entries);
@@ -465,11 +541,17 @@ export class FuelEngine {
         for (const k of ['cal', 'proteinG', 'fatG', 'carbsG'] as const)
           if (!(macros[k] <= FUEL_LIMITS.macroMax))
             throw new Error(
-              `${food.name}: ${k} at that amount is over ${FUEL_LIMITS.macroMax}; check the amount`,
+              `${food.name}: ${MACRO_WORDS[k]} at that amount is over ${FUEL_LIMITS.macroMax}; check the amount`,
             );
       }
       const name = ((!matched && it.name?.trim()) || food?.name || '').slice(0, FUEL_LIMITS.name);
+      // An item's own tags are the entry's snapshot, but they never hide a match the library food has.
+      const known = food && factsOf(food);
       const tags = it.allergens ?? food?.allergens ?? null;
+      const facts = {
+        tags: [...(it.allergens ?? []), ...(known?.tags ?? [])],
+        unpublished: it.allergens ? false : (known?.unpublished ?? true),
+      };
       const entry: FoodEntry = {
         id: it.id ?? this.ctx.newId(),
         userId: this.ctx.userId,
@@ -512,7 +594,7 @@ export class FuelEngine {
             text: `${dup.name} was already logged on ${day} moments ago (${dup.id}); delete one if this is a retry`,
           });
       }
-      warnings.push(...allergenWarnings(entry.name, tags, profile.allergens, entry.id));
+      warnings.push(...allergenWarnings(entry.name, facts, profile.allergens, entry.id));
       planned.push(entry);
     }
     const created: string[] = [];
@@ -726,6 +808,7 @@ export class FuelEngine {
         }
       }
       const now = this.ctx.now();
+      const byId = new Map(liveFoods.map((f) => [f.id, f]));
       const profile = cache
         ? cache.profile
         : ((await this.store.profile(this.strong)) ?? EMPTY_PROFILE);
@@ -744,13 +827,22 @@ export class FuelEngine {
       if (!cur) {
         if (liveFoods.length >= FUEL_LIMITS.foods)
           throw new Error(`The library holds at most ${FUEL_LIMITS.foods} foods`);
-        const food = newFoodRow(input, { id: this.ctx.newId(), userId: this.ctx.userId, now });
+        // What an import's file doesn't say about a new food: where it came from, and how sure it is.
+        const row = fromImport
+          ? { ...input, source: input.source ?? 'import', confidence: input.confidence ?? 'low' }
+          : input;
+        const food = newFoodRow(row, { id: this.ctx.newId(), userId: this.ctx.userId, now });
         out = {
-          food,
+          food: resolveFood(food, byId),
           created: true,
           changed: true,
           deletedEarlier: false,
-          warnings: allergenWarnings(food.name, food.allergens, profile.allergens, food.id),
+          warnings: allergenWarnings(
+            food.name,
+            allergenFacts(food, byId),
+            profile.allergens,
+            food.id,
+          ),
         };
         return write(food, null);
       }
@@ -789,13 +881,13 @@ export class FuelEngine {
           JSON.stringify((next as unknown as Record<string, unknown>)[k]),
       );
       out = {
-        food: next,
+        food: resolveFood(next, byId),
         created: false,
         changed,
         deletedEarlier: false,
         warnings: [
           ...warnings,
-          ...allergenWarnings(next.name, next.allergens, profile.allergens, next.id),
+          ...allergenWarnings(next.name, allergenFacts(next, byId), profile.allergens, next.id),
         ],
       };
       if (!changed) return true;
@@ -869,11 +961,16 @@ export class FuelEngine {
       if ((input[k] ?? '').length > FUEL_LIMITS.note)
         throw new Error(`${k} over ${FUEL_LIMITS.note} characters`);
     const cur = (await this.store.profile(this.strong)) ?? EMPTY_PROFILE;
+    const next = this.mergeProfile(cur, input);
+    await this.store.putProfile(next);
+    return next;
+  }
+
+  private mergeProfile(cur: NutritionProfile, input: ProfileInput): NutritionProfile {
     const next: NutritionProfile = { ...cur, updatedAt: this.ctx.now() };
     for (const [k, v] of Object.entries(input))
       if (v !== undefined) (next as unknown as Record<string, unknown>)[k] = v;
     next.allergens = [...new Set((next.allergens ?? []).map((a) => a.trim()).filter(Boolean))];
-    await this.store.putProfile(next);
     return next;
   }
 
@@ -919,7 +1016,10 @@ export class FuelEngine {
       stale: false,
     };
     if (chunk.profile) {
-      if (!dry) cache.profile = await this.setNutritionProfile(chunk.profile);
+      // The check warns by the file's tags too, without saving them.
+      cache.profile = dry
+        ? this.mergeProfile(cache.profile, chunk.profile)
+        : await this.setNutritionProfile(chunk.profile);
       res.profile = 'written';
     }
     for (const f of chunk.foods ?? []) {

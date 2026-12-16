@@ -4,7 +4,7 @@
 plus steps. Claude logs over MCP and the app logs by quick add, a usuals chip or an entry's sheet. Settings ›
 Fuel holds the targets versions, the food rules (allergen tags and notes), the importer and the steps
 Shortcut's health token. It was built on `fuel-core` in 2026-12. Phase 1 is this doc; the night check-in,
-weigh-ins and history charts are later lanes (_Room for later_).
+weigh-ins and activities are [body.md](body.md), and history charts a later lane (_Room for later_).
 
 **Energy is "cal" in every label, never "kcal". Amounts are stored metric (g, ml).** A food day is the app day:
 `dayKeyInZone` with the `dayStartHour` setting, so an entry at 01:30 lands on the day before.
@@ -61,11 +61,15 @@ The user's partition, no GSI:
 | `fuel#d#<day>#e#<id>`              | a food entry                         |
 | `fuel#d#<day>#m`                   | the day's partial flag, note, hunger |
 | `fuel#d#<day>#s`                   | the day's steps                      |
+| `fuel#d#<day>#w`                   | the day's weigh-in ([body](body.md)) |
+| `fuel#d#<day>#c`                   | the day's check-in ([body](body.md)) |
+| `fuel#d#<day>#a#<id>`              | an activity ([body](body.md))        |
 | `fuel#food#<id>`                   | a food or combo                      |
 | `fuel#target#<effectiveFrom>#<id>` | one targets version                  |
 | `fuel#profile`                     | the nutrition profile (food rules)   |
 
-- One prefix Query on `fuel#d#<day>#` returns everything a day view needs; a range is a BETWEEN Query.
+- One prefix Query on `fuel#d#<day>#` returns everything a day view needs, food and body rows alike (the store
+  parses both from it); a range is a BETWEEN Query. The food and body readers each skip the other's suffixes.
 - Entries, foods and targets versions are soft-deleted (`deletedAt`). The meta, steps and profile rows are
   singletons that are never deleted: clearing one overwrites it with its empty value, and reads, lists and
   export treat an empty row as none ([TECH §2](../../arch/TECH.md)). Clearing steps on a day without a count
@@ -84,7 +88,11 @@ The profile holds free lowercase allergen tags, allergen notes and diet notes (S
 - `logFood`, `upsertFood` and the importer **warn** when a food's tags (or a log item's own) meet the
   profile's, and still write. The entry records what was eaten: a refusal loses a true log and teaches the
   caller to retry without tags.
-- A food with `allergens: null` (not published) gives its own "not published" warning.
+- A food with `allergens: null` (not published) gives its own "not published" warning. A new food saved without
+  `allergens` is `null`; `[]` means the source says there are none, so only a caller can say it.
+- A combo's allergens are its components' plus any tags of its own, derived on read like its macros. One
+  unpublished component makes the combo `null`, and its warnings name both the match and the unpublished part.
+- A log item's own tags become the entry's snapshot; they never hide a match its library food has.
 - The import check lists the file's distinct tags and which ones match the profile, so a vocabulary mismatch
   shows before anything is written.
 
@@ -106,7 +114,8 @@ Deterministic, shared (`parse.ts`), and writes nothing. The in-app quick add cal
 - A mass against a volume serving (or the reverse) scales 1:1, is marked low, and says so in `assumptions`.
 - The quick add shows the assumption on a low item, and a "Did you mean" select when it has several
   candidates; picking another with no amount words takes that food's own default. An unknown food blocks with an inline error, keeps the
-  text and offers macro fields.
+  text and offers macro fields: the numbers typed there are for what was eaten, so a share in the text ("half a …")
+  stays in the amount words and scales nothing.
 
 ## 5. MCP
 
@@ -177,7 +186,8 @@ sends the chunks to `importFuel`; a chunk that fails says where it stopped, and 
 - Library rows: `chain` or `brand_or_chain` becomes the brand, `item` the name. A row missing a macro is
   skipped with its row number. Confidence reads by its leading word. A missing serving unit reads as g and is
   counted in the check.
-- **Leaves the user's edits alone, except the profile's.** A food the user deleted is counted `deletedEarlier`, never recreated. A
+- **Leaves the user's edits alone, except the profile's.** A food the user deleted is counted `deletedEarlier`, never recreated. A column
+  the file lacks (allergens, serving, notes, source) is left as it is on a food already there. A
   day's partial flag and note are written only while the day has none. The profile sends only the fields the
   file carries, and those overwrite any later edit to the same field. A usual with a default amount keeps its basis and serving (the default is counted in them) and
   the check says so. The usual flags never move.
@@ -214,9 +224,8 @@ ledger kind is recorded and cleaned.
 
 ## 11. Room for later
 
-- Night check-in: a `fuel#d#<day>#c` row in the same day collection; `hunger` already sits on the meta row.
-- Weigh-ins and activities: `fuel#d#<day>#w#<id>` and `fuel#d#<day>#a#<id>`; the health token serves more
-  Shortcut posts on sibling routes.
+- More Shortcut posts on sibling routes of the health token (the check-in, weigh-ins and activities are built:
+  [body](body.md)).
 - History charts: `listFuelDays` is their data; `/fuel` takes child routes.
 - Siri quick-log: a token route calling the same parse and log methods.
 - Bank-charge prompts: `transactionId` on the entry and `place` on the food are stored now.

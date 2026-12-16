@@ -82,6 +82,9 @@ describe('Home never shows a failed read as empty', () => {
     await user.click(await screen.findByRole('button', { name: 'Night' }));
     await screen.findByText('Couldn’t load today’s food.');
     expect(screen.queryByText(/^0 .*cal/)).toBeNull();
+    // The check-in over an unknown row would overwrite what it can't see: no form, no ask (T20).
+    expect(screen.queryByRole('radiogroup')).toBeNull();
+    expect(screen.queryByText(/did you log everything/)).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Morning' }));
     await screen.findByText('Fuel · couldn’t load');
   });

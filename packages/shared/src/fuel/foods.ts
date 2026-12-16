@@ -23,6 +23,14 @@ import {
   SERVING_UNITS,
 } from './types';
 
+// The screens show a refusal as it is, so it names a macro in their words, not its field key.
+export const MACRO_WORDS = {
+  cal: 'cal',
+  proteinG: 'protein',
+  fatG: 'fat',
+  carbsG: 'carbs',
+} as const;
+
 export const normText = (s: string): string =>
   s
     .toLowerCase()
@@ -59,34 +67,52 @@ export function allergenHits(
   return [...new Set(tags.filter((t) => want.has(foldTag(t))).map(foldTag))];
 }
 
-// Warnings for one food (or one free item) against the profile: a match, or tags not published.
+// What is known of a food's allergens: the tags, and whether any part of it is unpublished.
+export interface AllergenFacts {
+  tags: string[];
+  unpublished: boolean;
+}
+
+// A combo's facts are its components' (a missing one counts as unpublished) plus any tags of its own, so a
+// combo saved without tags, or with an empty list, never hides what is in it.
+export function allergenFacts(
+  f: Pick<Food, 'allergens' | 'components'>,
+  byId: ReadonlyMap<string, Pick<Food, 'allergens'>>,
+): AllergenFacts {
+  if (!f.components?.length) return { tags: f.allergens ?? [], unpublished: f.allergens === null };
+  const parts = f.components.map((c) => byId.get(c.foodId)?.allergens ?? null);
+  return {
+    tags: [...new Set([...(f.allergens ?? []), ...parts.flatMap((p) => p ?? [])])],
+    unpublished: parts.includes(null),
+  };
+}
+
+// Warnings for one food (or one free item) against the profile: a match, and tags not published. A combo can
+// be both.
 export function allergenWarnings(
   name: string,
-  tags: readonly string[] | null | undefined,
+  facts: AllergenFacts,
   profile: readonly string[],
   id?: string,
 ): FuelWarning[] {
   if (!profile.length) return [];
-  const hits = allergenHits(tags, profile);
+  const out: FuelWarning[] = [];
+  const hits = allergenHits(facts.tags, profile);
   if (hits.length)
-    return [
-      {
-        kind: 'allergen',
-        name,
-        id,
-        text: `${name} is tagged ${hits.join(', ')}, which is on the profile's allergen list`,
-      },
-    ];
-  if (tags === null)
-    return [
-      {
-        kind: 'allergens_unpublished',
-        name,
-        id,
-        text: `${name}: allergens not published, check before eating`,
-      },
-    ];
-  return [];
+    out.push({
+      kind: 'allergen',
+      name,
+      id,
+      text: `${name} is tagged ${hits.join(', ')}, which is on the profile's allergen list`,
+    });
+  if (facts.unpublished)
+    out.push({
+      kind: 'allergens_unpublished',
+      name,
+      id,
+      text: `${name}: allergens not published${hits.length ? ' for part of it' : ''}, check before eating`,
+    });
+  return out;
 }
 
 // A combo's macros per serving: the sum of its components, each scaled at its amount. Components that are
@@ -108,12 +134,24 @@ export function comboMacros(
   return sum;
 }
 
-// The library with combos' macros filled in (derived on read, so nothing goes stale).
+// A combo with its macros and allergens filled in; any other food as it is. One unpublished component makes the
+// combo's allergens null: a partial list would read as the whole one. So warnings take allergenFacts from the
+// STORED row: on this one, a null has already dropped the known tags.
+export function resolveFood(f: Food, byId: ReadonlyMap<string, Food>): Food {
+  if (!f.components?.length) return f;
+  const a = allergenFacts(f, byId);
+  return {
+    ...f,
+    ...comboMacros(f, byId),
+    basis: 'per_serving',
+    allergens: a.unpublished ? null : a.tags,
+  };
+}
+
+// The library with its combos filled in (derived on read, so nothing goes stale).
 export function resolveFoods(foods: readonly Food[]): Food[] {
   const byId = new Map(foods.map((f) => [f.id, f]));
-  return foods.map((f) =>
-    f.components?.length ? { ...f, ...comboMacros(f, byId), basis: 'per_serving' as const } : f,
-  );
+  return foods.map((f) => resolveFood(f, byId));
 }
 
 const basisUnit = (f: Pick<Food, 'basis'>): 'g' | 'ml' | 'serving' =>
@@ -286,7 +324,8 @@ export function checkFoodInput(f: FoodInput): void {
   if (!['per_serving', 'per_100g', 'per_100ml'].includes(f.basis))
     throw new Error('basis must be per_serving, per_100g or per_100ml');
   for (const k of ['cal', 'proteinG', 'fatG', 'carbsG'] as const)
-    if (!macroOk(f[k])) throw new Error(`${k} must be a number from 0 to ${FUEL_LIMITS.macroMax}`);
+    if (!macroOk(f[k]))
+      throw new Error(`${MACRO_WORDS[k]} must be a number from 0 to ${FUEL_LIMITS.macroMax}`);
   if (f.confidence != null && !CONF.includes(f.confidence))
     throw new Error('confidence must be high, medium or low');
   checkEnum('kind', f.kind);
@@ -333,7 +372,7 @@ export function checkLogItem(it: LogFoodItem): void {
   checkEnum('source', it.source);
   for (const k of ['cal', 'proteinG', 'fatG', 'carbsG'] as const)
     if (it[k] != null && !macroOk(it[k]))
-      throw new Error(`${k} must be a number from 0 to ${FUEL_LIMITS.macroMax}`);
+      throw new Error(`${MACRO_WORDS[k]} must be a number from 0 to ${FUEL_LIMITS.macroMax}`);
   if (!it.foodId && (it.cal == null || it.proteinG == null || it.fatG == null || it.carbsG == null))
     throw new Error(
       `"${it.name ?? ''}" is not in the library: give cal, proteinG, fatG and carbsG`,
@@ -347,7 +386,7 @@ export function checkTargetsInput(t: TargetsInput, live: NutritionTargets | null
   checkDay(t.effectiveFrom);
   for (const k of ['cal', 'proteinG', 'fatG', 'carbsG'] as const)
     if (t[k] != null && !(finite(t[k]) && t[k] >= 0 && t[k] <= FUEL_LIMITS.macroMax))
-      throw new Error(`${k} must be a number from 0 to ${FUEL_LIMITS.macroMax}`);
+      throw new Error(`${MACRO_WORDS[k]} must be a number from 0 to ${FUEL_LIMITS.macroMax}`);
   if (
     t.steps != null &&
     !(Number.isInteger(t.steps) && t.steps >= 0 && t.steps <= FUEL_LIMITS.stepsMax)
@@ -362,7 +401,7 @@ export function checkTargetsInput(t: TargetsInput, live: NutritionTargets | null
     carbsG: t.carbsG ?? live?.carbsG,
   };
   if (m.cal == null || m.proteinG == null || m.fatG == null || m.carbsG == null)
-    throw new Error('The first targets need cal, proteinG, fatG and carbsG');
+    throw new Error('The first targets need cal, protein, fat and carbs');
   return m as Macros;
 }
 

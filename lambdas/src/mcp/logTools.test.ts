@@ -236,6 +236,7 @@ interface DayOut {
     remaining: { cal: number } | null;
     entries: { name: string; amountText: string; cal: number; confidence: string }[];
     steps: number | null;
+    body: { weighIn: { kg: number } | null; checkin: unknown; activities: { kind: string }[] };
   };
 }
 
@@ -393,13 +394,24 @@ describe('get_day', () => {
       ],
     });
     await backend.setFoodDay('2026-11-05', { steps: 5000 });
+    await backend.setWeighIn('2026-11-05', { kg: 74 });
+    await backend.logActivity({ day: '2026-11-05', kind: 'walk', minutes: 30 });
+    dispatched = [];
     const out = (await run('get_day', { day: '2026-11-05' })) as DayOut;
+    // The body block rides the one Fuel day read; no body read of its own.
+    expect(dispatched.filter((m) => m === 'getFuelDay')).toHaveLength(1);
+    expect(dispatched.filter((m) => /Weigh|Checkin|Activit/.test(m))).toEqual([]);
     expect(out.fuel).toMatchObject({
       day: '2026-11-05',
       totals: { cal: 300 },
       target: { cal: 2000 },
       remaining: { cal: 1700 },
       steps: 5000,
+    });
+    expect(out.fuel.body).toMatchObject({
+      weighIn: { kg: 74 },
+      checkin: null,
+      activities: [{ kind: 'walk', minutes: 30 }],
     });
     expect(out.fuel.entries).toEqual([
       expect.objectContaining({
@@ -415,6 +427,7 @@ describe('get_day', () => {
       totals: { cal: 0 },
       entries: [],
       steps: null,
+      body: { weighIn: null, checkin: null, activities: [] },
     });
   });
 

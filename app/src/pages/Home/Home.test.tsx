@@ -1,12 +1,24 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createStubClient } from '../../data/stubClient';
 import { renderApp, renderWithProviders, timersAdopted } from '../../test/utils';
 import { FuelCard } from './FuelCard';
+import { qk } from '../../data/queryKeys';
+import type { FuelDayView } from '@aperture/shared';
 import { realWait } from '../../test/realWait';
 
 beforeEach(() => globalThis.localStorage?.clear());
+
+// The night home's card titles, as fuel-core left them: the check-in adds none (T19).
+const NIGHT_TITLES = [
+  'Today in review',
+  'Done today · estimate vs actual',
+  'Still open — when?',
+  'Fuel',
+  'Habits check',
+  'Reflection',
+];
 
 describe('home mode switch', () => {
   it('pins Night → shows the review layout and paints dark', async () => {
@@ -252,5 +264,161 @@ describe('the Fuel card: the states a seeded run never shows', () => {
     expect(over.className).toMatch(/danger/);
     expect(screen.getByText('2,300 / 2,000 cal')).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/-300/);
+  });
+});
+
+describe('the night Fuel card: pill, the partial ask and the check-in (T18, T19)', () => {
+  // The ask reads the wall clock: pin it either side of 21:30 (the runner's zone is the user's).
+  const at = (hh: number, mm: number) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 7, 20, hh, mm));
+  };
+  afterEach(() => vi.useRealTimers());
+  const night = async (patch: Record<string, unknown>) => {
+    const api = createStubClient({ seed: false, storageKey: `fuel-night-${Math.random()}` });
+    const real = await api.getFuelDay();
+    vi.spyOn(api, 'getFuelDay').mockResolvedValue({ ...real, ...patch });
+    const setFoodDayReal = api.setFoodDay.bind(api);
+    const setFoodDay = vi.spyOn(api, 'setFoodDay');
+    const setCheckin = vi.spyOn(api, 'setCheckin');
+    const { client } = renderWithProviders(<FuelCard today={real.day} mode="night" />, { api });
+    await screen.findByRole('radiogroup', { name: 'Energy (1–5)' });
+    return { real, setFoodDay, setFoodDayReal, setCheckin, client };
+  };
+  const ASK = 'Under 1,000 cal — did you log everything?';
+
+  it('a pill per status, in words; none without a target', async () => {
+    at(20, 0);
+    for (const [status, label] of [
+      ['hit', 'On target'],
+      ['close', 'Close'],
+      ['under', 'Under'],
+      ['partial', 'Partial day'],
+    ] as const) {
+      await night({ status });
+      expect(screen.getByText(label)).toBeTruthy();
+      cleanup();
+    }
+    await night({ status: null }); // no target: no status, so no pill
+    for (const label of ['On target', 'Close', 'Under', 'Partial day'])
+      expect(screen.queryByText(label)).toBeNull();
+    cleanup();
+    // While the ask is open the auto "Partial day" isn't a verdict yet: the pill waits for the answer.
+    at(22, 0);
+    await night({ status: 'partial', totals: { cal: 600, proteinG: 0, fatG: 0, carbsG: 0 } });
+    expect(screen.getByText(ASK)).toBeTruthy();
+    expect(screen.queryByText('Partial day')).toBeNull();
+  });
+
+  it('the ask: from 21:30 only, with the flag unset and under 1,000 cal; Yes sets false, No sets true', async () => {
+    at(21, 29);
+    await night({ totals: { cal: 600, proteinG: 0, fatG: 0, carbsG: 0 } });
+    expect(screen.queryByText(ASK)).toBeNull();
+    cleanup();
+
+    at(21, 30);
+    const user = userEvent.setup();
+    const a = await night({ totals: { cal: 600, proteinG: 0, fatG: 0, carbsG: 0 } });
+    expect(screen.getByText(ASK)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/kcal/);
+    await user.click(screen.getByRole('button', { name: 'Yes, it was a light day' }));
+    await waitFor(() => expect(a.setFoodDay).toHaveBeenCalledWith(a.real.day, { partial: false }));
+    // The answer unmounts the button pressed: focus moves on to the check-in, never to the page.
+    await waitFor(() => {
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement?.contains(screen.getByText('Check-in'))).toBe(true);
+    });
+    cleanup();
+
+    const b = await night({ totals: { cal: 600, proteinG: 0, fatG: 0, carbsG: 0 } });
+    await user.click(screen.getByRole('button', { name: 'No, mark partial' }));
+    await waitFor(() => expect(b.setFoodDay).toHaveBeenCalledWith(b.real.day, { partial: true }));
+    cleanup();
+
+    await night({
+      totals: { cal: 600, proteinG: 0, fatG: 0, carbsG: 0 },
+      partial: { flag: false, effective: false },
+    });
+    expect(screen.queryByText(ASK)).toBeNull();
+    cleanup();
+    await night({ totals: { cal: 1000, proteinG: 0, fatG: 0, carbsG: 0 } });
+    expect(screen.queryByText(ASK)).toBeNull();
+  });
+
+  it('an answer moves focus out of the ask, never off a place the user moved it to', async () => {
+    at(21, 30);
+    const user = userEvent.setup();
+    const held = async () => {
+      const a = await night({ totals: { cal: 600, proteinG: 0, fatG: 0, carbsG: 0 } });
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      a.setFoodDay.mockImplementationOnce(async (...args) => {
+        await gate;
+        return a.setFoodDayReal(...args);
+      });
+      await user.click(screen.getByRole('button', { name: 'Yes, it was a light day' }));
+      return async () => {
+        await act(async () => {
+          release();
+          await gate;
+        });
+        await waitFor(() => expect(a.setFoodDay).toHaveBeenCalledTimes(1));
+      };
+    };
+    // Moved into the check-in mid-save: it stays there.
+    let done = await held();
+    const radio = screen.getAllByRole('radio')[0]!;
+    act(() => radio.focus());
+    await done();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(document.activeElement).toBe(radio);
+    cleanup();
+    // Moved to the ask's other button mid-save: still in the ask, so it moves on to the check-in.
+    done = await held();
+    act(() => screen.getByRole('button', { name: 'No, mark partial' }).focus());
+    await done();
+    await waitFor(() => {
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement?.contains(screen.getByText('Check-in'))).toBe(true);
+    });
+  });
+
+  it('the check-in writes nothing on mount, and a tap is one patch for the day', async () => {
+    at(20, 0);
+    const user = userEvent.setup();
+    const { real, setCheckin, setFoodDay } = await night({});
+    expect(setCheckin).not.toHaveBeenCalled();
+    expect(setFoodDay).not.toHaveBeenCalled();
+    const energy = screen.getByRole('radiogroup', { name: 'Energy (1–5)' });
+    await user.click(within(energy).getByRole('radio', { name: '4' }));
+    await waitFor(() => expect(setCheckin).toHaveBeenCalledWith(real.day, { energy: 4 }));
+  });
+
+  it('a check-in answer puts only its check-in in the cache: the cached food half stays', async () => {
+    at(20, 0);
+    const user = userEvent.setup();
+    // The cached day says "light day" (flag false); the stub's answer, built from its own row, says null.
+    const { real, setCheckin, client } = await night({
+      partial: { flag: false, effective: false },
+    });
+    const energy = screen.getByRole('radiogroup', { name: 'Energy (1–5)' });
+    await user.click(within(energy).getByRole('radio', { name: '4' }));
+    await waitFor(() => expect(setCheckin).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        client.getQueryData<FuelDayView>(qk.fuelDay(real.day, false))?.body?.checkin?.energy,
+      ).toBe(4),
+    );
+    expect(client.getQueryData<FuelDayView>(qk.fuelDay(real.day, false))?.partial.flag).toBe(false);
+  });
+
+  it('the night home keeps its card titles: the check-in is inside the Fuel card', async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await timersAdopted();
+    await user.click(screen.getByRole('button', { name: 'Night' }));
+    await screen.findByRole('radiogroup', { name: 'Energy (1–5)' });
+    const titles = [...document.querySelectorAll('span.uppercase')].map((e) => e.textContent);
+    expect(titles).toEqual(NIGHT_TITLES);
   });
 });

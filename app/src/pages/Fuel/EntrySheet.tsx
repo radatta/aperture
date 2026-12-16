@@ -135,7 +135,7 @@ function SheetBody({
       }}
     >
       <div>
-        <Text as="h2" size="lg" weight="semibold">
+        <Text as="h2" size="lg" weight="semibold" className="[overflow-wrap:anywhere]">
           {entry.name}
         </Text>
         <Text as="p" size="xs" tone="muted">

@@ -50,6 +50,7 @@ function itemOf(it: ParsedFoodItem, fix: Fix | undefined, id: string): LogFoodIt
   const m = fix!.manual;
   return {
     ...base,
+    fractionEaten: 1, // the typed numbers are for what was eaten: "half a burrito" is already in them
     name: it.name,
     cal: Number(m.cal),
     proteinG: Number(m.proteinG),
@@ -102,7 +103,7 @@ export function QuickAdd({
     if (!fresh) return check();
     if (unresolved.length > 0)
       return setError(
-        `${unresolved.map((it) => `“${it.name}”`).join(', ')} ${unresolved.length === 1 ? 'isn’t' : 'aren’t'} in your library — add its numbers.`,
+        `${unresolved.map((it) => `“${it.name}”`).join(', ')} ${unresolved.length === 1 ? 'isn’t' : 'aren’t'} in your library — add ${unresolved.length === 1 ? 'its' : 'their'} numbers.`,
       );
     setError(null);
     log.mutate(
@@ -157,7 +158,7 @@ export function QuickAdd({
       )}
       {error && (
         <div role="alert">
-          <Text size="sm" tone="danger">
+          <Text size="sm" tone="danger" className="[overflow-wrap:anywhere]">
             {error}
           </Text>
         </div>
@@ -180,7 +181,7 @@ function ParsedRow({
     return (
       <li className="flex flex-col gap-1">
         <div className="flex items-baseline justify-between gap-2">
-          <Text size="sm">
+          <Text size="sm" className="min-w-0 [overflow-wrap:anywhere]">
             {low && (
               <span className="mr-1 inline-block align-[-2px] text-gold" title="Low confidence">
                 <WarningIcon size={13} />
@@ -195,7 +196,7 @@ function ParsedRow({
             )}
           </Text>
           {it.macros && (
-            <Text size="sm" tabular>
+            <Text size="sm" tabular className="shrink-0">
               {fmtCal(it.macros.cal * it.fractionEaten)} cal
             </Text>
           )}
@@ -220,11 +221,21 @@ function ParsedRow({
     );
   return (
     <li className="flex flex-col gap-2 rounded-xl border border-dashed border-line-strong p-2">
-      <Text size="sm">
+      <Text size="sm" className="[overflow-wrap:anywhere]">
         <span className="mr-1 inline-block align-[-2px] text-gold">
           <WarningIcon size={13} />
         </span>
-        “{it.name}” — not in your library
+        “{it.name}”
+        {amountOf(it) && (
+          <Text size="sm" tone="muted">
+            {' '}
+            · {amountOf(it)}
+          </Text>
+        )}{' '}
+        — not in your library
+      </Text>
+      <Text size="xs" tone="muted">
+        Type the numbers for what you ate.
       </Text>
       <div className="grid grid-cols-4 gap-2">
         {MACROS.map(([k, label]) => (

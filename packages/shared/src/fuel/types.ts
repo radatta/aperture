@@ -1,6 +1,7 @@
 // Fuel: food logging (docs/areas/fuel). Shapes shared by the stub, the Lambda, MCP and the page. Energy is
 // "cal" in every label; amounts are stored metric (g, ml). A food day is the app day (dayStartHour).
 import type { BaseEntity } from '../types';
+import type { BodyDayView } from './bodyTypes';
 
 export type FoodBasis = 'per_serving' | 'per_100g' | 'per_100ml';
 // The enums a caller sends are value lists first, so the type and the runtime check (checkEnum) are one list.
@@ -44,7 +45,7 @@ export interface Food extends BaseEntity, Macros {
   sugarG: number | null;
   fiberG: number | null;
   sodiumMg: number | null;
-  allergens: string[] | null; // null = not published
+  allergens: string[] | null; // null = not published; a combo's are derived on read, like its macros
   source: FoodSource;
   sourceUrl: string | null;
   asOf: string | null;
@@ -157,6 +158,7 @@ export interface FuelDayView {
   lastFluxDay: string | null;
   daysSinceFlux: number | null;
   stats: { d7: FuelStats; d30: FuelStats } | null;
+  body: BodyDayView; // the day's check-in, weigh-in and activities (body.md)
 }
 
 export interface FuelDaySummary {
