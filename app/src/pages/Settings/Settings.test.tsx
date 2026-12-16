@@ -2,9 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderApp } from '../../test/utils';
+import { openAllSettingsSections } from '../../test/settingsSections';
 import { createStubClient } from '../../data/stubClient';
 
-beforeEach(() => globalThis.localStorage?.clear());
+beforeEach(() => {
+  globalThis.localStorage?.clear();
+  openAllSettingsSections();
+});
 
 async function twoCats() {
   const api = createStubClient({ seed: false, storageKey: `settings-${Math.random()}` });
@@ -313,10 +317,16 @@ describe('flux section', () => {
     Element.prototype.scrollIntoView = vi.fn(function (this: Element) {
       scrolled.push(this);
     });
+    // Unseeded: the link alone opens the section, and only for this visit.
+    localStorage.clear();
     const api = createStubClient({ seed: false, storageKey: `settings-${Math.random()}` });
     renderApp({ api, path: '/settings#flux' });
     await screen.findByLabelText('Count sessions as reps of');
     await waitFor(() => expect(scrolled.map((el) => el.id)).toContain('flux'));
+    expect(screen.getByRole('button', { name: /^Flux/ }).getAttribute('aria-expanded')).toBe(
+      'true',
+    );
+    expect(localStorage.getItem('aperture.settings.open.flux')).toBeNull();
   });
 });
 

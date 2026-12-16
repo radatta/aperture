@@ -27,32 +27,28 @@ import {
 import { useScopedTokens } from '../../data/hooks/useScopedTokens';
 import { MintToken, TokenRow } from './CaptureTokensSection';
 import { CopyField, TokenReveal } from './PlacesSection';
+import { SectionFlag, SettingsSection } from './SettingsSection';
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Couldn’t save — try again.');
 const n = (x: number) => Math.round(x).toLocaleString('en-US');
 
 // Settings › Fuel (docs/areas/fuel): the daily targets (versioned — a change starts on a day and earlier days
 // keep theirs), the profile the model reads before it suggests food, the importer, and the steps Shortcut's
-// token. The body is apart from the section's frame so the frame can change on its own.
+// token. The header says today's calories; "No targets" only after a read that found none in effect.
 export function FuelSection() {
+  const targets = useFuelTargets().data;
+  const live = targets?.live;
   return (
-    <section className="flex flex-col gap-3" id="fuel">
-      <Text size="sm" tone="muted" weight="medium" className="uppercase tracking-wider">
-        Fuel
-      </Text>
-      <FuelSettingsBody />
-    </section>
-  );
-}
-
-export function FuelSettingsBody() {
-  return (
-    <div className="flex flex-col gap-3">
+    <SettingsSection
+      id="fuel"
+      title="Fuel"
+      summary={targets ? (live ? `${n(live.cal)} cal` : 'No targets') : null}
+    >
       <TargetsCard />
       <ProfileCard />
       <ImportCard />
       <HealthTokens />
-    </div>
+    </SettingsSection>
   );
 }
 
@@ -121,7 +117,10 @@ function TargetsCard() {
     <Card className="flex flex-col gap-3">
       <Text weight="medium">Daily targets</Text>
       {q.isError && !q.data ? (
-        <LoadError onRetry={() => void q.refetch()}>Couldn’t load your targets.</LoadError>
+        <>
+          <SectionFlag tone="danger" label="Didn’t load" />
+          <LoadError onRetry={() => void q.refetch()}>Couldn’t load your targets.</LoadError>
+        </>
       ) : !q.data ? (
         <Text size="sm" tone="muted">
           Loading…
@@ -184,6 +183,7 @@ function TargetsCard() {
         <div role="alert" className="empty:hidden">
           {msg && !msg.ok && (
             <Text size="sm" tone="danger">
+              <SectionFlag tone="danger" label="Not saved" />
               {msg.text}
             </Text>
           )}
@@ -237,6 +237,7 @@ function TargetRow({ t }: { t: NutritionTargets }) {
       <span role="alert" className="empty:hidden">
         {del.isError && (
           <Text size="xs" tone="danger">
+            <SectionFlag tone="danger" label="Not done" />
             Couldn’t remove — {errText(del.error)}
           </Text>
         )}
@@ -299,7 +300,10 @@ function ProfileCard() {
         carries one of these tags.
       </Text>
       {q.isError && !p ? (
-        <LoadError onRetry={() => void q.refetch()}>Couldn’t load your food rules.</LoadError>
+        <>
+          <SectionFlag tone="danger" label="Didn’t load" />
+          <LoadError onRetry={() => void q.refetch()}>Couldn’t load your food rules.</LoadError>
+        </>
       ) : q.isPending ? (
         <Text size="sm" tone="muted">
           Loading…
@@ -348,6 +352,7 @@ function ProfileCard() {
           <div role="alert" className="empty:hidden">
             {msg && !msg.ok && (
               <Text size="sm" tone="danger">
+                <SectionFlag tone="danger" label="Not saved" />
                 {msg.text}
               </Text>
             )}
@@ -537,6 +542,7 @@ function ImportCard() {
       <div role="alert" className="empty:hidden">
         {error && (
           <Text size="sm" tone="danger">
+            <SectionFlag tone="danger" label="Import problem" />
             {error}
           </Text>
         )}
@@ -564,6 +570,7 @@ function DryRun({ parsed, dry }: { parsed: ParsedFuelImport; dry: FuelImportResu
       )}
       {parsed.counts.servingUnitAssumed > 0 && (
         <Text size="sm" tone="gold">
+          <SectionFlag tone="gold" label="Check the import" />
           {count(parsed.counts.servingUnitAssumed, 'food', 'foods')} had no serving unit — read as
           grams.
         </Text>
@@ -575,12 +582,14 @@ function DryRun({ parsed, dry }: { parsed: ParsedFuelImport; dry: FuelImportResu
       )}
       {warnings.map((w) => (
         <Text key={w} size="sm" tone="gold">
+          <SectionFlag tone="gold" label="Check the import" />
           {w}
         </Text>
       ))}
       {parsed.skipped.length > 0 && (
         <details>
           <summary className="cursor-pointer text-sm text-gold">
+            <SectionFlag tone="gold" label="Check the import" />
             {count(parsed.skipped.length, 'row', 'rows')} skipped
           </summary>
           <ul className="mt-1 flex flex-col gap-0.5">
@@ -612,7 +621,10 @@ function HealthTokens() {
         A Shortcut sends the day’s step count from Health. Its token can only send steps.
       </Text>
       {failed && (
-        <LoadError onRetry={() => void listQ.refetch()}>Couldn’t load health tokens.</LoadError>
+        <>
+          <SectionFlag tone="danger" label="Didn’t load" />
+          <LoadError onRetry={() => void listQ.refetch()}>Couldn’t load health tokens.</LoadError>
+        </>
       )}
       {revealed && (
         <TokenReveal

@@ -12,7 +12,7 @@
 // the app's today — targets start before all of them, so each has a live target. Order 380: after the MCP
 // scenarios, before none that read Fuel.
 import { fuelTargetsId, type DevFuelDay } from '../api';
-import { laDay, noConsoleErrors, type Ctx, type Scenario } from '../scenario';
+import { laDay, noConsoleErrors, settingsHeader, type Ctx, type Scenario } from '../scenario';
 
 // The slice of @aperture/shared the scenario reads — loaded from source at run time (as siri-capture.ts does),
 // so the fixtures, parser and chunker are the ones the app and Lambda run.
@@ -196,7 +196,7 @@ export const fuel: Scenario = {
       id: 'ui-settings',
       entry: 'ui',
       kind: 'nominal',
-      what: 'Settings: both nudge toggles survive a reload, a targets version adds and removes, the allergen tags save, a health token mints and revokes, a pasted library imports once',
+      what: 'Settings: both nudge toggles survive a reload, a targets version adds and removes with the Fuel header following its calories, the allergen tags save, a health token mints and revokes, a pasted library imports once',
     },
   ],
   steps: [
@@ -847,7 +847,7 @@ export const fuel: Scenario = {
       async run(ctx) {
         await ready(ctx);
         const S = await shared();
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('notifications');
         ctx.api.writes.recordReminderToggles(); // before the click: cleanup switches every toggle back on
         const logToggle = ctx.page.getByRole('checkbox', { name: /^Log food at/ });
         const proteinToggle = ctx.page.getByRole('checkbox', { name: /^Protein at/ });
@@ -870,6 +870,7 @@ export const fuel: Scenario = {
         );
 
         // Targets: a version from today adds (the recorder files it), reads back, and Remove takes it out.
+        await ctx.ui.openSettings('fuel');
         const section = ctx.page.locator('#fuel');
         const form = section.getByRole('form', { name: 'New targets' });
         await form.getByLabel('Cal', { exact: true }).fill('2345');
@@ -885,6 +886,8 @@ export const fuel: Scenario = {
           'the new version is live and recorded',
           added,
         );
+        const header = settingsHeader(ctx.page, 'fuel');
+        await header.filter({ hasText: /2,345 cal$/ }).waitFor();
         const versions = section.getByRole('list', { name: 'Target versions' });
         await versions.getByRole('button', { name: `Remove targets from ${made.today}` }).click();
         await versions.getByRole('button', { name: 'Remove', exact: true }).click();
@@ -893,6 +896,12 @@ export const fuel: Scenario = {
           (t) => !t.versions.some((v) => v.id === mine!.id),
         );
         expect(!removed.versions.some((v) => v.id === mine!.id), 'Remove took it out', removed);
+        const now = removed.live;
+        await header
+          .filter({
+            hasText: now ? `${Math.round(now.cal).toLocaleString('en-US')} cal` : 'No targets',
+          })
+          .waitFor();
 
         // Allergen tags (synthetic): saved through Settings, read back from the profile.
         ctx.api.writes.recordFuelProfile(); // before the click: cleanup blanks the profile

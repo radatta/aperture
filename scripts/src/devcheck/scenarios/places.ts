@@ -470,7 +470,7 @@ export const places: Scenario = {
       proves: ['add-place'],
       title: 'Settings › Places: type the store name, Add → its row, “Shortcut never called”',
       async run(ctx) {
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('places');
         await ctx.page.getByLabel('New place', { exact: true }).fill(placeName(ctx));
         await ctx.ui.expectText(`Link word: @${placeSlug(ctx)}`);
         await ctx.page.getByRole('button', { name: 'Add place', exact: true }).click();
@@ -648,7 +648,7 @@ export const places: Scenario = {
       title: 'Settings › Test: the banner text the Shortcut would show, and no read counted',
       async run(ctx) {
         const before = (await placeById(ctx, place.id))?.lastReadAt;
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('places');
         await ctx.page.getByRole('button', { name: `Test ${place.name}`, exact: true }).click();
         await ctx.ui.expectText(`${place.name} · 1 — ${errand(ctx, 'shampoo')}`, 15_000);
         await ctx.shot('test-panel');
@@ -666,7 +666,7 @@ export const places: Scenario = {
       title:
         'The Shortcut recipe’s URL is the full template on this origin; its Otherwise branch is there',
       async run(ctx) {
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('places');
         await ctx.page.getByRole('button', { name: 'Set up the iPhone Shortcut' }).click();
         const want = `${targetOrigin()}/api/places/[Shortcut Input]/tasks`;
         await ctx.ui.expectText(want);
@@ -767,7 +767,7 @@ export const places: Scenario = {
       title: 'Settings: the place was last called, the token used, its reads today counted',
       async run(ctx) {
         const s = await tokenStatus(ctx);
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('places');
         await ctx.ui.expectText('Shortcut last called', 15_000);
         await ctx.ui.expectText(`Active · ends …${s.hint}`, 15_000);
         await ctx.ui.expectText(`${s.readsToday} ${s.readsToday === 1 ? 'read' : 'reads'} today`);
@@ -784,7 +784,7 @@ export const places: Scenario = {
         // Dropped, not 429: a 429 is retried inside the http client and never reaches the query layer.
         const i = await ctx.intercept('listPlaces', { abort: true });
         try {
-          await ctx.ui.goto('/settings');
+          await ctx.ui.openSettings('places');
           await ctx.ui.expectText('Couldn’t load places.', 20_000);
           await ctx.shot('places-failed');
         } finally {
@@ -885,7 +885,7 @@ export const places: Scenario = {
       proves: ['rename'],
       title: 'Settings: rename the second place, then retype its link word',
       async run(ctx) {
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('places');
         const name = ctx.page.getByRole('textbox', { name: `Rename ${other.name}`, exact: true });
         await name.fill(renamedName(ctx));
         await name.press('Tab'); // the blur saves
@@ -1259,7 +1259,7 @@ export const places: Scenario = {
       proves: ['delete-move', 'delete-neighbour'],
       title: 'Settings: delete the third place, moving its errand to the second',
       async run(ctx) {
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('places');
         await ctx.page.getByRole('button', { name: `Delete ${third.name}`, exact: true }).click();
         await ctx.page
           .getByRole('combobox', { name: /^Move its 1 errand to\b/ })
@@ -1289,7 +1289,7 @@ export const places: Scenario = {
       proves: ['delete-none', 'delete-neighbour'],
       title: 'Settings: delete the second place with “No place”',
       async run(ctx) {
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('places');
         await ctx.page.getByRole('button', { name: `Delete ${other.name}`, exact: true }).click();
         // Open: nails, stray (the editor's), soap (the move's) — the done syrup isn't counted.
         await ctx.page
@@ -1375,7 +1375,7 @@ export const places: Scenario = {
       proves: ['ui-token'],
       title: 'Settings › Generate token: shown once; it reads 200, the revoked one still 401s',
       async run(ctx) {
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('places');
         await ctx.ui.expectText('No token yet', 15_000);
         ctx.api.writes.recordPlaceTokenMint(); // before the browser mints it
         const revoked = placeToken;
@@ -1396,7 +1396,7 @@ export const places: Scenario = {
       proves: ['ui-rotate'],
       title: 'Settings › Rotate… → Rotate: a new token once; it reads 200, the old one 401s',
       async run(ctx) {
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('places');
         await ctx.page
           .getByRole('button', { name: 'Rotate…', exact: true })
           .click({ timeout: 15_000 });
@@ -1420,7 +1420,7 @@ export const places: Scenario = {
       proves: ['ui-revoke'],
       title: 'Settings › Revoke… → Revoke: “No token yet”, and the token 401s',
       async run(ctx) {
-        await ctx.ui.goto('/settings');
+        await ctx.ui.openSettings('places');
         await ctx.page
           .getByRole('button', { name: 'Revoke…', exact: true })
           .click({ timeout: 15_000 });

@@ -46,6 +46,7 @@ export interface PwLocator {
       checked?: boolean;
       disabled?: boolean;
       expanded?: boolean;
+      level?: number;
     },
   ): PwLocator;
   getByLabel(text: string | RegExp, opts?: { exact?: boolean }): PwLocator;
@@ -60,6 +61,7 @@ export interface PwPage {
     opts?: { waitUntil?: 'load' | 'domcontentloaded' | 'networkidle'; timeout?: number },
   ): Promise<unknown>;
   reload(opts?: { waitUntil?: 'load' | 'domcontentloaded' }): Promise<unknown>;
+  goBack(opts?: { waitUntil?: 'load' | 'domcontentloaded'; timeout?: number }): Promise<unknown>;
   waitForResponse(
     match: (res: PwResponse) => boolean,
     opts?: { timeout?: number },
@@ -79,6 +81,7 @@ export interface PwPage {
       checked?: boolean;
       disabled?: boolean;
       expanded?: boolean;
+      level?: number;
     },
   ): PwLocator;
   getByText(text: string | RegExp, opts?: { exact?: boolean }): PwLocator;

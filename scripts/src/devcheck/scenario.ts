@@ -106,8 +106,47 @@ export interface Interception {
   release(): Promise<void>;
 }
 
+// The ids of SettingsSection.tsx's SETTINGS_SECTIONS, in page order (a test pins the two equal).
+export const SETTINGS_SECTION_IDS = [
+  'categories',
+  'places',
+  'capture',
+  'calendar',
+  'notifications',
+  'fuel',
+  'preferences',
+  'finances',
+  'flux',
+  'leetcode',
+  'data',
+] as const;
+export type SettingsSectionId = (typeof SETTINGS_SECTION_IDS)[number];
+// Each section's header title, as the page shows it (its button's name starts with it).
+export const SETTINGS_SECTION_TITLES: Record<SettingsSectionId, string> = {
+  categories: 'Categories',
+  places: 'Places',
+  capture: 'Capture',
+  calendar: 'Calendar',
+  notifications: 'Notifications',
+  fuel: 'Fuel',
+  preferences: 'Preferences',
+  finances: 'Finances',
+  flux: 'Flux',
+  leetcode: 'LeetCode',
+  data: 'Data',
+};
+// A section's header: the button in its h2, by role and name — the name runs on into a count or a chip.
+export const settingsHeader = (page: PwPage, id: SettingsSectionId) =>
+  page
+    .getByRole('heading', { level: 2, name: new RegExp(`^${SETTINGS_SECTION_TITLES[id]}`, 'i') })
+    .getByRole('button');
+
 export interface Ui {
   goto(path: string): Promise<void>;
+  // Settings sections start collapsed (app/src/pages/Settings/SettingsSection.tsx): a full load of /settings,
+  // then this section opened if it isn't. Never closes one, so it's safe to repeat. Every scenario that uses
+  // a Settings control gets there through this (DEV-CHECK.md → Rows).
+  openSettings(id: SettingsSectionId): Promise<void>;
   captureTask(line: string): Promise<void>;
   expectText(text: string | RegExp, timeoutMs?: number): Promise<void>;
   setTheme(theme: 'light' | 'dark'): Promise<void>;
@@ -201,6 +240,16 @@ export function createUi(page: PwPage): Ui {
       assertDevOrigin(url);
       await page.goto(url, { waitUntil: 'domcontentloaded' });
       await page.locator(SHELL).waitFor({ timeout: 30_000 });
+    },
+    async openSettings(id) {
+      await ui.goto('/settings');
+      const header = settingsHeader(page, id);
+      await header.waitFor({ timeout: 30_000 }); // a missing header throws: the id or the page moved
+      if ((await header.getAttribute('aria-expanded')) !== 'true') await header.click();
+      for (let i = 0; (await header.getAttribute('aria-expanded')) !== 'true'; i++) {
+        if (i === 50) throw new Error(`Settings › ${SETTINGS_SECTION_TITLES[id]} didn’t open`);
+        await new Promise((r) => setTimeout(r, 200));
+      }
     },
     async captureTask(line) {
       await page.getByRole('button', { name: 'Task', exact: true }).click();

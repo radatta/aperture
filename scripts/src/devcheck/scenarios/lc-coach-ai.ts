@@ -619,7 +619,7 @@ export const lcCoachAi: Scenario = {
         const guard = await ctx.intercept('startCoachPick', { status: 500 });
         const saved = async () => (await ctx.api.reads.getSettings()).coachAiPick;
         try {
-          await ctx.ui.goto('/settings');
+          await ctx.ui.openSettings('leetcode');
           const box = ctx.page.getByRole('checkbox', {
             name: /^AI pick: Opus chooses today’s problems/,
           });

@@ -4,9 +4,13 @@ import userEvent from '@testing-library/user-event';
 import { AUTH_HEADER, CAPTURE_SAY, SCOPED_TOKENS_MAX } from '@aperture/shared';
 import { createStubClient } from '../../data/stubClient';
 import { renderWithProviders } from '../../test/utils';
+import { openAllSettingsSections } from '../../test/settingsSections';
 import { CaptureTokensSection } from './CaptureTokensSection';
 
-beforeEach(() => globalThis.localStorage?.clear());
+beforeEach(() => {
+  globalThis.localStorage?.clear();
+  openAllSettingsSections();
+});
 
 const stub = () => createStubClient({ seed: false, storageKey: `capture-${Math.random()}` });
 
@@ -77,6 +81,10 @@ describe('Settings › Capture: tokens', () => {
       const user = userEvent.setup();
       renderWithProviders(<CaptureTokensSection />, { api });
       await screen.findByText(`At most ${SCOPED_TOKENS_MAX} tokens — revoke one first`);
+      // Nothing was tried: the header says the limit, in gold, not "Not saved".
+      const header = screen.getByRole('button', { name: /^Capture/ });
+      expect(header.textContent).toContain('Token limit');
+      expect(header.dataset.attention).toBe('gold');
       expect(scrolled).not.toHaveBeenCalled();
       await user.click(screen.getByLabelText('New token for'));
       await waitFor(() => expect(scrolled).toHaveBeenCalled());

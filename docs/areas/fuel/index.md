@@ -201,7 +201,8 @@ sends the chunks to `importFuel`; a chunk that fails says where it stopped, and 
 - **Home:** a Fuel card in day and night modes (cal and protein against target, steps, days since Flux, a link
   to `/fuel`), and one line in morning mode, which is at its card cap.
 - **Settings › Fuel:** targets versions (add, remove), food rules, the importer, the health token and the
-  Shortcut recipe. Fuel is not a dock tab.
+  Shortcut recipe. Like every Settings section it starts closed; its header shows today's calorie target, or "No
+  targets" (or what went wrong). Fuel is not a dock tab.
 - Every field is 16px or more. A failed read shows the load error, never an empty day.
 
 ## 10. Dev check

@@ -27,6 +27,7 @@ import {
   useUpsertPlace,
 } from '../../data/hooks/usePlaces';
 import { useAllTasks } from '../../data/hooks/useTasks';
+import { countOf, SectionFlag, SettingsSection } from './SettingsSection';
 
 // The field look the Categories rows use: a faint resting border, full box on focus. No text size — every
 // field keeps the 16px base, or iOS Safari zooms the page on focus.
@@ -46,16 +47,20 @@ export function PlacesSection() {
   const failed = placesQ.isError && placesQ.data === undefined;
 
   return (
-    <section className="flex flex-col gap-3">
-      <Text size="sm" tone="muted" weight="medium" className="uppercase tracking-wider">
-        Places
-      </Text>
+    <SettingsSection
+      id="places"
+      title="Places"
+      summary={placesQ.data ? countOf(places.length, 'place', 'places') : null}
+    >
       <Text size="sm" tone="muted">
         Errand lists by store. Put a task on one with “ | @” and its link word in the bar; your
         iPhone reads the list out when you arrive.
       </Text>
       {failed && (
-        <LoadError onRetry={() => void placesQ.refetch()}>Couldn’t load places.</LoadError>
+        <>
+          <SectionFlag tone="danger" label="Didn’t load" />
+          <LoadError onRetry={() => void placesQ.refetch()}>Couldn’t load places.</LoadError>
+        </>
       )}
       {placesQ.data && places.length === 0 && (
         <Text size="sm" tone="muted">
@@ -70,7 +75,7 @@ export function PlacesSection() {
       <AddPlace places={places} loaded={placesQ.data !== undefined} />
       <TokenCard />
       <ShortcutRecipe places={places} />
-    </section>
+    </SettingsSection>
   );
 }
 
@@ -119,6 +124,7 @@ function AddPlace({ places, loaded }: { places: Place[]; loaded: boolean }) {
       </div>
       {(problem || error) && (
         <Text as="p" size="xs" tone="danger" className="mt-2">
+          <SectionFlag tone="danger" label="Not saved" />
           {error ?? problem}
         </Text>
       )}
@@ -231,6 +237,7 @@ function PlaceRow({ place, places }: { place: Place; places: Place[] }) {
       </Text>
       {error && (
         <Text as="p" size="xs" tone="danger" className="mt-1.5">
+          <SectionFlag tone="danger" label="Not saved" />
           {error}
         </Text>
       )}
@@ -260,9 +267,12 @@ function TestPanel({ slug }: { slug: string }) {
   return (
     <div className="mt-3 flex flex-col gap-2 rounded-xl border border-line bg-surface p-3">
       {digest.isError && !digest.data ? (
-        <LoadError size="xs" onRetry={() => void digest.refetch()}>
-          Couldn’t read this list.
-        </LoadError>
+        <>
+          <SectionFlag tone="danger" label="Didn’t load" />
+          <LoadError size="xs" onRetry={() => void digest.refetch()}>
+            Couldn’t read this list.
+          </LoadError>
+        </>
       ) : !digest.data ? (
         <Text size="sm" tone="muted">
           Reading…
@@ -331,6 +341,7 @@ function DeletePanel({
         </Button>
         {failed && (
           <Text size="xs" tone="danger">
+            <SectionFlag tone="danger" label="Not done" />
             Couldn’t delete — try again.
           </Text>
         )}
@@ -383,9 +394,12 @@ function TokenCard() {
       <div className="flex flex-col gap-1">
         <Text weight="medium">Shortcut token</Text>
         {failed ? (
-          <LoadError size="xs" onRetry={() => void statusQ.refetch()}>
-            Couldn’t load the token’s status.
-          </LoadError>
+          <>
+            <SectionFlag tone="danger" label="Didn’t load" />
+            <LoadError size="xs" onRetry={() => void statusQ.refetch()}>
+              Couldn’t load the token’s status.
+            </LoadError>
+          </>
         ) : (
           <Text size="sm" tone="muted" tabular>
             {s ? tokenLine(s) : 'Loading…'}
@@ -441,6 +455,7 @@ function TokenCard() {
         <span role="alert">
           {(rotate.isError || revoke.isError) && (
             <Text size="xs" tone="danger">
+              <SectionFlag tone="danger" label="Not done" />
               {/* Lost to the same call on another device: the status above has refetched — say why. */}
               {raced
                 ? PLACE_TOKEN_RACE_ERROR
@@ -502,6 +517,7 @@ export function TokenReveal({
         <span role="status">
           {copy && (
             <Text size="xs" tone={copy === 'copied' ? 'teal' : 'danger'}>
+              {copy === 'failed' && <SectionFlag tone="danger" label="Not done" />}
               {copy === 'copied'
                 ? 'Copied'
                 : 'Couldn’t copy — select the token above and copy it by hand.'}
@@ -639,6 +655,7 @@ export function CopyField({ label, value }: { label: string; value: string }) {
       <span role="status">
         {copy && (
           <Text size="xs" tone={copy === 'copied' ? 'teal' : 'danger'}>
+            {copy === 'failed' && <SectionFlag tone="danger" label="Not done" />}
             {copy === 'copied' ? 'Copied' : 'Couldn’t copy — select it and copy by hand.'}
           </Text>
         )}
