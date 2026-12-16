@@ -88,7 +88,11 @@ The profile holds free lowercase allergen tags, allergen notes and diet notes (S
 - `logFood`, `upsertFood` and the importer **warn** when a food's tags (or a log item's own) meet the
   profile's, and still write. The entry records what was eaten: a refusal loses a true log and teaches the
   caller to retry without tags.
-- A food with `allergens: null` (not published) gives its own "not published" warning.
+- A food with `allergens: null` (not published) gives its own "not published" warning. A new food saved without
+  `allergens` is `null`; `[]` means the source says there are none, so only a caller can say it.
+- A combo's allergens are its components' plus any tags of its own, derived on read like its macros. One
+  unpublished component makes the combo `null`, and its warnings name both the match and the unpublished part.
+- A log item's own tags become the entry's snapshot; they never hide a match its library food has.
 - The import check lists the file's distinct tags and which ones match the profile, so a vocabulary mismatch
   shows before anything is written.
 

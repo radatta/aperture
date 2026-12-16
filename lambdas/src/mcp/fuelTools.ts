@@ -84,7 +84,8 @@ const FOOD_PROPS = {
   allergens: {
     type: ['array', 'null'],
     items: { type: 'string' },
-    description: 'lowercase tags; null = not published by the source',
+    description:
+      'lowercase tags. Leave out (or null) when the source does not publish them; [] only when it says there are none',
   },
   source: { type: 'string', enum: CALLER_SOURCES },
   sourceUrl: { type: ['string', 'null'] },
@@ -397,7 +398,7 @@ export const FUEL_TOOLS: Tool[] = [
     name: 'upsert_food',
     description: [
       'Adds a food to the library, or updates one (by id, or the same name + brand). Numbers are per the basis.',
-      "A combo lists library components (one level deep); its numbers are summed on read. Use the source's published numbers when there are any and say which source; allergens null means the source publishes none.",
+      "A combo lists library components (one level deep); its numbers are summed on read. Use the source's published numbers when there are any and say which source. A combo's allergens come from its components.",
       'Allergen matches with the profile come back as warnings.',
       'Writes to their food library. Call it for what they asked to add or fix.',
       RULES,

@@ -59,34 +59,52 @@ export function allergenHits(
   return [...new Set(tags.filter((t) => want.has(foldTag(t))).map(foldTag))];
 }
 
-// Warnings for one food (or one free item) against the profile: a match, or tags not published.
+// What is known of a food's allergens: the tags, and whether any part of it is unpublished.
+export interface AllergenFacts {
+  tags: string[];
+  unpublished: boolean;
+}
+
+// A combo's facts are its components' (a missing one counts as unpublished) plus any tags of its own, so a
+// combo saved without tags, or with an empty list, never hides what is in it.
+export function allergenFacts(
+  f: Pick<Food, 'allergens' | 'components'>,
+  byId: ReadonlyMap<string, Pick<Food, 'allergens'>>,
+): AllergenFacts {
+  if (!f.components?.length) return { tags: f.allergens ?? [], unpublished: f.allergens === null };
+  const parts = f.components.map((c) => byId.get(c.foodId)?.allergens ?? null);
+  return {
+    tags: [...new Set([...(f.allergens ?? []), ...parts.flatMap((p) => p ?? [])])],
+    unpublished: parts.includes(null),
+  };
+}
+
+// Warnings for one food (or one free item) against the profile: a match, and tags not published. A combo can
+// be both.
 export function allergenWarnings(
   name: string,
-  tags: readonly string[] | null | undefined,
+  facts: AllergenFacts,
   profile: readonly string[],
   id?: string,
 ): FuelWarning[] {
   if (!profile.length) return [];
-  const hits = allergenHits(tags, profile);
+  const out: FuelWarning[] = [];
+  const hits = allergenHits(facts.tags, profile);
   if (hits.length)
-    return [
-      {
-        kind: 'allergen',
-        name,
-        id,
-        text: `${name} is tagged ${hits.join(', ')}, which is on the profile's allergen list`,
-      },
-    ];
-  if (tags === null)
-    return [
-      {
-        kind: 'allergens_unpublished',
-        name,
-        id,
-        text: `${name}: allergens not published, check before eating`,
-      },
-    ];
-  return [];
+    out.push({
+      kind: 'allergen',
+      name,
+      id,
+      text: `${name} is tagged ${hits.join(', ')}, which is on the profile's allergen list`,
+    });
+  if (facts.unpublished)
+    out.push({
+      kind: 'allergens_unpublished',
+      name,
+      id,
+      text: `${name}: allergens not published${hits.length ? ' for part of it' : ''}, check before eating`,
+    });
+  return out;
 }
 
 // A combo's macros per serving: the sum of its components, each scaled at its amount. Components that are
@@ -108,12 +126,20 @@ export function comboMacros(
   return sum;
 }
 
-// The library with combos' macros filled in (derived on read, so nothing goes stale).
+// The library with combos' macros and allergens filled in (derived on read, so nothing goes stale). One
+// unpublished component makes the combo's allergens null: a partial list would read as the whole one.
 export function resolveFoods(foods: readonly Food[]): Food[] {
   const byId = new Map(foods.map((f) => [f.id, f]));
-  return foods.map((f) =>
-    f.components?.length ? { ...f, ...comboMacros(f, byId), basis: 'per_serving' as const } : f,
-  );
+  return foods.map((f) => {
+    if (!f.components?.length) return f;
+    const a = allergenFacts(f, byId);
+    return {
+      ...f,
+      ...comboMacros(f, byId),
+      basis: 'per_serving' as const,
+      allergens: a.unpublished ? null : a.tags,
+    };
+  });
 }
 
 const basisUnit = (f: Pick<Food, 'basis'>): 'g' | 'ml' | 'serving' =>

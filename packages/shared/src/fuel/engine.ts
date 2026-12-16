@@ -16,6 +16,7 @@ import {
   targetsOn,
 } from './calc';
 import {
+  allergenFacts,
   allergenWarnings,
   checkDay,
   checkEatenAt,
@@ -214,7 +215,7 @@ export function newFoodRow(
     sugarG: input.sugarG ?? null,
     fiberG: input.fiberG ?? null,
     sodiumMg: input.sodiumMg ?? null,
-    allergens: input.allergens === undefined ? [] : input.allergens,
+    allergens: input.allergens ?? null, // left out = not published, never "none"
     source: input.source ?? 'estimate',
     sourceUrl: input.sourceUrl ?? null,
     asOf: input.asOf ?? null,
@@ -530,7 +531,13 @@ export class FuelEngine {
             );
       }
       const name = ((!matched && it.name?.trim()) || food?.name || '').slice(0, FUEL_LIMITS.name);
+      // An item's own tags are the entry's snapshot, but they never hide a match the library food has.
+      const known = food && allergenFacts(food, byId);
       const tags = it.allergens ?? food?.allergens ?? null;
+      const facts = {
+        tags: [...(it.allergens ?? []), ...(known?.tags ?? [])],
+        unpublished: it.allergens ? false : (known?.unpublished ?? true),
+      };
       const entry: FoodEntry = {
         id: it.id ?? this.ctx.newId(),
         userId: this.ctx.userId,
@@ -573,7 +580,7 @@ export class FuelEngine {
             text: `${dup.name} was already logged on ${day} moments ago (${dup.id}); delete one if this is a retry`,
           });
       }
-      warnings.push(...allergenWarnings(entry.name, tags, profile.allergens, entry.id));
+      warnings.push(...allergenWarnings(entry.name, facts, profile.allergens, entry.id));
       planned.push(entry);
     }
     const created: string[] = [];
@@ -787,6 +794,7 @@ export class FuelEngine {
         }
       }
       const now = this.ctx.now();
+      const byId = new Map(liveFoods.map((f) => [f.id, f]));
       const profile = cache
         ? cache.profile
         : ((await this.store.profile(this.strong)) ?? EMPTY_PROFILE);
@@ -811,7 +819,12 @@ export class FuelEngine {
           created: true,
           changed: true,
           deletedEarlier: false,
-          warnings: allergenWarnings(food.name, food.allergens, profile.allergens, food.id),
+          warnings: allergenWarnings(
+            food.name,
+            allergenFacts(food, byId),
+            profile.allergens,
+            food.id,
+          ),
         };
         return write(food, null);
       }
@@ -856,7 +869,7 @@ export class FuelEngine {
         deletedEarlier: false,
         warnings: [
           ...warnings,
-          ...allergenWarnings(next.name, next.allergens, profile.allergens, next.id),
+          ...allergenWarnings(next.name, allergenFacts(next, byId), profile.allergens, next.id),
         ],
       };
       if (!changed) return true;

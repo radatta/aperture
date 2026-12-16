@@ -19,7 +19,7 @@ export interface FuelHarness {
 }
 
 const DAY = '2026-08-20';
-const [BAR, RICE, YOGURT] = fuelFoodFixtures();
+const [BAR, RICE, YOGURT, SHAKE] = fuelFoodFixtures();
 
 export function fuelContract(h: FuelHarness) {
   const day = async (d = DAY, stats = false) => h.api().getFuelDay({ day: d, stats });
@@ -290,6 +290,113 @@ export function fuelContract(h: FuelHarness) {
     expect((await day()).entries[0]!.cal).toBe(200);
     const p = await api.getNutritionProfile();
     expect(p.allergens).toEqual([FX_ALLERGEN.toUpperCase()]);
+  });
+
+  it('fuel: an omitted allergens reads not published, never "none"; an update without it keeps the stored tags', async () => {
+    h.at(DAY);
+    const api = h.api();
+    await api.setNutritionProfile({ allergens: [FX_ALLERGEN] });
+    const { allergens: _, ...untagged } = BAR!;
+    const made = await api.upsertFood(untagged);
+    expect(made.food.allergens).toBeNull();
+    expect(made.warnings.map((w) => w.kind)).toEqual(['allergens_unpublished']);
+    const log = await api.logFood({ day: DAY, items: [{ foodId: made.food.id }] });
+    expect(log.warnings.map((w) => w.kind)).toEqual(['allergens_unpublished']);
+    const tagged = await api.upsertFood({ ...untagged, allergens: [] });
+    expect([tagged.food.allergens, tagged.warnings]).toEqual([[], []]);
+    expect((await api.upsertFood({ ...untagged, cal: 210 })).food.allergens).toEqual([]);
+  });
+
+  it('fuel: a log item’s own tags never hide its library food’s match', async () => {
+    h.at(DAY);
+    const api = h.api();
+    await api.setNutritionProfile({ allergens: [FX_ALLERGEN] });
+    const bar = (await api.upsertFood(BAR!)).food;
+    const shake = (await api.upsertFood(SHAKE!)).food;
+    const log = async (foodId: string, allergens: string[]) => {
+      const r = await api.logFood({ day: DAY, items: [{ foodId, allergens }] });
+      return r.warnings.map((w) => w.kind);
+    };
+    expect(await log(bar.id, [])).toEqual(['allergen']);
+    expect(await log(shake.id, [])).toEqual([]); // the caller answers what the source left out
+    expect(await log(shake.id, [FX_ALLERGEN])).toEqual(['allergen']);
+  });
+
+  it('fuel: a combo warns for its components’ allergens on upsert, parse and log, and names an unpublished one too', async () => {
+    h.at(DAY);
+    const api = h.api();
+    await api.setNutritionProfile({ allergens: [FX_ALLERGEN] });
+    const id = async (f: typeof BAR) => (await api.upsertFood(f!)).food.id;
+    const [bar, rice, shake] = [await id(BAR), await id(RICE), await id(SHAKE)];
+    const combo = (name: string, ids: string[], allergens?: string[]) =>
+      api.upsertFood({
+        name,
+        basis: 'per_serving',
+        cal: 0,
+        proteinG: 0,
+        fatG: 0,
+        carbsG: 0,
+        components: ids.map((foodId) => ({ foodId, amount: 1, unit: 'serving' as const })),
+        ...(allergens && { allergens }),
+      });
+    const kinds = (r: { warnings: { kind: string }[] }) => r.warnings.map((w) => w.kind);
+    const cases = [
+      {
+        name: 'Tagged box',
+        ids: [bar, rice],
+        own: undefined,
+        want: ['allergen'],
+        tags: [FX_ALLERGEN],
+      },
+      // Tags of the combo's own never hide a component's.
+      {
+        name: 'Claimed clean box',
+        ids: [bar, rice],
+        own: [],
+        want: ['allergen'],
+        tags: [FX_ALLERGEN],
+      },
+      {
+        name: 'Own tag box',
+        ids: [rice],
+        own: [FX_ALLERGEN],
+        want: ['allergen'],
+        tags: [FX_ALLERGEN],
+      },
+      { name: 'Plain box', ids: [rice], own: undefined, want: [], tags: [] },
+      {
+        name: 'Unknown box',
+        ids: [rice, shake],
+        own: [],
+        want: ['allergens_unpublished'],
+        tags: null,
+      },
+      {
+        name: 'Mixed box',
+        ids: [bar, shake],
+        own: undefined,
+        want: ['allergen', 'allergens_unpublished'],
+        tags: null,
+      },
+    ];
+    for (const c of cases) {
+      const made = await combo(c.name, c.ids, c.own);
+      expect([c.name, 'upsert', kinds(made)]).toEqual([c.name, 'upsert', c.want]);
+      expect([c.name, 'parse', kinds(await api.parseFood(c.name))]).toEqual([
+        c.name,
+        'parse',
+        c.want,
+      ]);
+      const log = await api.logFood({ day: DAY, items: [{ foodId: made.food.id }] });
+      expect([c.name, 'log', kinds(log)]).toEqual([c.name, 'log', c.want]);
+      const entry = log.view.entries.find((e) => e.id === log.created[0])!;
+      expect([c.name, entry.allergens]).toEqual([c.name, c.tags]);
+      const [found] = await api.searchFoods({ query: c.name });
+      expect([c.name, found!.allergens]).toEqual([c.name, c.tags]);
+    }
+    // A component edited later moves every combo that holds it.
+    await api.upsertFood({ ...RICE!, allergens: [FX_ALLERGEN] });
+    expect(kinds(await api.parseFood('Plain box'))).toEqual(['allergen']);
   });
 
   it('fuel: an import check counts a version already live as unchanged, as the import does', async () => {

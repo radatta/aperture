@@ -3,7 +3,7 @@
 // (A model-backed fallback for unknown or low items in the in-app quick add could sit behind this later.)
 import type { Food, FoodUnit, FuelConfidence, ParsedFoodItem, ParseFoodResult } from './types';
 import { FUEL_LIMITS } from './types';
-import { allergenWarnings, normText, scaleFood, wordsOf } from './foods';
+import { allergenFacts, allergenWarnings, normText, scaleFood, wordsOf } from './foods';
 import { UNIT_PATTERN, toMetric } from './units';
 
 const NUM_WORDS: Record<string, number> = {
@@ -247,6 +247,7 @@ export function parseFoodText(
     throw new Error(`Text over ${FUEL_LIMITS.parseText} characters`);
   const items: ParsedFoodItem[] = [];
   const warnings: ParseFoodResult['warnings'] = [];
+  const byId = new Map(foods.map((f) => [f.id, f]));
   // The parsed name, or (as the item loop falls back) the whole piece less a leading article, so a name that
   // opens with a fraction word ("half and half") still rejoins.
   const isName = (piece: string) =>
@@ -317,7 +318,8 @@ export function parseFoodText(
       assumptions,
       allergens: m.food.allergens,
     });
-    warnings.push(...allergenWarnings(m.food.name, m.food.allergens, profileAllergens, m.food.id));
+    const facts = allergenFacts(m.food, byId);
+    warnings.push(...allergenWarnings(m.food.name, facts, profileAllergens, m.food.id));
   }
   return { items, warnings };
 }

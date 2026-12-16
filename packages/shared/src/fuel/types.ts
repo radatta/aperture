@@ -45,7 +45,7 @@ export interface Food extends BaseEntity, Macros {
   sugarG: number | null;
   fiberG: number | null;
   sodiumMg: number | null;
-  allergens: string[] | null; // null = not published
+  allergens: string[] | null; // null = not published; a combo's are derived on read, like its macros
   source: FoodSource;
   sourceUrl: string | null;
   asOf: string | null;
