@@ -57,7 +57,8 @@ const CAPTURE: IosOp[] = [
     label: 'Capture log',
     // x 300, not the middle: since private-log (2026-11-12) Log mode's `private` pill spans ~x 179–249 of the
     // mode row, and `keys … in` reads back at the point the field was found — a dock still settling put that
-    // point on the pill (read "AXCheckBox 0"). x 300 is the gap before Focus, and inside the field in every mode.
+    // point on the pill (read "AXCheckBox 0"). x 300 is the gap before Focus, and inside the field in every mode. A
+    // dock that settles off the found point after all (62 pt, job …082402Z…-capture-1067) is walked to by the runner.
     // Dock probes are scans: the dock's height follows the keyboard, so a scan finds it wherever it settled.
     scan: DOCK(300),
     role: 'AXTextArea',
@@ -70,6 +71,9 @@ const CAPTURE: IosOp[] = [
   { op: 'shot', name: 'capture-keyboard' },
   { op: 'keys', text: 'zzqx', in: 'bar' },
   { op: 'find', label: 'zzqx', scan: DOCK(60), as: 'typed' },
+  // Measured afresh where the text is: `keys … in` reads the field wherever the dock moved to, so the expect on
+  // `bar` above (made while it may still settle) no longer stands for where it ended up.
+  { op: 'expect', as: 'typed', aboveKeyboard: true },
   {
     op: 'find',
     label: 'Save log',
@@ -157,9 +161,11 @@ const CAPTURE_LONG: IosOp[] = [
   },
   { op: 'expect', as: 'long-preview', aboveKeyboard: true },
   { op: 'shot', name: 'capture-long' },
-  { op: 'erase', n: LONG_LINE.length + 2 },
-  // …and the field is empty again. Re-found, not `erase … in`: the dock isn't back where long-bar-task was recorded
-  // (job …025123Z…-ce09 found the mode row 36 pt lower after the deletes), so a read there would miss the field.
+  // Read back, so a dropped delete gets more (two of eight dropped on 2026-11-18, leaving "v": job
+  // …074836Z…-capture-long-61d5). The dock sits ~36 pt lower after the deletes (job …025123Z…-ce09), off where
+  // long-bar-task was recorded, so the read-back walks down to it (IOS-CHECK.md → keys / erase).
+  { op: 'erase', n: LONG_LINE.length + 2, in: 'long-bar-task' },
+  // …and the field is empty again, found afresh wherever it settled, its placeholder back.
   {
     op: 'find',
     label: 'Capture task',

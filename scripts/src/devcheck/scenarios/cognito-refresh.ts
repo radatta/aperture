@@ -18,6 +18,12 @@ export const cognitoRefresh: Scenario = {
       what: 'After the client update, a refresh-token grant against it succeeds and the app stays signed in',
     },
     {
+      id: 'one-renew-per-401',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'A 401 on the current token starts exactly one refresh grant, and the list loads after it',
+    },
+    {
       id: 'template-30d',
       entry: 'ui',
       kind: 'nominal',
@@ -110,6 +116,47 @@ export const cognitoRefresh: Scenario = {
         await load;
         await ctx.ui.expectText('Backlog');
         await ctx.shot('signed-in');
+      },
+    },
+    {
+      id: 'one-renew-per-401',
+      entry: 'ui',
+      proves: ['one-renew-per-401'],
+      title:
+        'A 401 on the current token starts exactly one refresh grant, and Tasks loads after it',
+      async run(ctx) {
+        // The token is fresh after `renews`, so a reload renews nothing by itself: the injected 401 on the list is
+        // a refusal of the token still current, the session's own (F278 keeps that path; only a replaced token's
+        // 401 is skipped — renewal.test.tsx T7 proves that half, which dev can't stage). Grants are counted from
+        // the reload, through the renew and the list's 200, to a quiet window after it.
+        const TOKEN = '.amazoncognito.com/oauth2/token';
+        const grants: number[] = [];
+        const onResponse = (r: { url(): string; status(): number }) => {
+          if (r.url().includes(TOKEN)) grants.push(r.status());
+        };
+        const refused = await ctx.intercept('listTasks', { status: 401, times: 1 });
+        ctx.page.on('response', onResponse);
+        try {
+          const listed = ctx.page.waitForResponse(
+            // after the refusal: a list fetch from before the reload must not start the window early
+            (r) => r.url().endsWith('/api/listTasks') && r.status() === 200 && refused.hits() === 1,
+            { timeout: 30_000 },
+          );
+          const load = ctx.ui.goto('/tasks');
+          load.catch(() => {});
+          await listed; // the list loads after the one renew
+          await load;
+          await new Promise((r) => setTimeout(r, 3_000)); // a second renew would follow the first's refetch
+        } finally {
+          ctx.page.off('response', onResponse);
+          await refused.release();
+        }
+        if (refused.hits() !== 1)
+          throw new Error(`the list was refused ${refused.hits()} times, want 1`);
+        if (refused.passed() < 1) throw new Error('the list was never fetched again after the 401');
+        if (grants.length !== 1 || grants[0] !== 200)
+          throw new Error(`want one refresh grant answering 200, saw ${JSON.stringify(grants)}`);
+        await ctx.shot('renewed-once');
       },
     },
     noConsoleErrors,

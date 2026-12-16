@@ -251,6 +251,10 @@ describe('the slow tier', () => {
           in: (before.at(-1) as { in?: string }).in,
         });
       }
+      // the runner reads a typed field wherever the dock moved to, so capture measures the typed text afresh
+      const cap = sent.capture!;
+      const typed = cap.findIndex((o) => o.op === 'find' && o.as === 'typed');
+      expect(cap[typed + 1]).toEqual({ op: 'expect', as: 'typed', aboveKeyboard: true });
       // only the done form's Cancel must go away after its tap
       const closing = Object.values(sent)
         .flat()
@@ -399,8 +403,10 @@ describe('the slow tier', () => {
       expect(opAs('find', 'long-bar')(plan)).toBeLessThan(opAs('expect', 'long-bar')(plan));
       expect(opAs('expect', 'long-bar')(plan)).toBeLessThan(keys);
       expect(opAs('expect', 'long-field')(plan)).toBeLessThan(opAs('find', 'long-preview')(plan));
-      // the cleanup's deletes are read back: the Task field re-found (the dock moves after them) and empty
+      // the cleanup's deletes are read back in the Task field, so a dropped one gets more (the runner walks to the
+      // field the dock moved), then the field is found afresh and must hold its placeholder: never loosened
       const erase = plan.findIndex((o) => o.op === 'erase');
+      expect(plan[erase]).toEqual({ op: 'erase', n: 8, in: 'long-bar-task' });
       expect(plan.slice(erase + 1, erase + 3)).toEqual([
         expect.objectContaining({
           op: 'find',

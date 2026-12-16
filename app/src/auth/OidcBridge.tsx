@@ -134,6 +134,8 @@ export function OidcBridge({ manager, children }: { manager: UserManager; childr
       }
     });
     const offUnloaded = manager.events.addUserUnloaded(() => {
+      // The session is over: no call may leave with its token. The render mirror only catches up a render later.
+      setAuthToken(null);
       attempt = 0;
       unauthorizedRenews = 0;
       recoverQueries = false;

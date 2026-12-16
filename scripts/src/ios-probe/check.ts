@@ -74,6 +74,8 @@ const denied = (label: string) => {
 // The calibration's largest error was 7 pt (the Done form's Reflection, keyboard up): a match only this close to a
 // probe point is a warning that the probe is fragile — neither a pass the Simulator might not repeat nor a fail.
 export const NEAR_MISS_PT = 8;
+// sim.sh's sim_walk_field steps, nearest first.
+const WALK_PT = [30, -30, 60, -60, 90, -90];
 const NUDGES: [number, number][] = [NEAR_MISS_PT / 2, NEAR_MISS_PT].flatMap(
   (d): [number, number][] => [
     [0, -d],
@@ -106,7 +108,12 @@ interface Found {
   at: Pt;
   modelled?: boolean;
   kbUp?: boolean;
+  // sim_walk_field's re-found spot: later reads use it, while `el.frame` stays the find's for the calibration.
+  moved?: { at: Pt; frame: Frame };
 }
+
+// sim_read_view: a record as its reads see it.
+const view = (r: Found): { at: Pt; frame: Frame } => r.moved ?? { at: r.at, frame: r.el.frame };
 
 const describe = (o: IosOp): string => {
   const w = o as IosOp & Where & { label?: string; as?: string; tab?: string; text?: string };
@@ -436,7 +443,7 @@ export async function checkJob(
           break;
         }
         // sim_op_expect: re-read at the found point; an empty read is enabled, with no label or value (sim_point).
-        const now = await page.read(rec.at);
+        const now = await page.read(view(rec).at);
         const got = now ?? {
           role: '',
           label: '',
@@ -451,12 +458,17 @@ export async function checkJob(
         else if ('enabled' in op && got.enabled !== op.enabled)
           await fail(`ENABLED: ${op.as} enabled ${got.enabled}, expected ${op.enabled}`);
         else add(i, op, 'pass', `${op.as} as expected`);
-        found.set(op.as, {
-          el: got,
-          at: rec.at,
-          modelled: rec.modelled !== false && !pageKeyboard,
-          kbUp,
-        }); // sim_op_expect stores the re-read under the same name
+        // sim_op_expect stores the re-read under the same name; a re-found field keeps its find's frame.
+        found.set(
+          op.as,
+          rec.moved
+            ? {
+                ...rec,
+                el: { ...got, frame: rec.el.frame },
+                moved: { at: rec.moved.at, frame: got.frame },
+              }
+            : { el: got, at: rec.at, modelled: rec.modelled !== false && !pageKeyboard, kbUp },
+        );
         break;
       }
       case 'keys':
@@ -470,7 +482,7 @@ export async function checkJob(
         }
         // sim_typed_read / sim_erased_read: at the found point, then a second look at the frame's centre.
         const rec = found.get(op.in)!;
-        const fr = rec.el.frame;
+        const { at: recAt, frame: fr } = view(rec);
         const centre = { x: Math.floor(fr.x + fr.w / 2), y: Math.floor(fr.y + fr.h / 2) };
         const isField = (e: AxEl | null): e is AxEl =>
           !!e &&
@@ -480,9 +492,31 @@ export async function checkJob(
           op.op === 'keys'
             ? !!e && e.value.toLowerCase() === op.text
             : isField(e) && (e.value === '' || e.value === rec.el.value);
-        const first = await page.read(rec.at);
-        const now = holds(first) ? first : await page.read(centre);
-        const where = `${op.in} read back at (${rec.at.x},${rec.at.y})`;
+        const first = await page.read(recAt);
+        let now = holds(first) ? first : await page.read(centre);
+        let where = `${op.in} read back at (${recAt.x},${recAt.y})`;
+        // sim_walk_field: neither look is the field (the dock moved), so the found point's column is walked, nearest
+        // first, on screen only; the first read that is the field is kept, and later reads of the name use it.
+        if (!holds(now) && !isField(first) && !isField(now))
+          for (const d of WALK_PT) {
+            const at = { x: recAt.x, y: recAt.y + d };
+            if (at.y < 0 || at.y >= VIEWPORT.h) continue;
+            const e = await page.read(at);
+            const moved = { ...fr, y: fr.y + d };
+            // sim.sh's strict walk read: a field found with no label counts only inside the moved frame
+            const c = e && { x: e.frame.x + e.frame.w / 2, y: e.frame.y + e.frame.h / 2 };
+            const inMoved =
+              !!c &&
+              c.x >= moved.x &&
+              c.x <= moved.x + moved.w &&
+              c.y >= moved.y &&
+              c.y <= moved.y + moved.h;
+            if (!isField(e) || (!rec.el.label && !inMoved)) continue;
+            now = e;
+            where = `${op.in} re-found ${Math.abs(d)} pt ${d > 0 ? 'lower' : 'higher'}, at (${at.x},${at.y})`;
+            found.set(op.in, { ...rec, moved: { at, frame: moved } });
+            break;
+          }
         if (holds(now)) add(i, op, 'pass', where);
         else if (op.op === 'erase' && !isField(first) && !isField(now))
           await fail(`MISS: ${op.in} is at neither its point nor its frame's centre (it moved)`);
