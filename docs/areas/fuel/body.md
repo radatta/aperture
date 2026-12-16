@@ -6,8 +6,8 @@ rules live in the shared engine, beside the food rules (`index.md`). The Body pa
 weight, movement, the neck and what moves together.
 
 **Nothing personal is tracked.** The doc, tests and fixtures use synthetic, patterned numbers (weights in the
-70s of kg or 150 to 170 lb, round values). Tool descriptions name no body fact. They point at `get_nutrition_profile`, and its
-`activityNote` says what movement the user is cleared for. That note is profile data, read at run time.
+70s of kg or 150 to 170 lb: round values, and a few picked because the old rounding broke them). Tool
+descriptions name no body fact. They point at `get_nutrition_profile`, and its `activityNote` says what movement the user is cleared for. That note is profile data, read at run time.
 
 ## 1. Rows
 
@@ -44,13 +44,15 @@ Each row sits in the food day's collection, so one day read returns food and bod
 - **Weigh-in.** Stored, and sent over the API, as `kg`: 20–400, rounded to two decimals (older rows
   hold one, and stay valid). The user sees and types lb to one decimal, 45–880, on the page and over MCP:
   `lbToKg`, `kgToLb` and `weightSeriesLb` (`body.ts`) convert at those two edges and nowhere else. Two decimals
-  of kg are what make a typed lb read back the same; one decimal breaks about half of them. Optional fields are `measuredAt`, `context` (up to 80 characters) and `note`. A null input clears the day.
+  of kg are what make a typed lb read back the same; one decimal breaks about half of them. Optional fields
+  are `measuredAt`, `context` (up to 80 characters) and `note`. A null input clears the day.
+  A second write replaces the whole row, so an Update on the page drops a `context` or `note` logged over MCP.
 - **Trend.** An exponential moving average, α 0.1 a day, adjusted for gaps:
   `trend += (1 − 0.9^Δd)(kg − trend)`. It is seeded at the window's first weigh-in, and kept to two decimals so
   a lone weigh-in and its trend agree in lb.
-- **Rate.** The least-squares slope of the raw weigh-ins over the last 21 days, ×7 for kg a week (shown in lb; "steady" when
-  that rounds to 0.0). It is null
-  with fewer than 4 weigh-ins. One function serves the write's answer, `listWeights` and the Body page.
+- **Rate.** The least-squares slope of the raw weigh-ins over the last 21 days, ×7 for kg a week (shown in
+  lb; "steady" when that rounds to 0.0). It is null with fewer than 4 weigh-ins. One function serves the write's
+  answer, `listWeights` and the Body page.
 - **Activity.**
   - `kind` is one of `walk`, `light_gym`, `sport` or `other`. A Flux session is refused with a pointer to
     Flux, which is joined on read.

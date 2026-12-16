@@ -178,6 +178,7 @@ describe('body MCP tools (T14)', () => {
     expect(a.day.body.weighIn).toMatchObject({ lb: 160.4, loggedBy: 'mcp' });
     // The same weight again changes nothing.
     const same = (await call('log_weight', { day: past, lb: 160.4 })) as WeightOut;
+    expect(same.replaced).toBeNull();
     expect(same.weights.points).toEqual([{ day: past, lb: 160.4, trendLb: 160.4 }]);
     const b = (await call('log_weight', { day: past, kg: 74, context: 'morning' })) as WeightOut;
     expect(b.replaced).toMatchObject({ lb: 160.4 });

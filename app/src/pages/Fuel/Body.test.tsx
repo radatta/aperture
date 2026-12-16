@@ -176,14 +176,26 @@ describe('Body page — weight (T46)', () => {
     expect(document.body.textContent).not.toMatch(/kcal/i);
   });
 
+  it('Update on a whole pound fills the field as the list shows it', async () => {
+    page({ s: read(summary({ weighIns: [weighIn(day(-1), 77.11)] })) });
+    expect(within(weightCard()).getByText('170.0 lb')).toBeTruthy();
+    await userEvent.click(within(weightCard()).getByRole('button', { name: /^Update/ }));
+    expect(lb().value).toBe('170.0');
+  });
+
   it('the rate reads in lb a week, and "steady" when it rounds to nothing', () => {
     const four = (step: number) =>
       summary({ weighIns: [0, 1, 2, 3].map((i) => weighIn(day(i - 3), 73 - i * step)) });
     const down = page({ s: read(four(0.1)) });
     expect(within(weightCard()).getByText('−1.5 lb a week')).toBeTruthy();
     down.unmount();
-    page({ s: read(four(0)) });
+    const flat = page({ s: read(four(0)) });
     expect(within(weightCard()).getByText('steady')).toBeTruthy();
+    flat.unmount();
+    // 0.035 kg a week is 0.1 lb: small, but not steady.
+    const slow = [0, 1, 2, 3].map((i) => weighIn(day(2 * i - 6), 73 + i * 0.01));
+    page({ s: read(summary({ weighIns: slow })) });
+    expect(within(weightCard()).getByText('+0.1 lb a week')).toBeTruthy();
   });
 
   it('"160,4" and "160.4" both save 160.4 lb as kg; Save keeps the form; Yesterday writes yesterday', async () => {
@@ -218,7 +230,15 @@ describe('Body page — weight (T46)', () => {
       'Enter a weight from 45 to 880 lb',
     );
     expect(lb().value).toBe('900');
+    await user.clear(lb());
+    await user.type(lb(), '44.9{Enter}');
+    expect(within(weightCard()).getByRole('alert').textContent).toBe(
+      'Enter a weight from 45 to 880 lb',
+    );
     expect(a.setWeighIn).not.toHaveBeenCalled();
+    await user.clear(lb());
+    await user.type(lb(), '45{Enter}');
+    await waitFor(() => expect(a.setWeighIn).toHaveBeenLastCalledWith(TODAY, { kg: 20.41 }));
     await user.clear(lb());
     await user.type(lb(), '160.4{Enter}');
     await waitFor(() =>

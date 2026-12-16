@@ -24,7 +24,9 @@ export function useSetCheckin(day: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (patch: CheckinPatch) => api.setCheckin(day, patch),
-    onSuccess: (r: BodyWriteResult) => {
+    onSuccess: async (r: BodyWriteResult) => {
+      // A read in flight may have missed the write; its late answer would put the old check-in back.
+      await qc.cancelQueries({ queryKey: qk.fuelDay(r.view.day, false), exact: true });
       qc.setQueryData<FuelDayView>(qk.fuelDay(r.view.day, false), (old) =>
         old ? { ...old, body: { ...bodyOf(old), checkin: bodyOf(r.view).checkin } } : r.view,
       );
@@ -64,11 +66,13 @@ export function useSetWeighIn() {
   return useMutation({
     mutationFn: ({ day, input }: { day: string; input: WeighInInput | null }) =>
       api.setWeighIn(day, input),
-    onSuccess: (r: WeighInWriteResult) => {
+    onSuccess: async (r: WeighInWriteResult) => {
       const w = r.weights;
       // A summary ending on the series' day takes it as is; any other refetches, as after the other writes.
       const patched = (q: Query) =>
         q.queryKey[1] === 'body-summary' && (q.state.data as BodySummary | undefined)?.to === w.to;
+      // A read in flight may have missed the write; its late answer would put the old series back.
+      await qc.cancelQueries({ queryKey: qk.fuel(), predicate: patched });
       qc.setQueriesData<BodySummary>({ queryKey: qk.fuel(), predicate: patched }, (old) =>
         old ? { ...old, weight: w, weighInDue: weighInDue(w.latest?.day ?? null, w.to) } : old,
       );

@@ -28,8 +28,9 @@ function parseLb(text: string): number | null {
 
 const RECENT = 7;
 
-// The weight card, in lb over a series kept in kg: the latest weigh-in, the trend and the rate; the 92-day chart of weigh-ins and trend; the
-// weigh-in form (today or yesterday, or a past day picked from the list); and the recent list.
+// The weight card, in lb over a series kept in kg: the latest weigh-in, the trend and the rate; the 92-day
+// chart of weigh-ins and trend; the weigh-in form (today or yesterday, or a past day picked from the list);
+// and the recent list.
 export function WeightCard({
   today,
   weight,
@@ -219,7 +220,7 @@ export function WeightCard({
                     aria-label={`Update ${label(p.day)}`}
                     onClick={() => {
                       onDay(p.day);
-                      setText(String(p.lb));
+                      setText(p.lb.toFixed(1));
                       field.current?.focus();
                     }}
                   >

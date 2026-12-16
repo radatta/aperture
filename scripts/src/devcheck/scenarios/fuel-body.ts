@@ -272,7 +272,7 @@ export const fuelBody: Scenario = {
       id: 'mcp-weight',
       entry: 'mcp',
       kind: 'nominal',
-      what: 'log_weight takes lb or kg, never both or neither, and answers the latest, the trend and the rate in lb; list_weights agrees; the API has the same weights in kg; a null clears the day',
+      what: 'log_weight takes lb or kg, never both, neither or an lb out of range, and answers the latest, the trend and the rate in lb; list_weights agrees; the API has the same weights in kg; a null clears the day',
     },
     {
       id: 'mcp-activity',
@@ -540,13 +540,13 @@ export const fuelBody: Scenario = {
         const sent = [{ kg: 74 }, { lb: 161.9 }, { lb: 160.4 }, { lb: 158.6 }];
         const inLb = [163.1, 161.9, 160.4, 158.6];
         const inKg = [74, 73.44, 72.76, 71.94];
-        for (const bad of [{}, { lb: 160, kg: 72 }]) {
+        for (const [bad, why] of [
+          [{}, /exactly one of "lb" or "kg"/],
+          [{ lb: 160, kg: 72 }, /exactly one of "lb" or "kg"/],
+          [{ lb: 900 }, /lb must be a number from 45 to 880/],
+        ] as const) {
           const err = await refusal(ctx.mcp.writes.logWeight(made.weights[0]!, bad));
-          expect(
-            err !== null && /exactly one of "lb" or "kg"/.test(err),
-            `${JSON.stringify(bad)} refused`,
-            err,
-          );
+          expect(err !== null && why.test(err), `${JSON.stringify(bad)} refused`, err);
         }
         let last;
         for (const [i, day] of made.weights.entries())
@@ -579,7 +579,10 @@ export const fuelBody: Scenario = {
           'list_weights has the four',
           listed.points,
         );
-        const kept = (await ctx.api.reads.listWeights(made.weights[0]!, lastDay)).points;
+        const kept = await poll(
+          async () => (await ctx.api.reads.listWeights(made.weights[0]!, lastDay)).points,
+          (pts) => pts.map((p) => p.kg).join() === inKg.join(),
+        );
         expect(
           kept.map((p) => p.kg).join() === inKg.join(),
           'the API has the same four in kg',
@@ -832,8 +835,16 @@ export const fuelBody: Scenario = {
       async run(ctx) {
         await days(ctx);
         const args = { days: SUM_DAYS, to: made.sumTo };
-        const viaMcp = await ctx.mcp.reads.bodySummary(args);
-        const viaApi = await ctx.api.reads.getBodySummary(args);
+        // Reads the window api-summary seeded (72, 72.5 and 73 kg), so it needs that step first.
+        const viaMcp = await poll(
+          () => ctx.mcp.reads.bodySummary(args),
+          (s) => s.weight.points.length === 3,
+        );
+        expect(viaMcp.weight.points.length === 3, 'api-summary’s three weigh-ins', viaMcp.weight);
+        const viaApi = await poll(
+          () => ctx.api.reads.getBodySummary(args),
+          (s) => s.weight.points.length === 3,
+        );
         const { weight: inLb, ...mcpRest } = viaMcp;
         const { weight: inKg, ...apiRest } = viaApi;
         expect(
@@ -841,7 +852,6 @@ export const fuelBody: Scenario = {
           'body_summary equals the API’s summary but for the weight',
           { mcp: mcpRest, api: apiRest },
         );
-        // api-summary's 72, 72.5 and 73 kg
         expect(
           inLb.points.map((p) => p.lb).join() === '158.7,159.8,160.9' &&
             inLb.latest?.lb === 160.9 &&
