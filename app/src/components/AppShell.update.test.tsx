@@ -92,6 +92,22 @@ describe('the update tap over a real save', () => {
       return b;
     });
 
+  it('Show me opens the Settings section that hides the text', async () => {
+    const user = userEvent.setup();
+    renderApp({ path: '/settings' });
+    const header = await screen.findByRole('button', { name: /^Places/ });
+    await user.click(header);
+    const field = await screen.findByLabelText('New place');
+    await user.type(field, 'corner shop');
+    await user.click(header);
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+    await user.click(await updateNow());
+    await user.click(await screen.findByRole('button', { name: 'Show me' }));
+    expect(header.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(field);
+    expect(page.reload).not.toHaveBeenCalled();
+  });
+
   it('a log entry that fails during the wait comes back, and nothing reloads', async () => {
     const raw = client();
     const { promise, reject } = deferred<never>();

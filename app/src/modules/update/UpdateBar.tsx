@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '../../components/Button';
 import { Text } from '../../components/Text';
@@ -21,6 +22,16 @@ const WHY: Record<Stake, string> = {
   busy: 'The app is still saving or loading.',
   timer: 'Your paused timer won’t stay paused.',
 };
+
+// A closed Settings section keeps its fields mounted but hidden, and a hidden field can't take the focus: open what
+// holds it first, through its own header.
+function showSpot(spot: HTMLElement) {
+  const closed = spot.closest('[hidden]');
+  const header =
+    closed && document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(closed.id)}"]`);
+  if (header) flushSync(() => header.click());
+  revealFocus(spot);
+}
 
 // "A new version is ready", as the top panel of the bottom dock (AppShell). It never reloads by itself: typing, a
 // Flux set or a focus timer may be going. `paused` (the Flux stage) drops it and stops the checks.
@@ -132,7 +143,7 @@ export function UpdateBarView({
               size="sm"
               onClick={() => {
                 setAsked(null); // the next tap looks again
-                revealFocus(spot);
+                showSpot(spot);
               }}
             >
               Show me
