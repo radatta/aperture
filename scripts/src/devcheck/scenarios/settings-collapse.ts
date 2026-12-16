@@ -109,7 +109,7 @@ export const settingsCollapse: Scenario = {
       id: 'summary-counts',
       entry: 'ui',
       kind: 'nominal',
-      what: 'Closed, Categories, Places and Capture show their loaded counts, and Fuel its calorie target or “No targets”',
+      what: 'Closed, Categories, Places and Capture show their loaded counts, and Fuel a summary (its target’s value: fuel’s ui-settings)',
     },
     {
       id: 'open-one',
@@ -256,11 +256,22 @@ export const settingsCollapse: Scenario = {
       id: 'other-alerts',
       entry: 'ui',
       kind: 'edge',
-      what: 'Calendar status, reconnect and sync, calendars and Rolls failing each flag their closed header',
+      what: 'Calendar status, reconnect and sync, calendars, Rolls, token lists, Fuel targets and food rules failing each flag their closed header',
       offDev: {
         file: TEST,
         test: 'each failed read and account warning reaches its closed header',
         why: 'same path as attention (proven on dev): the same SectionFlag registration; each alert’s condition is a client branch run in the named test, and the account ones need a Google account on the test user',
+      },
+    },
+    {
+      id: 'fuel-alerts',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'A refused Fuel save or remove, and an import that fails or warns, each flag the closed Fuel header',
+      offDev: {
+        file: 'app/src/pages/Settings/FuelSection.test.tsx',
+        test: 'a failed remove says so in the row and the closed header',
+        why: 'same path as error-while-closed (proven on dev): the same SectionFlag registration; each alert’s condition is a client branch, and the save and import ones are asserted beside the named test',
       },
     },
   ],

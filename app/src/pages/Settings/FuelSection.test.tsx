@@ -194,6 +194,21 @@ describe('Settings › Fuel: import', () => {
     );
   });
 
+  it('a checked food on the allergen list warns in the check and the closed header', async () => {
+    const api = stub();
+    await api.setNutritionProfile({ allergens: [FX_ALLERGEN] });
+    const user = userEvent.setup();
+    renderWithProviders(<FuelSection />, { api });
+    await user.click(await screen.findByLabelText('Or paste it'));
+    await user.paste(fuelLibraryFixtureMd());
+    await user.click(screen.getByRole('button', { name: 'Check' }));
+    const check = await screen.findByRole('region', { name: 'Import check' });
+    within(check).getByText(/which is on the profile's allergen list/);
+    within(check).getByText(/allergens not published/);
+    // Those two, the serving-unit note and the skipped rows: each gold line has its own flag.
+    expect(await closedHeader(user)).toBe('FuelCheck the import +3');
+  });
+
   it('a seed export imports days and entries in chunks', async () => {
     const api = stub();
     const user = userEvent.setup();

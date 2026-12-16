@@ -97,7 +97,7 @@ export function SettingsSection({
 }: {
   id: SettingsSectionId;
   title: string;
-  summary?: string | null; // a count from loaded data, shown when nothing needs attention
+  summary?: string | null; // from loaded data (a count, today's target), shown when nothing needs attention
   children: ReactNode;
 }) {
   const location = useLocation();
