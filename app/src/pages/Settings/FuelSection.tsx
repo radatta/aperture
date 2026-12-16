@@ -20,6 +20,7 @@ import { Text } from '../../components/Text';
 import { Textarea } from '../../components/Textarea';
 import { ChevronRightIcon } from '../../components/icons';
 import { cx } from '../../lib/cx';
+import { dotLine } from '../../lib/format';
 import { useDisclosure } from '../../lib/useDisclosure';
 import {
   useDeleteTargets,
@@ -60,9 +61,8 @@ export function FuelSection() {
 
 // --- Targets ----------------------------------------------------------------
 
-// A line wraps only after a dot: never before one, and never inside "150 g protein".
 const targetLine = (t: NutritionTargets) =>
-  [
+  dotLine([
     `${n(t.cal)} cal`,
     `${n(t.proteinG)} g protein`,
     `${n(t.fatG)} g fat`,
@@ -71,9 +71,7 @@ const targetLine = (t: NutritionTargets) =>
     ...(t.fluxDaysPerWeek != null
       ? [`Flux ${t.fluxDaysPerWeek} ${t.fluxDaysPerWeek === 1 ? 'day' : 'days'} a week`]
       : []),
-  ]
-    .map((part) => part.replaceAll(' ', '\u00a0'))
-    .join('\u00a0· ');
+  ]);
 
 const TARGET_FIELDS = [
   ['cal', 'Cal'],

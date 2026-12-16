@@ -14,6 +14,7 @@ import { Text } from '../../components/Text';
 import { useSetCheckin, useWeights } from '../../data/hooks/useBody';
 import { useFuelDay, useSetFoodDay } from '../../data/hooks/useFuel';
 import { useSettings } from '../../data/hooks/useSettings';
+import { dotLine } from '../../lib/format';
 import { useNow } from '../../lib/useNow';
 import { CheckinForm } from '../../modules/fuel/CheckinForm';
 import { PartialAsk } from '../../modules/fuel/PartialAsk';
@@ -123,7 +124,7 @@ export function FuelCard({ today, mode }: { today: string; mode: 'morning' | 'da
             )}
           </div>
           <Text size="sm" tone="muted" tabular>
-            {[proteinText(v), stepsText(v), fluxText(v)].filter(Boolean).join(' · ')}
+            {dotLine([proteinText(v), stepsText(v), fluxText(v)])}
           </Text>
           {mode === 'night' && <NightFuel key={today} view={v} />}
         </div>

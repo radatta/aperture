@@ -11,6 +11,7 @@ import { Button } from '../../components/Button';
 import { LoadError } from '../../components/LoadError';
 import { Text } from '../../components/Text';
 import { Textarea } from '../../components/Textarea';
+import { dotLine } from '../../lib/format';
 import { ScaleRow } from './ScaleRow';
 import type { ScaleOption } from './ScaleRow';
 
@@ -69,16 +70,14 @@ function usePatchQueue(onPatch: (p: CheckinPatch) => Promise<unknown>) {
 
 const fmtSleep = (h: number) => `${h} h`;
 function summaryOf(c: BodyCheckin): string {
-  return [
+  return dotLine([
     c.sleepHours !== null && `Slept ${fmtSleep(c.sleepHours)}`,
     c.sleepQuality !== null && `quality ${c.sleepQuality}`,
     c.energy !== null && `energy ${c.energy}`,
     c.neckPain !== null && `neck ${c.neckPain}`,
     c.stomach !== null && `stomach ${c.stomach === 'ok' ? 'OK' : 'off'}`,
     c.mood !== null && `mood ${c.mood}`,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  ]);
 }
 
 // The night check-in, inside the Fuel card: one tap per answer, each tap one write, nothing written on
@@ -133,7 +132,9 @@ export function CheckinForm({
     return (
       <div className="flex items-baseline justify-between gap-2">
         <Text size="sm" tone="muted" tabular>
-          {titled ? 'Today' : 'Check-in'} · {summaryOf(checkin)}
+          {titled ? 'Today' : 'Check-in'}
+          {'\u00a0· '}
+          {summaryOf(checkin)}
         </Text>
         <Button
           variant="quiet"

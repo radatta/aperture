@@ -379,7 +379,7 @@ describe('Body page — movement (T47)', () => {
     });
     const weeks = within(movement()).getByRole('list', { name: 'Weeks' });
     const first = within(weeks).getAllByRole('listitem')[0]!;
-    expect(first.textContent).toBe('This week36 min · 2 Flux days'); // a 30-minute walk + 6 sets of 60 s
+    expect(first.textContent).toBe('This week36_min_· 2_Flux_days'.replaceAll('_', '\u00a0')); // a 30-minute walk + 6 sets of 60 s
     expect(within(weeks).getAllByRole('listitem')).toHaveLength(9);
   });
 });

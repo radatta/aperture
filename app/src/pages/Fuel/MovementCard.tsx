@@ -14,6 +14,7 @@ import { Card } from '../../components/Card';
 import { Field } from '../../components/Field';
 import { Select } from '../../components/Select';
 import { Text } from '../../components/Text';
+import { dotLine } from '../../lib/format';
 import { fmtCal } from './fmt';
 
 const KIND_LABEL: Record<ActivityKind, string> = {
@@ -31,7 +32,7 @@ function weekText(w: MovementWeek): string {
   const parts = [`${weekMinutes(w)} min`];
   if (w.fluxDays) parts.push(`${w.fluxDays} Flux ${w.fluxDays === 1 ? 'day' : 'days'}`);
   if (w.avgSteps !== null) parts.push(`${fmtCal(w.avgSteps)} steps a day`);
-  return parts.join(' · ');
+  return dotLine(parts);
 }
 
 interface Draft {

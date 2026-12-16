@@ -689,7 +689,9 @@ export const fuelBody: Scenario = {
         const summary = ctx.page.getByText(/^Check-in · Slept 7 h/);
         await summary.waitFor({ timeout: 15_000 });
         expect(
-          /quality 4 · energy 3 · neck 2 · stomach OK/.test((await summary.textContent()) ?? ''),
+          /quality 4 · energy 3 · neck 2 · stomach OK/.test(
+            ((await summary.textContent()) ?? '').replace(/\s+/g, ' '),
+          ),
           'the reloaded summary has every answer',
           await summary.textContent(),
         );
