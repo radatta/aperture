@@ -15,7 +15,7 @@ export type StomachFeel = (typeof STOMACH_FEELS)[number];
 // One a day: a second write replaces the first.
 export interface WeighIn {
   day: string;
-  kg: number; // one decimal
+  kg: number; // two decimals, so a weight typed in lb reads back the same; older rows hold one
   measuredAt: number | null;
   context: string; // empty = the default morning weigh-in, before food
   note: string;
@@ -122,7 +122,7 @@ export const bodyOf = (v: { body?: BodyDayView | null } | null | undefined): Bod
 export interface WeightPoint {
   day: string;
   kg: number;
-  trend: number; // the smoothed weight at this weigh-in, one decimal
+  trend: number; // the smoothed weight at this weigh-in, two decimals
 }
 
 export interface WeightSeries {
@@ -133,6 +133,18 @@ export interface WeightSeries {
   trend: number | null; // the last point's trend
   ratePerWeek: number | null; // kg a week over the last RATE_WINDOW_DAYS; null under RATE_MIN_POINTS
 }
+
+// The same in lb, one decimal: what the page shows and MCP answers. Rows and the API stay kg.
+export interface WeightSeriesLb {
+  from: string;
+  to: string;
+  points: { day: string; lb: number; trendLb: number }[];
+  latest: { day: string; lb: number } | null;
+  trendLb: number | null;
+  ratePerWeekLb: number | null;
+}
+export type WeighInLb = Omit<WeighIn, 'kg'> & { lb: number };
+export type BodyDayViewLb = Omit<BodyDayView, 'weighIn'> & { weighIn: WeighInLb | null };
 
 // The body writes answer the Fuel day after the write, as the food writes do.
 export type BodyWarning = Omit<FuelWarning, 'kind'> & {
@@ -159,6 +171,8 @@ export interface BodyExport {
 export const BODY_LIMITS = {
   kgMin: 20,
   kgMax: 400,
+  lbMin: 45, // inside the kg bounds
+  lbMax: 880,
   sleepMax: 16,
   minutesMax: 600,
   stepsMax: 200_000,

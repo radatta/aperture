@@ -254,7 +254,7 @@ export const fuelBody: Scenario = {
       id: 'api-weigh-in',
       entry: 'api',
       kind: 'nominal',
-      what: 'A weigh-in on a past day with no food reads back in a fresh weights range; a second replaces it, a clear takes it out; a future day and a kg out of range are refused; the next day is untouched',
+      what: 'A weigh-in on a past day with no food reads back in a fresh weights range; a hundredth of a kg survives the store; a second replaces it, a clear takes it out; a future day and a kg out of range are refused; the next day is untouched',
     },
     {
       id: 'api-activity',
@@ -272,7 +272,7 @@ export const fuelBody: Scenario = {
       id: 'mcp-weight',
       entry: 'mcp',
       kind: 'nominal',
-      what: 'log_weight answers the latest, the trend and the rate; list_weights agrees; a null clears the day',
+      what: 'log_weight takes lb or kg, never both or neither, and answers the latest, the trend and the rate in lb; list_weights agrees; the API has the same weights in kg; a null clears the day',
     },
     {
       id: 'mcp-activity',
@@ -313,7 +313,7 @@ export const fuelBody: Scenario = {
       id: 'mcp-summary',
       entry: 'mcp',
       kind: 'nominal',
-      what: 'body_summary equals the API’s summary; set_targets takes a Flux days-a-week goal, get_targets and the summary read it, and the version is removed by id',
+      what: 'body_summary equals the API’s summary, its weights in lb; set_targets takes a Flux days-a-week goal, get_targets and the summary read it, and the version is removed by id',
     },
     {
       id: 'ui-body',
@@ -325,7 +325,7 @@ export const fuelBody: Scenario = {
       id: 'ui-body-weigh',
       entry: 'ui',
       kind: 'nominal',
-      what: 'A weigh-in for today survives a reload and the chart counts one more; a bad kg and a refused save (the server’s 400, injected) keep the text with an inline error and write nothing; Yesterday writes yesterday and leaves today; Clear takes it out',
+      what: 'A weight typed in lb for today reads back the same after a reload, in the API as kg and over MCP as lb, and the chart counts one more; a bad weight, one out of range and a refused save (the server’s 400, injected) keep the text with an inline error and write nothing; Yesterday writes yesterday and leaves today; Clear takes it out',
     },
     {
       id: 'ui-body-activity',
@@ -419,21 +419,28 @@ export const fuelBody: Scenario = {
           const err = await refusal(ctx.api.writes.setWeighIn(day, input));
           expect(err !== null && why.test(err), `${day} ${JSON.stringify(input)} refused`, err);
         }
-        const w = await ctx.api.writes.setWeighIn(made.weighDay, { kg: 75, context: 'devcheck' });
+        const w = await ctx.api.writes.setWeighIn(made.weighDay, {
+          kg: 72.76,
+          context: 'devcheck',
+        });
         expect(w.replaced === null, 'a first weigh-in replaces nothing', w.replaced);
         const range = (ok: (n: number[]) => boolean) =>
           poll(
             async () => (await ctx.api.reads.listWeights(from, next)).points,
             (pts) => ok(pts.filter((p) => p.day === made.weighDay).map((p) => p.kg)),
           );
-        const got = await range((kg) => kg[0] === 75);
+        const got = await range((kg) => kg[0] === 72.76);
         expect(
-          got.length === 1 && got[0]!.day === made.weighDay && got[0]!.kg === 75,
-          'the range read has the body-only day',
+          got.length === 1 && got[0]!.day === made.weighDay && got[0]!.kg === 72.76,
+          'the range read has the body-only day, to a hundredth of a kg',
           got,
         );
         const again = await ctx.api.writes.setWeighIn(made.weighDay, { kg: 76 });
-        expect(again.replaced?.kg === 75, 'a second weigh-in replaces the first', again.replaced);
+        expect(
+          again.replaced?.kg === 72.76,
+          'a second weigh-in replaces the first',
+          again.replaced,
+        );
         expect(
           (await range((kg) => kg[0] === 76)).map((p) => p.kg).join() === '76',
           'one weigh-in a day: the second',
@@ -524,39 +531,62 @@ export const fuelBody: Scenario = {
     },
     {
       id: 'mcp-weight',
-      title: 'log_weight answers latest, trend and rate; list_weights agrees; null clears',
+      title: 'log_weight takes lb or kg and answers in lb; list_weights agrees; null clears',
       entry: 'mcp',
       proves: ['mcp-weight'],
       async run(ctx) {
         await days(ctx);
+        // What is sent, and what each reads back as in lb and in kg.
+        const sent = [{ kg: 74 }, { lb: 161.9 }, { lb: 160.4 }, { lb: 158.6 }];
+        const inLb = [163.1, 161.9, 160.4, 158.6];
+        const inKg = [74, 73.44, 72.76, 71.94];
+        for (const bad of [{}, { lb: 160, kg: 72 }]) {
+          const err = await refusal(ctx.mcp.writes.logWeight(made.weights[0]!, bad));
+          expect(
+            err !== null && /exactly one of "lb" or "kg"/.test(err),
+            `${JSON.stringify(bad)} refused`,
+            err,
+          );
+        }
         let last;
         for (const [i, day] of made.weights.entries())
-          last = await ctx.mcp.writes.logWeight(day, { kg: 76 - i * 0.5 });
+          last = await ctx.mcp.writes.logWeight(day, sent[i]!);
         const w = last!.weights;
+        expect(
+          last!.day.body?.weighIn?.lb === 158.6,
+          'the day answered has the weigh-in in lb',
+          last!.day.body,
+        );
         const lastDay = made.weights[made.weights.length - 1]!;
         expect(
-          w.latest?.day === lastDay && w.latest.kg === 74.5,
+          w.latest?.day === lastDay && w.latest.lb === 158.6,
           'the answer’s latest is the write',
           w.latest,
         );
         expect(
-          w.points.at(-1)?.day === lastDay && w.trend === w.points.at(-1)!.trend,
+          w.points.at(-1)?.day === lastDay && w.trendLb === w.points.at(-1)!.trendLb,
           'the trend includes the write',
           w,
         );
-        expect(w.ratePerWeek !== null && w.ratePerWeek < 0, 'four weigh-ins give a rate', w);
-        const want = JSON.stringify(made.weights.map((d, i) => [d, 76 - i * 0.5]));
+        expect(w.ratePerWeekLb !== null && w.ratePerWeekLb < 0, 'four weigh-ins give a rate', w);
+        const want = JSON.stringify(made.weights.map((d, i) => [d, inLb[i]]));
         const listed = await poll(
           () => ctx.mcp.reads.listWeights(made.weights[0]!, lastDay),
-          (l) => JSON.stringify(l.points.map((p) => [p.day, p.kg])) === want,
+          (l) => JSON.stringify(l.points.map((p) => [p.day, p.lb])) === want,
         );
         expect(
-          JSON.stringify(listed.points.map((p) => [p.day, p.kg])) === want,
+          JSON.stringify(listed.points.map((p) => [p.day, p.lb])) === want,
           'list_weights has the four',
           listed.points,
         );
-        const cleared = await ctx.mcp.writes.logWeight(lastDay, { kg: null });
-        expect(cleared.replaced?.kg === 74.5, 'the clear names what it cleared', cleared.replaced);
+        const kept = (await ctx.api.reads.listWeights(made.weights[0]!, lastDay)).points;
+        expect(
+          kept.map((p) => p.kg).join() === inKg.join(),
+          'the API has the same four in kg',
+          kept,
+        );
+        const cleared = await ctx.mcp.writes.logWeight(lastDay, { lb: null });
+        expect(cleared.replaced?.lb === 158.6, 'the clear names what it cleared', cleared.replaced);
         expect(
           cleared.weights.latest?.day === made.weights[2],
           'latest steps back',
@@ -796,7 +826,7 @@ export const fuelBody: Scenario = {
     {
       id: 'mcp-summary',
       title:
-        'body_summary equals the API’s; the Flux goal through set_targets, read back, removed by id',
+        'body_summary equals the API’s, in lb; the Flux goal through set_targets, read back, removed by id',
       entry: 'mcp',
       proves: ['mcp-summary'],
       async run(ctx) {
@@ -804,10 +834,20 @@ export const fuelBody: Scenario = {
         const args = { days: SUM_DAYS, to: made.sumTo };
         const viaMcp = await ctx.mcp.reads.bodySummary(args);
         const viaApi = await ctx.api.reads.getBodySummary(args);
+        const { weight: inLb, ...mcpRest } = viaMcp;
+        const { weight: inKg, ...apiRest } = viaApi;
         expect(
-          JSON.stringify(viaMcp) === JSON.stringify(viaApi),
-          'body_summary equals the API’s summary',
-          { mcp: viaMcp.weight, api: viaApi.weight },
+          JSON.stringify(mcpRest) === JSON.stringify(apiRest),
+          'body_summary equals the API’s summary but for the weight',
+          { mcp: mcpRest, api: apiRest },
+        );
+        // api-summary's 72, 72.5 and 73 kg
+        expect(
+          inLb.points.map((p) => p.lb).join() === '158.7,159.8,160.9' &&
+            inLb.latest?.lb === 160.9 &&
+            !JSON.stringify(viaMcp).includes('"kg"'),
+          'its weights are in lb',
+          { mcp: inLb, api: inKg },
         );
         const before = (await ctx.api.reads.getNutritionTargets()).live;
         const goal = before?.fluxDaysPerWeek === 3 ? 4 : 3;
@@ -1008,7 +1048,7 @@ export const fuelBody: Scenario = {
     {
       id: 'ui-body-weigh',
       title:
-        'A weigh-in for today, a reload, one more on the chart; a bad kg and a refused one; Yesterday; Clear',
+        'A weigh-in for today, a reload, one more on the chart; a bad one, one out of range and a refused one; Yesterday; Clear',
       entry: 'ui',
       proves: ['ui-body-weigh'],
       async run(ctx) {
@@ -1029,13 +1069,18 @@ export const fuelBody: Scenario = {
         try {
           await ctx.ui.goto('/fuel/body');
           const weight = card(ctx, 'Weight');
-          await weight.getByLabel('kg', { exact: true }).waitFor({ timeout: 15_000 });
+          await weight.getByLabel('lb', { exact: true }).waitFor({ timeout: 15_000 });
           const before = await count();
-          await weight.getByLabel('kg', { exact: true }).fill('74.5');
+          await weight.getByLabel('lb', { exact: true }).fill('160.4');
           await weight.getByRole('button', { name: 'Save', exact: true }).click();
-          await weight.getByText('Saved 74.5 kg for today.').waitFor({ timeout: 15_000 });
-          const saved = await settled(ctx, made.today, (b) => b.weighIn?.kg === 74.5);
-          expect(saved.weighIn?.kg === 74.5, 'the API has the weigh-in', saved.weighIn);
+          await weight.getByText('Saved 160.4 lb for today.').waitFor({ timeout: 15_000 });
+          const saved = await settled(ctx, made.today, (b) => b.weighIn?.kg === 72.76);
+          expect(saved.weighIn?.kg === 72.76, 'the API has the weigh-in, in kg', saved.weighIn);
+          const viaMcp = await poll(
+            () => ctx.mcp.reads.listWeights(made.today, made.today),
+            (l) => l.latest?.lb === 160.4,
+          );
+          expect(viaMcp.latest?.lb === 160.4, 'MCP answers the lb typed', viaMcp);
           // A reload is a new request, read eventually: polled, as every other read-back here.
           const after = await poll(
             async () => {
@@ -1046,16 +1091,23 @@ export const fuelBody: Scenario = {
             (n) => n === before + 1,
           );
           expect(after === before + 1, 'the chart counts one more', [before, after]);
+          expect(
+            (await weight.getByText('Today · 160.4 lb').count()) === 1 &&
+              !/kg/i.test((await weight.textContent()) ?? ''),
+            'the lb typed, and no kg, after the reload',
+            await weight.textContent(),
+          );
           // A bad value stays in the field with an inline error and writes nothing; so does the server's refusal.
-          const kg = weight.getByLabel('kg', { exact: true });
+          const field = weight.getByLabel('lb', { exact: true });
           const save = weight.getByRole('button', { name: 'Save', exact: true });
           // The server's refusal is injected (its real 400 would trip the console guard; api-weigh-in proves the
           // real one), once, with the server's own reason.
           for (const [typed, says, refused] of [
-            ['7o', /^Enter a weight in kg, like 72\.5$/, false],
-            ['74.9', /devcheck refused this weigh-in/, true],
+            ['7o', /^Enter a weight in lb, like 160\.5$/, false],
+            ['900', /^Enter a weight from 45 to 880 lb$/, false],
+            ['161.9', /devcheck refused this weigh-in/, true],
           ] as const) {
-            await kg.fill(typed);
+            await field.fill(typed);
             const refuse = refused
               ? await ctx.intercept('setWeighIn', {
                   status: 400,
@@ -1072,22 +1124,22 @@ export const fuelBody: Scenario = {
             );
             expect(says.test(text), `${typed}: the inline error`, text);
             expect(
-              (await kg.inputValue()) === typed,
+              (await field.inputValue()) === typed,
               `${typed}: the text stays`,
-              await kg.inputValue(),
+              await field.inputValue(),
             );
             await refuse?.release();
           }
-          expect((await bodyOf(ctx, made.today)).weighIn?.kg === 74.5, 'neither wrote', made.today);
+          expect((await bodyOf(ctx, made.today)).weighIn?.kg === 72.76, 'none wrote', made.today);
           // Yesterday writes yesterday and leaves today's weigh-in as it was.
           await weight.getByRole('button', { name: 'Yesterday', exact: true }).click();
-          await kg.fill('73.5');
+          await field.fill('158.6');
           await save.click();
-          await weight.getByText('Saved 73.5 kg for yesterday.').waitFor({ timeout: 15_000 });
-          const y = await settled(ctx, yesterday, (b) => b.weighIn?.kg === 73.5);
-          expect(y.weighIn?.kg === 73.5, 'the API has yesterday’s weigh-in', y.weighIn);
+          await weight.getByText('Saved 158.6 lb for yesterday.').waitFor({ timeout: 15_000 });
+          const y = await settled(ctx, yesterday, (b) => b.weighIn?.kg === 71.94);
+          expect(y.weighIn?.kg === 71.94, 'the API has yesterday’s weigh-in', y.weighIn);
           const t = await bodyOf(ctx, made.today);
-          expect(t.weighIn?.kg === 74.5, 'today’s weigh-in is unchanged', t.weighIn);
+          expect(t.weighIn?.kg === 72.76, 'today’s weigh-in is unchanged', t.weighIn);
           await weight.getByRole('button', { name: 'Clear Today' }).click();
           const cleared = await settled(ctx, made.today, (b) => b.weighIn === null);
           expect(cleared.weighIn === null, 'Clear took it out', cleared.weighIn);

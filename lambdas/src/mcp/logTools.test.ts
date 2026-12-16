@@ -236,7 +236,7 @@ interface DayOut {
     remaining: { cal: number } | null;
     entries: { name: string; amountText: string; cal: number; confidence: string }[];
     steps: number | null;
-    body: { weighIn: { kg: number } | null; checkin: unknown; activities: { kind: string }[] };
+    body: { weighIn: { lb: number } | null; checkin: unknown; activities: { kind: string }[] };
   };
 }
 
@@ -409,10 +409,11 @@ describe('get_day', () => {
       steps: 5000,
     });
     expect(out.fuel.body).toMatchObject({
-      weighIn: { kg: 74 },
+      weighIn: { lb: 163.1 },
       checkin: null,
       activities: [{ kind: 'walk', minutes: 30 }],
     });
+    expect(out.fuel.body.weighIn).not.toHaveProperty('kg');
     expect(out.fuel.entries).toEqual([
       expect.objectContaining({
         name: 'Fixture soup',

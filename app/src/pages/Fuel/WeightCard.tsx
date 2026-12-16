@@ -1,6 +1,13 @@
 import { useRef, useState } from 'react';
 import { addDays, fmtMonthShortDay } from '@aperture/shared';
-import { RATE_MIN_POINTS, RATE_WINDOW_DAYS } from '@aperture/shared';
+import {
+  BODY_LIMITS,
+  RATE_MIN_POINTS,
+  RATE_WINDOW_DAYS,
+  checkLb,
+  lbToKg,
+  weightSeriesLb,
+} from '@aperture/shared';
 import type { WeighInInput, WeightSeries } from '@aperture/shared';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
@@ -8,20 +15,20 @@ import { DayChart } from '../../components/DayChart';
 import { Field } from '../../components/Field';
 import { Text } from '../../components/Text';
 
-const fmtKg = (n: number) => `${n.toFixed(1)} kg`;
+const fmtLb = (n: number) => `${n.toFixed(1)} lb`;
 const fmtRate = (r: number) =>
-  Math.abs(r) < 0.05 ? 'steady' : `${r > 0 ? '+' : '−'}${Math.abs(r).toFixed(1)} kg a week`;
+  r === 0 ? 'steady' : `${r > 0 ? '+' : '−'}${Math.abs(r).toFixed(1)} lb a week`;
 
-// "72,5" and "72.5" both read as 72.5: the decimal keypad shows the locale's separator. Anything else is
-// null, and the range is the server's to check, so its message shows as it says.
-function parseKg(text: string): number | null {
+// "160,5" and "160.5" both read as 160.5: the decimal keypad shows the locale's separator. Anything else is
+// null.
+function parseLb(text: string): number | null {
   const t = text.trim().replace(',', '.');
   return /^\d{1,3}(\.\d+)?$/.test(t) ? Number(t) : null;
 }
 
 const RECENT = 7;
 
-// The weight card: the latest weigh-in, the trend and the rate; the 92-day chart of weigh-ins and trend; the
+// The weight card, in lb over a series kept in kg: the latest weigh-in, the trend and the rate; the 92-day chart of weigh-ins and trend; the
 // weigh-in form (today or yesterday, or a past day picked from the list); and the recent list.
 export function WeightCard({
   today,
@@ -33,6 +40,7 @@ export function WeightCard({
   onSave: (day: string, input: WeighInInput | null) => Promise<unknown>;
 }) {
   const yesterday = addDays(today, -1);
+  const lbs = weightSeriesLb(weight);
   // Today, Yesterday, then "Nov 28", as the latest line above the list reads.
   const label = (d: string) =>
     d === today ? 'Today' : d === yesterday ? 'Yesterday' : fmtMonthShortDay(d);
@@ -66,9 +74,14 @@ export function WeightCard({
     }
   };
   const save = async () => {
-    const kg = parseKg(text);
-    if (kg === null) return setError('Enter a weight in kg, like 72.5');
-    if (await run(day, { kg }, `Saved ${fmtKg(kg)} for ${said(day)}.`)) {
+    const typed = parseLb(text);
+    if (typed === null) return setError('Enter a weight in lb, like 160.5');
+    const { lbMin, lbMax } = BODY_LIMITS;
+    // Checked here: the server's refusal would speak in kg.
+    if (typed < lbMin || typed > lbMax)
+      return setError(`Enter a weight from ${lbMin} to ${lbMax} lb`);
+    const lb = checkLb(typed);
+    if (await run(day, { kg: lbToKg(lb) }, `Saved ${fmtLb(lb)} for ${said(day)}.`)) {
       setText('');
       if (day !== today && day !== yesterday) setDay(today);
       field.current?.focus(); // an emptied field disables Save: focus stays on the field, never the page
@@ -81,44 +94,44 @@ export function WeightCard({
       (last ? field.current : list.current)?.focus();
   };
 
-  const trendLine = weight.points.map((p) => ({ day: p.day, value: p.trend }));
-  const recent = [...weight.points].reverse().slice(0, RECENT);
+  const trendLine = lbs.points.map((p) => ({ day: p.day, value: p.trendLb }));
+  const recent = [...lbs.points].reverse().slice(0, RECENT);
   const picked = day !== today && day !== yesterday;
   return (
     <Card className="flex flex-col gap-3">
       <Text as="h2" size="lg" weight="semibold">
         Weight
       </Text>
-      {weight.latest && (
+      {lbs.latest && (
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
           <Text size="xl" weight="semibold" tabular>
-            {fmtKg(weight.latest.kg)}
+            {fmtLb(lbs.latest.lb)}
           </Text>
           <Text size="sm" tone="muted" tabular>
-            {fmtMonthShortDay(weight.latest.day)}
+            {fmtMonthShortDay(lbs.latest.day)}
           </Text>
-          {weight.trend !== null && (
+          {lbs.trendLb !== null && (
             <Text size="sm" tabular>
-              Trend {fmtKg(weight.trend)}
+              Trend {fmtLb(lbs.trendLb)}
             </Text>
           )}
           <Text size="sm" tone="muted" tabular>
-            {weight.ratePerWeek === null
+            {lbs.ratePerWeekLb === null
               ? `Rate needs ${RATE_MIN_POINTS} weigh-ins in ${RATE_WINDOW_DAYS} days`
-              : fmtRate(weight.ratePerWeek)}
+              : fmtRate(lbs.ratePerWeekLb)}
           </Text>
         </div>
       )}
       <DayChart
         from={weight.from}
         to={weight.to}
-        points={weight.points.map((p) => ({ day: p.day, value: p.kg }))}
+        points={lbs.points.map((p) => ({ day: p.day, value: p.lb }))}
         line={trendLine}
-        fmt={fmtKg}
+        fmt={fmtLb}
         empty="No weigh-ins in this range. Log one below."
         label={
-          weight.latest
-            ? `Weight, ${weight.points.length} ${weight.points.length === 1 ? 'weigh-in' : 'weigh-ins'} since ${fmtMonthShortDay(weight.from)}; trend ${fmtKg(weight.trend!)}`
+          lbs.latest
+            ? `Weight, ${lbs.points.length} ${lbs.points.length === 1 ? 'weigh-in' : 'weigh-ins'} since ${fmtMonthShortDay(weight.from)}; trend ${fmtLb(lbs.trendLb!)}`
             : 'Weight: no weigh-ins'
         }
       />
@@ -133,7 +146,7 @@ export function WeightCard({
           <div className="w-32">
             <Field
               ref={field}
-              label={picked ? `kg for ${fmtMonthShortDay(day)}` : 'kg'}
+              label={picked ? `lb for ${fmtMonthShortDay(day)}` : 'lb'}
               inputMode="decimal"
               autoComplete="off"
               value={text}
@@ -196,7 +209,7 @@ export function WeightCard({
             {recent.map((p) => (
               <li key={p.day} className="flex items-center justify-between gap-2">
                 <Text size="sm" tabular>
-                  {label(p.day)} · {fmtKg(p.kg)}
+                  {label(p.day)} · {fmtLb(p.lb)}
                 </Text>
                 <span className="flex gap-1">
                   <Button
@@ -206,7 +219,7 @@ export function WeightCard({
                     aria-label={`Update ${label(p.day)}`}
                     onClick={() => {
                       onDay(p.day);
-                      setText(String(p.kg));
+                      setText(String(p.lb));
                       field.current?.focus();
                     }}
                   >

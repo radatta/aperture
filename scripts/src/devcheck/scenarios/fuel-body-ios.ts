@@ -1,5 +1,5 @@
-// The Body page's kg field on the Simulator (docs/areas/fuel/body.md → The Body page): iOS Safari zooms the page on
-// focus into a field under 16 px, which headless Chromium never shows. Home → Fuel → the Body tab, a tap on the kg
+// The Body page's weight field on the Simulator (docs/areas/fuel/body.md → The Body page): iOS Safari zooms the page on
+// focus into a field under 16 px, which headless Chromium never shows. Home → Fuel → the Body tab, a tap on the lb
 // field, the field found again with the keyboard up: no zoom (`sameWidthAs`), above the keyboard, and a screenshot of
 // the charts in their cards. The sim never taps Save: the only writes are the API seed's three past weigh-ins in the
 // iPhone lane's partition, ledgered and emptied at cleanup. `nav` has no Fuel tab, so Home's Fuel card is the way in;
@@ -26,11 +26,11 @@ const BODY_KG: IosOp[] = [
   { op: 'wait', s: 3 },
   { op: 'shot', name: 'body-top' },
   // Down first: the field's frame with the keyboard down is the width the zoom check compares against.
-  { op: 'find', label: 'kg', scan: { x: 80, from: 200, to: 790 }, role: 'AXTextField', as: 'kg0' },
-  { op: 'tap', label: 'kg', scan: { x: 80, from: 200, to: 790 }, role: 'AXTextField' },
+  { op: 'find', label: 'lb', scan: { x: 80, from: 200, to: 790 }, role: 'AXTextField', as: 'kg0' },
+  { op: 'tap', label: 'lb', scan: { x: 80, from: 200, to: 790 }, role: 'AXTextField' },
   { op: 'wait', s: 2 },
   // A page field: iOS scrolls it into view, so it is found again by a scan (IOS-CHECK.md → Probe check).
-  { op: 'find', label: 'kg', scan: { x: 80, from: 120, to: 690 }, role: 'AXTextField', as: 'kg' },
+  { op: 'find', label: 'lb', scan: { x: 80, from: 120, to: 690 }, role: 'AXTextField', as: 'kg' },
   { op: 'expect', as: 'kg', aboveKeyboard: true },
   { op: 'expect', as: 'kg', sameWidthAs: 'kg0' },
   { op: 'shot', name: 'body-kg-focused' },
@@ -46,7 +46,7 @@ const BODY_KG: IosOp[] = [
 
 export const fuelBodyIos: Scenario = {
   id: 'fuel-body-ios',
-  title: 'The Body page’s kg field on the Simulator: no zoom, above the keyboard',
+  title: 'The Body page’s weight field on the Simulator: no zoom, above the keyboard',
   tiers: ['full'],
   user: 'iphone',
   order: 386, // just after fuel-body (385); in the iPhone lane
@@ -56,7 +56,7 @@ export const fuelBodyIos: Scenario = {
       id: 'iphone-body-kg',
       entry: 'ios',
       kind: 'nominal',
-      what: 'The Body page in the iPhone PWA: tapping the kg field doesn’t zoom the page and the field stays above the keyboard; screenshots of the charts',
+      what: 'The Body page in the iPhone PWA: tapping the weight field doesn’t zoom the page and the field stays above the keyboard; screenshots of the charts',
     },
   ],
   steps: [
@@ -81,7 +81,8 @@ export const fuelBodyIos: Scenario = {
       entry: 'ios',
       cost: 'slow',
       proves: ['iphone-body-kg'],
-      title: 'On the Simulator: Home → Fuel → Body, tap kg: no zoom, above the keyboard',
+      title:
+        'On the Simulator: Home → Fuel → Body, tap the weight field: no zoom, above the keyboard',
       async run(ctx) {
         await ctx.ios.run('body-kg', BODY_KG);
       },

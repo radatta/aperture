@@ -61,7 +61,8 @@ const STEP_TITLES: Record<string, string> = {
   capture: 'The capture bar and its mode row, keyboard up: found where the plan reads them',
   'done-form': 'Tasks search, the Done form and its Reflection box: found, tapped, cancelled',
   'review-chip': 'The capture bar switched to Task and back',
-  'body-kg': 'Home → Fuel → Body and its kg field, keyboard up: found where the plan reads them',
+  'body-kg':
+    'Home → Fuel → Body and its weight field, keyboard up: found where the plan reads them',
 };
 
 export const iosProbe: Scenario = {

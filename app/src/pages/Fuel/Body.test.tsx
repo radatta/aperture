@@ -149,20 +149,26 @@ function page(
 
 const weightCard = () =>
   screen.getByRole('heading', { name: 'Weight' }).closest('div.rounded-2xl') as HTMLElement;
-const kg = () => within(weightCard()).getByLabelText(/^kg/) as HTMLInputElement;
+const lb = () => within(weightCard()).getByLabelText(/^lb/) as HTMLInputElement;
 
 describe('Body page — weight (T46)', () => {
   it('untouched: latest, trend, the chart, an empty field on Today, and nothing written', () => {
     const { a } = page();
     const card = weightCard();
-    expect(within(card).getByText('73.0 kg')).toBeTruthy();
-    expect(within(card).getByRole('img', { name: /^Weight, 3 weigh-ins/ })).toBeTruthy();
+    expect(within(card).getByText('160.9 lb')).toBeTruthy();
+    expect(within(card).getByText('Trend 159.4 lb')).toBeTruthy();
+    expect(card.textContent).not.toMatch(/kg/i);
+    expect(
+      within(card).getByRole('img', { name: /^Weight, 3 weigh-ins.*trend 159\.4 lb$/ }),
+    ).toBeTruthy();
     expect(within(card).getByText('Rate needs 4 weigh-ins in 21 days')).toBeTruthy();
     // The list reads its days as the latest line does: Today, Yesterday, then "Aug 14".
-    expect(within(card).getAllByRole('listitem').at(-1)!.textContent).toMatch(/^Aug 14 · 72\.0 kg/);
+    expect(within(card).getAllByRole('listitem').at(-1)!.textContent).toMatch(
+      /^Aug 14 · 158\.7 lb/,
+    );
     expect(within(card).getByRole('button', { name: 'Update Aug 14' })).toBeTruthy();
-    expect(kg().value).toBe('');
-    expect(kg().getAttribute('inputmode')).toBe('decimal');
+    expect(lb().value).toBe('');
+    expect(lb().getAttribute('inputmode')).toBe('decimal');
     expect(within(card).getByRole('button', { name: 'Today' }).getAttribute('aria-pressed')).toBe(
       'true',
     );
@@ -170,50 +176,67 @@ describe('Body page — weight (T46)', () => {
     expect(document.body.textContent).not.toMatch(/kcal/i);
   });
 
-  it('"70,5" and "70.5" both save 70.5; Save keeps the form; Yesterday writes yesterday', async () => {
-    const { a, user } = page();
-    await user.type(kg(), '70,5');
-    await user.click(within(weightCard()).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(a.setWeighIn).toHaveBeenLastCalledWith(TODAY, { kg: 70.5 }));
-    expect(await within(weightCard()).findByText('Saved 70.5 kg for today.')).toBeTruthy();
-    expect(kg().value).toBe('');
-    expect(document.activeElement).toBe(kg()); // the emptied field disables Save: focus stays on the field
-    await user.click(within(weightCard()).getByRole('button', { name: 'Yesterday' }));
-    await user.type(kg(), '70.5{Enter}');
-    await waitFor(() => expect(a.setWeighIn).toHaveBeenLastCalledWith(day(-1), { kg: 70.5 }));
+  it('the rate reads in lb a week, and "steady" when it rounds to nothing', () => {
+    const four = (step: number) =>
+      summary({ weighIns: [0, 1, 2, 3].map((i) => weighIn(day(i - 3), 73 - i * step)) });
+    const down = page({ s: read(four(0.1)) });
+    expect(within(weightCard()).getByText('−1.5 lb a week')).toBeTruthy();
+    down.unmount();
+    page({ s: read(four(0)) });
+    expect(within(weightCard()).getByText('steady')).toBeTruthy();
   });
 
-  it('a bad value shows inline and keeps the text; so does a refusal from the server', async () => {
+  it('"160,4" and "160.4" both save 160.4 lb as kg; Save keeps the form; Yesterday writes yesterday', async () => {
+    const { a, user } = page();
+    await user.type(lb(), '160,4');
+    await user.click(within(weightCard()).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(a.setWeighIn).toHaveBeenLastCalledWith(TODAY, { kg: 72.76 }));
+    expect(await within(weightCard()).findByText('Saved 160.4 lb for today.')).toBeTruthy();
+    expect(lb().value).toBe('');
+    expect(document.activeElement).toBe(lb()); // the emptied field disables Save: focus stays on the field
+    await user.click(within(weightCard()).getByRole('button', { name: 'Yesterday' }));
+    await user.type(lb(), '160.4{Enter}');
+    await waitFor(() => expect(a.setWeighIn).toHaveBeenLastCalledWith(day(-1), { kg: 72.76 }));
+  });
+
+  it('a bad value or one out of range shows inline and keeps the text, with no call; so does a refusal from the server', async () => {
     const a = actions({
       setWeighIn: vi.fn(async () => {
-        throw new Error('kg must be a number from 20 to 400');
+        throw new Error('Refused');
       }),
     });
     const { user } = page({ a });
-    await user.type(kg(), '7o{Enter}');
+    await user.type(lb(), '7o{Enter}');
     expect(within(weightCard()).getByRole('alert').textContent).toBe(
-      'Enter a weight in kg, like 72.5',
+      'Enter a weight in lb, like 160.5',
     );
-    expect(kg().value).toBe('7o');
+    expect(lb().value).toBe('7o');
     expect(a.setWeighIn).not.toHaveBeenCalled();
-    await user.clear(kg());
-    await user.type(kg(), '900{Enter}');
-    expect((await within(weightCard()).findByRole('alert')).textContent).toBe(
-      'kg must be a number from 20 to 400',
+    await user.clear(lb());
+    await user.type(lb(), '900{Enter}');
+    expect(within(weightCard()).getByRole('alert').textContent).toBe(
+      'Enter a weight from 45 to 880 lb',
     );
-    expect(kg().value).toBe('900');
+    expect(lb().value).toBe('900');
+    expect(a.setWeighIn).not.toHaveBeenCalled();
+    await user.clear(lb());
+    await user.type(lb(), '160.4{Enter}');
+    await waitFor(() =>
+      expect(within(weightCard()).getByRole('alert').textContent).toBe('Refused'),
+    );
+    expect(lb().value).toBe('160.4');
   });
 
   it('Update fills the form for that day; Clear clears it and puts focus on the list', async () => {
     const { a, user } = page();
     const row = within(weightCard()).getAllByRole('listitem').at(-1)!; // the oldest of the three
     await user.click(within(row).getByRole('button', { name: /^Update/ }));
-    expect(kg().value).toBe('72');
-    expect(kg()).toBe(document.activeElement);
-    expect(within(weightCard()).getByLabelText('kg for Aug 14')).toBeTruthy();
-    await user.clear(kg());
-    await user.type(kg(), '72.2{Enter}');
-    await waitFor(() => expect(a.setWeighIn).toHaveBeenLastCalledWith(day(-6), { kg: 72.2 }));
+    expect(lb().value).toBe('158.7');
+    expect(lb()).toBe(document.activeElement);
+    expect(within(weightCard()).getByLabelText('lb for Aug 14')).toBeTruthy();
+    await user.clear(lb());
+    await user.type(lb(), '158.6{Enter}');
+    await waitFor(() => expect(a.setWeighIn).toHaveBeenLastCalledWith(day(-6), { kg: 71.94 }));
     const first = within(weightCard()).getAllByRole('listitem')[0]!;
     await user.click(within(first).getByRole('button', { name: /^Clear/ }));
     await waitFor(() => expect(a.setWeighIn).toHaveBeenLastCalledWith(day(-1), null));
@@ -227,8 +250,8 @@ describe('Body page — weight (T46)', () => {
     const row = within(weightCard()).getAllByRole('listitem').at(-1)!;
     await user.click(within(row).getByRole('button', { name: /^Update/ }));
     await user.click(within(weightCard()).getByRole('button', { name: 'Cancel' }));
-    expect(kg().value).toBe('');
-    expect(kg()).toBe(document.activeElement);
+    expect(lb().value).toBe('');
+    expect(lb()).toBe(document.activeElement);
     expect(
       within(weightCard()).getByRole('button', { name: 'Today' }).getAttribute('aria-pressed'),
     ).toBe('true');
@@ -246,7 +269,7 @@ describe('Body page — weight (T46)', () => {
     ).toBeTruthy();
     await user.click(within(weightCard()).getByRole('button', { name: /^Clear/ }));
     await waitFor(() => expect(a.setWeighIn).toHaveBeenLastCalledWith(day(-2), null));
-    await waitFor(() => expect(document.activeElement).toBe(kg()));
+    await waitFor(() => expect(document.activeElement).toBe(lb()));
   });
 });
 
@@ -518,11 +541,11 @@ describe('Body page — the route (T50)', () => {
     // No `to`: the server's day ends the range, so a device clock ahead of it is never refused.
     expect(summary).toHaveBeenCalledWith({});
     const user = userEvent.setup();
-    await user.type(kg(), '72.5');
+    await user.type(lb(), '160.4');
     await user.click(within(weightCard()).getByRole('button', { name: 'Save' }));
-    await within(weightCard()).findByText('Saved 72.5 kg for today.');
+    await within(weightCard()).findByText('Saved 160.4 lb for today.');
     // The write's own series goes into the summary: no refetch that could read before the write.
-    expect(within(weightCard()).getByText('72.5 kg')).toBeTruthy();
+    expect(within(weightCard()).getByText('160.4 lb')).toBeTruthy();
     expect(within(weightCard()).getByRole('button', { name: 'Clear Today' })).toBeTruthy();
     expect(summary).toHaveBeenCalledTimes(1);
 

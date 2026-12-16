@@ -207,7 +207,7 @@ export interface DevDayView {
     day: string;
     totals: { cal: number; proteinG: number };
     entries: { id: string }[];
-    body?: { weighIn: { kg: number } | null; checkin: object | null; activities: { id: string }[] };
+    body?: { weighIn: { lb: number } | null; checkin: object | null; activities: { id: string }[] };
   };
   today: string;
   window: { start: string; end: string };

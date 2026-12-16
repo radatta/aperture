@@ -203,10 +203,11 @@ describe('fuel MCP tools (T27)', () => {
         .stats,
     ).toBeTruthy();
     await setup.setWeighIn('2026-08-20', { kg: 74 });
-    expect(
-      ((await call('get_fuel_day', { day: '2026-08-20' })) as { body: { weighIn: { kg: number } } })
-        .body.weighIn.kg,
-    ).toBe(74);
+    const { body } = (await call('get_fuel_day', { day: '2026-08-20' })) as {
+      body: { weighIn: object };
+    };
+    expect(body.weighIn).toMatchObject({ lb: 163.1 });
+    expect(body.weighIn).not.toHaveProperty('kg');
   });
 
   it('a named item with its numbers logs; an unknown name without numbers writes nothing', async () => {

@@ -135,7 +135,7 @@ export function bodyContract(h: BodyHarness) {
     h.at(DAY);
     const api = h.api();
     const past = addDays(DAY, -3); // a day with no food on it
-    const first = await api.setWeighIn(past, { kg: 72.04 });
+    const first = await api.setWeighIn(past, { kg: 72.004 });
     expect(first.replaced).toBeNull();
     expect(bodyOf(first.view).weighIn).toMatchObject({ day: past, kg: 72, context: '' });
     expect(first.weights.latest).toEqual({ day: past, kg: 72 });
@@ -152,10 +152,16 @@ export function bodyContract(h: BodyHarness) {
     const revived = await api.setWeighIn(past, { kg: 73.5 });
     expect(revived.replaced).toBeNull();
     expect(revived.weights.points.map((p) => p.kg)).toEqual([73.5]);
+    // A hundredth of a kg survives the store (a weight typed in lb needs it), in the row, the latest and the trend.
+    const fine = await api.setWeighIn(past, { kg: 72.76 });
+    expect(bodyOf(fine.view).weighIn).toMatchObject({ kg: 72.76 });
+    expect(fine.weights).toMatchObject({ latest: { day: past, kg: 72.76 }, trend: 72.76 });
+    const reread = await api.listWeights({ from: addDays(DAY, -10), to: DAY });
+    expect(reread.points).toEqual([{ day: past, kg: 72.76, trend: 72.76 }]);
     await api.setWeighIn(past, null);
     expect((await api.listWeights({ from: addDays(DAY, -10), to: DAY })).points).toEqual([]);
     await expect(api.setWeighIn(DAY, { kg: 19 })).rejects.toThrow(
-      'kg must be a number from 20 to 400 (convert pounds first)',
+      'kg must be a number from 20 to 400',
     );
     await expect(api.listWeights({ from: addDays(DAY, -92), to: DAY })).rejects.toThrow(
       'At most 92 days per call',

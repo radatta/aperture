@@ -12,8 +12,12 @@ import {
   SUMMARY_MIN_DAYS,
   CHECKIN_FIELDS,
   STOMACH_FEELS,
+  checkLb,
+  lbToKg,
+  weighInLb,
+  weightSeriesLb,
 } from '@aperture/shared';
-import type { WeighIn, WeightSeries } from '@aperture/shared';
+import type { BodySummary, WeighIn, WeightSeries } from '@aperture/shared';
 import { fuelDayOut } from './fuelTools';
 import { RpcParamError } from './types';
 import type { Tool, ToolContext } from './types';
@@ -90,6 +94,15 @@ const writeOut = (r: unknown) => {
 
 const CHECKIN_KEYS = CHECKIN_FIELDS;
 
+// Stored in kg. A refusal of the lb is the caller's to fix, as any bad argument is.
+function kgOfLb(lb: unknown): number {
+  try {
+    return lbToKg(checkLb(lb));
+  } catch (e) {
+    throw new RpcParamError((e as Error).message);
+  }
+}
+
 export const BODY_TOOLS: Tool[] = [
   {
     name: 'log_checkin',
@@ -130,9 +143,9 @@ export const BODY_TOOLS: Tool[] = [
   {
     name: 'log_weight',
     description: [
-      "Sets the day's weigh-in: one a day, so a second replaces the first and the answer says what it replaced (replaced). kg null clears the day's weigh-in.",
-      'kg with one decimal; convert pounds first (lb × 0.4536). context is short free text such as "morning, before food".',
-      'The answer also carries the weight series to today: latest, trend (a smoothed average that damps day-to-day water swings) and ratePerWeek (null under 4 weigh-ins in 21 days). Talk about the trend, not one day.',
+      "Sets the day's weigh-in: one a day, so a second replaces the first and the answer says what it replaced (replaced). null clears the day's weigh-in.",
+      'Send the weight in lb as the user said it, or in kg, never both. Answers are in lb, one decimal: talk to the user in pounds. context is short free text such as "morning, before food".',
+      'The answer also carries the weight series to today: latest, trendLb (a smoothed average that damps day-to-day water swings) and ratePerWeekLb (lb a week; null under 4 weigh-ins in 21 days). Talk about the trend, not one day.',
       WRITE,
       RULES,
     ].join(' '),
@@ -141,29 +154,39 @@ export const BODY_TOOLS: Tool[] = [
       type: 'object',
       properties: {
         day: DAY,
+        lb: nullable({
+          type: 'number',
+          minimum: BODY_LIMITS.lbMin,
+          maximum: BODY_LIMITS.lbMax,
+          description: 'pounds, one decimal; null clears',
+        }),
         kg: nullable({
           type: 'number',
           minimum: BODY_LIMITS.kgMin,
           maximum: BODY_LIMITS.kgMax,
-          description: 'kg, one decimal; null clears',
+          description: 'instead of lb, when the weight was given in kg; null clears',
         }),
         measuredAt: { type: 'number', description: 'epoch ms, when known' },
         context: { type: 'string', description: `at most ${BODY_LIMITS.context} characters` },
         note: { type: 'string', description: `at most ${BODY_LIMITS.note} characters` },
       },
-      required: ['kg'],
       additionalProperties: false,
     },
     async run(args, ctx) {
-      const a = pick(args, ['day', 'kg', 'measuredAt', 'context', 'note'], 'log_weight');
-      if (!('kg' in args)) throw new RpcParamError('"kg" is required (null clears the day)');
-      if (args.kg === null && Object.keys(a).some((k) => k !== 'day' && k !== 'kg'))
-        throw new RpcParamError('kg null clears the weigh-in and takes nothing else but day');
+      const a = pick(args, ['day', 'lb', 'kg', 'measuredAt', 'context', 'note'], 'log_weight');
+      const units = (['lb', 'kg'] as const).filter((k) => k in args);
+      const unit = units[0];
+      if (!unit || units.length > 1)
+        throw new RpcParamError(
+          'log_weight takes exactly one of "lb" or "kg" (null clears the day)',
+        );
+      if (args[unit] === null && Object.keys(a).some((k) => k !== 'day' && k !== unit))
+        throw new RpcParamError(`${unit} null clears the weigh-in and takes nothing else but day`);
       const input =
-        args.kg === null
+        args[unit] === null
           ? null
           : {
-              kg: a.kg,
+              kg: unit === 'lb' ? kgOfLb(args.lb) : a.kg,
               measuredAt: a.measuredAt,
               context: a.context,
               note: a.note,
@@ -173,12 +196,16 @@ export const BODY_TOOLS: Tool[] = [
         replaced: WeighIn | null;
         weights: WeightSeries;
       };
-      return { ...writeOut(r), replaced: r.replaced, weights: r.weights };
+      return {
+        ...writeOut(r),
+        replaced: r.replaced && weighInLb(r.replaced),
+        weights: weightSeriesLb(r.weights),
+      };
     },
   },
   {
     name: 'list_weights',
-    description: `Weigh-ins over a range (at most ${BODY_LIMITS.rangeDays} days, both ends inclusive), each with the trend, plus latest, trend and ratePerWeek (kg a week, from the last 21 days; null under 4 weigh-ins). Talk about the trend, not one day. ${RULES}`,
+    description: `Weigh-ins over a range (at most ${BODY_LIMITS.rangeDays} days, both ends inclusive), in lb, each with the trend, plus latest, trendLb and ratePerWeekLb (lb a week, from the last 21 days; null under 4 weigh-ins). Talk to the user in pounds. Talk about the trend, not one day. ${RULES}`,
     annotations: READ,
     inputSchema: {
       type: 'object',
@@ -188,16 +215,15 @@ export const BODY_TOOLS: Tool[] = [
     },
     async run(args, ctx) {
       pick(args, ['from', 'to'], 'list_weights');
-      return dispatch(ctx, 'listWeights', [
-        { from: reqString(args, 'from'), to: reqString(args, 'to') },
-      ]);
+      const range = { from: reqString(args, 'from'), to: reqString(args, 'to') };
+      return weightSeriesLb((await dispatch(ctx, 'listWeights', [range])) as WeightSeries);
     },
   },
   {
     name: 'body_summary',
     description: [
       `The body over a range ending \`to\` (default today): ${SUMMARY_MIN_DAYS} to ${BODY_LIMITS.rangeDays} days (default ${BODY_LIMITS.rangeDays}).`,
-      `weight: weigh-ins with the trend, latest, trend and ratePerWeek; weighInDue, always as of today: the last weigh-in is ${WEIGH_IN_DUE_DAYS} to ${WEIGH_IN_QUIET_DAYS - 1} days old.`,
+      `weight, in lb (talk to the user in pounds): weigh-ins with the trend, latest, trendLb and ratePerWeekLb; weighInDue, always as of today: the last weigh-in is ${WEIGH_IN_DUE_DAYS} to ${WEIGH_IN_QUIET_DAYS - 1} days old.`,
       'checkins and stats: the night answers and their means. weeks: Monday weeks of Flux days and minutes, activity minutes by kind and average steps.',
       "flux: the last session day, days since it (to `to`), Flux days in `to`'s week and the weekly goal. neck: per Flux angle exercise, the day's mean against its target.",
       `patterns: two side-by-side comparisons (energy on days at ${Math.round(FUEL_CLOSE * 100)}% of the cal target or more vs under; neck pain on days with Flux that day or the day before vs without), each ready at ${PATTERN_MIN_DAYS} paired days with ${PATTERN_MIN_GROUP} in each group; they show what moved together, never a cause: say so.`,
@@ -219,7 +245,9 @@ export const BODY_TOOLS: Tool[] = [
       additionalProperties: false,
     },
     async run(args, ctx) {
-      return dispatch(ctx, 'getBodySummary', [pick(args, ['days', 'to'], 'body_summary')]);
+      const range = pick(args, ['days', 'to'], 'body_summary');
+      const s = (await dispatch(ctx, 'getBodySummary', [range])) as BodySummary;
+      return { ...s, weight: weightSeriesLb(s.weight) };
     },
   },
   {

@@ -6,7 +6,7 @@ rules live in the shared engine, beside the food rules (`index.md`). The Body pa
 weight, movement, the neck and what moves together.
 
 **Nothing personal is tracked.** The doc, tests and fixtures use synthetic, patterned numbers (weights in the
-70s, round values). Tool descriptions name no body fact. They point at `get_nutrition_profile`, and its
+70s of kg or 150 to 170 lb, round values). Tool descriptions name no body fact. They point at `get_nutrition_profile`, and its
 `activityNote` says what movement the user is cleared for. That note is profile data, read at run time.
 
 ## 1. Rows
@@ -41,11 +41,15 @@ Each row sits in the food day's collection, so one day read returns food and bod
   - `note`: up to 500 characters.
   - Patching: undefined keeps a field and null clears it. A patch equal to the row writes nothing. An unknown
     key is refused by name.
-- **Weigh-in.** `kg` runs 20–400 and is rounded to one decimal; the caller converts pounds. Optional fields
-  are `measuredAt`, `context` (up to 80 characters) and `note`. A null input clears the day.
+- **Weigh-in.** Stored, and sent over the API, as `kg`: 20–400, rounded to two decimals (older rows
+  hold one, and stay valid). The user sees and types lb to one decimal, 45–880, on the page and over MCP:
+  `lbToKg`, `kgToLb` and `weightSeriesLb` (`body.ts`) convert at those two edges and nowhere else. Two decimals
+  of kg are what make a typed lb read back the same; one decimal breaks about half of them. Optional fields are `measuredAt`, `context` (up to 80 characters) and `note`. A null input clears the day.
 - **Trend.** An exponential moving average, α 0.1 a day, adjusted for gaps:
-  `trend += (1 − 0.9^Δd)(kg − trend)`. It is seeded at the window's first weigh-in.
-- **Rate.** The least-squares slope of the raw weigh-ins over the last 21 days, ×7 for kg a week. It is null
+  `trend += (1 − 0.9^Δd)(kg − trend)`. It is seeded at the window's first weigh-in, and kept to two decimals so
+  a lone weigh-in and its trend agree in lb.
+- **Rate.** The least-squares slope of the raw weigh-ins over the last 21 days, ×7 for kg a week (shown in lb; "steady" when
+  that rounds to 0.0). It is null
   with fewer than 4 weigh-ins. One function serves the write's answer, `listWeights` and the Body page.
 - **Activity.**
   - `kind` is one of `walk`, `light_gym`, `sport` or `other`. A Flux session is refused with a pointer to
@@ -112,9 +116,10 @@ from the join, so the next read is whole.
 ending today, plus today's body block for the forms. `BodyView` renders both; a failed summary read shows
 the error with Retry, never empty charts.
 
-- **Weight:** latest, trend and rate; weigh-ins and the trend on `DayChart`; a kg field (16 px, decimal
-  keypad, "70,5" and "70.5" both read), Today or Yesterday; a past day through the Recent list's Update; Clear.
-  A refusal shows inline and keeps the text. Clear puts focus on the Recent heading, or on the kg field when it cleared the last row (Recent renders only with rows).
+- **Weight:** latest, trend and rate; weigh-ins and the trend on `DayChart`; all in lb; an lb field (16 px, decimal
+  keypad, "160,5" and "160.5" both read), Today or Yesterday; a past day through the Recent list's Update; Clear.
+  The page checks the lb bounds itself, since the server's refusal speaks in kg. A refusal shows inline and
+  keeps the text. Clear puts focus on the Recent heading, or on the lb field when it cleared the last row (Recent renders only with rows).
 - **Neck:** "Flux · N of M days this week" (no "of" without a goal), days since the last session, a link to
   Flux; a chip per angle exercise with 3 or more days, its chart against the target, neck pain as a strip on
   the same axis.
@@ -138,16 +143,19 @@ the error with Retry, never empty charts.
 `BODY_TOOLS` is a separate array beside `FUEL_TOOLS`:
 
 - `log_checkin`
-- `log_weight` (`kg: null` clears; marked destructive, since it replaces or clears the day's weigh-in)
+- `log_weight` (exactly one of `lb` or `kg`; null clears; marked destructive, since it replaces or clears the day's weigh-in)
 - `list_weights` (at most 92 days)
 - `log_activity`
 - `update_activity`
 - `delete_activity`
-- `body_summary` (read-only): the §3 summary as the engine returns it, 7 to 92 days ending `to`; its
+- `body_summary` (read-only): the §3 summary as the engine returns it but for its weight in lb, 7 to 92 days ending `to`; its
   description says the patterns show what moved together, never a cause
 
 `get_targets` and `set_targets` (`fuelTools.ts`) carry `fluxDaysPerWeek`, the neck card's goal: a whole number
 from 0 to `FUEL_LIMITS.fluxGoalMax` (7); null clears it.
+
+Every answer with a body weight gives it in lb, and only in lb (`lb`, `trendLb`, `ratePerWeekLb`): the writes,
+`list_weights`, `body_summary`, and the `body` block of `get_fuel_day` and `get_day` (`fuelDayOut`).
 
 Every write answers the fuel day (totals, target, remaining, status) with its `body` block. The descriptions
 are static, and each one says the same things:
@@ -155,7 +163,7 @@ are static, and each one says the same things:
 - the pointer to the profile and its activity note;
 - "cal";
 - the app day;
-- kg to one decimal, with pounds converted first;
+- for weights, lb: talk to the user in pounds;
 - "on an error, read the day before retrying".
 
 ## 7. Wiring
@@ -197,7 +205,8 @@ The body rows are part of Fuel, not a module beside it:
 
 ## 8. Tests
 
-- `packages/shared/src/fuel/body.test.ts`: the pure rules, the trend, the rate and the series.
+- `packages/shared/src/fuel/body.test.ts`: the pure rules, the trend, the rate and the series, and every
+  tenth of an lb in the bounds surviving the trip through stored kg.
 - `bodySummary.test.ts` and `bodyPatterns.test.ts`: weeks, neck, stats, the prompt and the pattern gates.
 - `app/src/pages/Fuel/Body.test.tsx`: each card against `BodyView`'s read and write interfaces.
 - `app/src/components/DayChart/DayChart.test.tsx`: the scale maths and the drawing.
@@ -207,7 +216,7 @@ The body rows are part of Fuel, not a module beside it:
   export, the weights range's bounds, and each compare-and-set.
 - `app/src/modules/fuel/*.test.tsx`: taps, order, clear, failure and Retry, keyboard, and the partial ask.
 - `lambdas/src/mcp/bodyTools.test.ts`: each tool, its refusals and its descriptions, and `body_summary` equal
-  to the engine's summary and under 100,000 characters at 92 days (T44); `logTools.test.ts`: `get_day`'s body
+  to the engine's summary but for lb, and under 100,000 characters at 92 days (T44); `logTools.test.ts`: `get_day`'s body
   block from the one Fuel day read.
 - `app/src/pages/Home/Home.test.tsx` and `failedReads.test.tsx`: the night card's pill, the ask, the
   check-in's single patch, the cache keeping its food half, focus after Edit and after the ask, and no form
@@ -222,10 +231,10 @@ The body rows are part of Fuel, not a module beside it:
   a failed summary read on `/fuel/body`; `Body.test.tsx`: the route, a weigh-in landing in the summary, the
   tabs; `app/src/data/hooks/useFuel.test.tsx`: the app day moving on the minute tick.
 - The dev check: `scripts/src/devcheck/scenarios/fuel-body.ts` drives the night card, the API and MCP on dev,
-  and the Body page: the summary over a seeded window (a deleted Flux set left out), `body_summary` equal to it,
-  the goal through MCP, the page untouched at 440 and 390 in both themes, a weigh-in, an activity's add, edit
+  and the Body page: the summary over a seeded window (a deleted Flux set left out), `body_summary` equal to it but for lb,
+  a weight typed in lb read back through the API (kg) and MCP (lb), the goal through MCP, the page untouched at 440 and 390 in both themes, a weigh-in, an activity's add, edit
   and delete, its neck chart against Flux History's, the tabs, the morning line and a failed read.
-  `fuel-body-ios.ts` taps the kg field on the Simulator: no zoom on focus, above the keyboard.
+  `fuel-body-ios.ts` taps the weight field on the Simulator: no zoom on focus, above the keyboard.
   Its ledger kinds: an activity (`fuel-activity:<day>:<id>`, from `created`, or before the call when the
   client sends the id) and a day's check-in and weigh-in (`fuel-body:<run>:<day>`, recorded before the first
   write and emptied at cleanup) — [DEV-CHECK](../../ops/DEV-CHECK.md).
