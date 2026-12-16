@@ -277,6 +277,20 @@ describe('the tap', () => {
     expect(page.reload).toHaveBeenCalledTimes(1);
   });
 
+  it('Show me does nothing while an agreed reload is waiting', async () => {
+    await open();
+    const field = type('milk');
+    press('Update now');
+    await wait(QUIET_MS);
+    await wait(ARM_MS);
+    press('Update anyway');
+    act(() => field.blur());
+    press('Show me');
+    expect(document.activeElement).not.toBe(field);
+    await wait(QUIET_MS);
+    expect(page.reload).toHaveBeenCalledTimes(1);
+  });
+
   it('Update anyway waits for a save started since, and asks if it fails', async () => {
     await open();
     type('milk');

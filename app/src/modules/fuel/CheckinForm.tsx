@@ -12,6 +12,7 @@ import { LoadError } from '../../components/LoadError';
 import { Text } from '../../components/Text';
 import { Textarea } from '../../components/Textarea';
 import { dotLine } from '../../lib/format';
+import { useUnsaved } from '../update/typedFields';
 import { ScaleRow } from './ScaleRow';
 import type { ScaleOption } from './ScaleRow';
 
@@ -127,6 +128,9 @@ export function CheckinForm({
     focusOnOpen.current = false;
     sectionRef.current?.focus();
   }, [collapsed]);
+  // "Less" unmounts the note field with its text, and a tap whose save failed is only here.
+  const noteTyped = editing !== null && editing.trim() !== (val('note') ?? '');
+  useUnsaved(noteTyped || keysOf(failed).length > 0, sectionRef);
 
   if (collapsed && checkin)
     return (

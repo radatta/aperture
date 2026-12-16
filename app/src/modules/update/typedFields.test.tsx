@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { createStubClient } from '../../data/stubClient';
 import { renderApp } from '../../test/utils';
 import { TokenReveal } from '../../pages/Settings/PlacesSection';
+import { CheckinForm } from '../fuel/CheckinForm';
 import { LogEntryRow } from '../log/LogEntryRow';
 import { hasUnsaved, trackTyping, unsavedSpot } from './typedFields';
 
@@ -93,6 +94,15 @@ describe('typed fields', () => {
     expect(hasUnsaved()).toBe(false);
   });
 
+  it('a field that opened with text and was sent is clean once its form clears it', async () => {
+    const user = userEvent.setup();
+    render(<Form saved="put back" />);
+    await user.type(screen.getByLabelText('line'), ', edited');
+    expect(hasUnsaved()).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(hasUnsaved()).toBe(false);
+  });
+
   it('a search box and a checkbox are not text to lose', async () => {
     const user = userEvent.setup();
     render(<Form />);
@@ -143,8 +153,55 @@ describe('words no typed field holds', () => {
     await user.type(screen.getByLabelText('Edit entry'), ' and eggs{Enter}');
     expect(hasUnsaved()).toBe(true);
     expect(unsavedSpot()).toBe(screen.getByTitle('Edit this entry'));
+    expect(unsavedSpot()!.textContent).toBe('milk and eggsNot saved yet');
+    await user.click(screen.getByTitle('Edit this entry')); // opened again, nothing typed
+    expect(hasUnsaved()).toBe(true);
+    expect(unsavedSpot()).toBe(screen.getByLabelText('Edit entry'));
+    await user.keyboard('{Enter}');
     rerender(row('milk and eggs'));
     expect(hasUnsaved()).toBe(false);
+    expect(screen.queryByText('Not saved yet')).toBeNull();
+  });
+
+  it('a log edit gives way to another device’s edit', async () => {
+    const user = userEvent.setup();
+    const row = (text: string) => (
+      <LogEntryRow
+        entry={{ id: 'e1', createdAt: 0, text } as LogEntry}
+        onSave={() => {}}
+        onTogglePrivate={() => {}}
+      />
+    );
+    const { rerender } = render(row('milk'));
+    await user.click(screen.getByTitle('Edit this entry'));
+    await user.type(screen.getByLabelText('Edit entry'), ' and eggs{Enter}');
+    rerender(row('oat milk'));
+    expect(screen.getByTitle('Edit this entry').textContent).toBe('oat milk');
+    expect(hasUnsaved()).toBe(false);
+  });
+
+  it('a night check-in’s note hidden by Less, until it is saved', async () => {
+    const user = userEvent.setup();
+    render(<CheckinForm checkin={null} onPatch={async () => {}} />);
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    await user.type(screen.getByLabelText('Note'), 'slept badly');
+    await user.click(screen.getByRole('button', { name: 'Less' }));
+    expect(screen.queryByLabelText('Note')).toBeNull();
+    expect(hasUnsaved()).toBe(true);
+    expect(unsavedSpot()).toBe(screen.getByRole('region', { name: 'Check-in' }));
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    await user.click(screen.getByRole('button', { name: 'Save note' }));
+    await waitFor(() => expect(hasUnsaved()).toBe(false));
+  });
+
+  it('a night check-in tap whose save failed', async () => {
+    const user = userEvent.setup();
+    render(<CheckinForm checkin={null} onPatch={() => Promise.reject(new Error('down'))} />);
+    expect(hasUnsaved()).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    await user.click(within(screen.getByRole('radiogroup', { name: /^Mood/ })).getByText('3'));
+    await screen.findByText(/Couldn’t save the check-in/);
+    expect(hasUnsaved()).toBe(true);
   });
 });
 

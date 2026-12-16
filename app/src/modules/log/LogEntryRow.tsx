@@ -32,11 +32,12 @@ export function LogEntryRow({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(entry.text);
   const ref = useRef<HTMLTextAreaElement>(null);
-  // An edit sent and not stored: if its save fails, only `draft` still holds it, and the editor is closed.
-  const [sent, setSent] = useState<string | null>(null);
-  if (sent !== null && sent === entry.text) setSent(null);
+  // An edit sent and not stored yet. If its save fails, only this row still holds it, so the row says so. The
+  // stored text moving off what the edit was made over ends it: it landed, or another device's edit did.
+  const [sent, setSent] = useState<{ text: string; over: string } | null>(null);
+  if (sent !== null && entry.text !== sent.over) setSent(null);
   const row = useRef<HTMLButtonElement>(null);
-  useUnsaved(sent !== null && !editing, row);
+  useUnsaved(sent !== null, editing ? ref : row);
   // Same growing-field behaviour as capture, from the same hook — the old `rows` heuristic guessed
   // line count from character count, which is wrong the moment the column isn't 60ch.
   useAutoGrow(ref, editing ? draft : '');
@@ -45,7 +46,7 @@ export function LogEntryRow({
     const value = draft.trim();
     setEditing(false);
     if (value && value !== entry.text) {
-      setSent(value);
+      setSent({ text: value, over: entry.text });
       onSave(value);
     } else {
       setSent(null);
@@ -93,8 +94,13 @@ export function LogEntryRow({
           className="-mx-2 flex min-w-0 flex-1 items-start gap-2 rounded-lg px-2 py-0.5 text-left transition hover:bg-panel"
         >
           <Text id={textId} className="min-w-0 flex-1 whitespace-pre-wrap break-words">
-            {entry.text}
+            {sent?.text ?? entry.text}
           </Text>
+          {sent !== null && (
+            <Text size="xs" tone="muted" className="shrink-0 pt-0.5">
+              Not saved yet
+            </Text>
+          )}
           {/* focus-within too, or the affordance never shows for anyone arriving by keyboard */}
           <PencilIcon
             size={13}

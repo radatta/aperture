@@ -26,11 +26,25 @@ const served = (ctx: Ctx) =>
       .then((t) => /<meta name="aperture-build" content="([^"]*)"/.exec(t)[1])`,
   );
 
-// Home with its reads done: left sooner, the next load lands on top of them and dev's BFF answers 429.
+// Home with its reads done (no /api call finished for a second): left sooner, the next load lands on top of them
+// and dev's BFF answers 429.
+async function homeSettled(ctx: Ctx): Promise<void> {
+  await button(ctx, 'Night').waitFor({ timeout: 15_000 });
+  const deadline = Date.now() + 15_000;
+  let done = -1;
+  for (let still = 0; still < 4 && Date.now() < deadline;) {
+    await new Promise((r) => setTimeout(r, 250));
+    const n = await ctx.page.evaluate<number>(
+      `performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/')).length`,
+    );
+    still = n === done ? still + 1 : 0;
+    done = n;
+  }
+  await ctx.ui.settle();
+}
 async function openHome(ctx: Ctx): Promise<void> {
   await ctx.ui.goto('/');
-  await button(ctx, 'Night').waitFor({ timeout: 15_000 });
-  await ctx.ui.settle();
+  await homeSettled(ctx);
 }
 
 // Rewrites the marker in every cached copy of the shell; returns how many it found.
@@ -74,8 +88,7 @@ async function reloads(ctx: Ctx, tap: () => Promise<void>): Promise<void> {
     await new Promise((r) => setTimeout(r, 100));
   }
   await bar(ctx).waitFor({ timeout: 30_000 });
-  await button(ctx, 'Night').waitFor({ timeout: 15_000 });
-  await ctx.ui.settle();
+  await homeSettled(ctx);
 }
 
 async function withOtherShell(ctx: Ctx, run: () => Promise<void>): Promise<void> {
@@ -84,7 +97,7 @@ async function withOtherShell(ctx: Ctx, run: () => Promise<void>): Promise<void>
   const restore = async () => {
     // A step that died mid-navigation leaves no page to run this in: load one and try again.
     await stampShell(ctx, build).catch(async () => {
-      await ctx.ui.goto('/');
+      await openHome(ctx);
       await stampShell(ctx, build);
     });
     await openHome(ctx); // off any page still showing the bar
@@ -238,7 +251,7 @@ export const updateBar: Scenario = {
       proves: ['current'],
       title: 'Home on the latest build: checked, no bar, /sw.js active',
       async run(ctx) {
-        await ctx.ui.goto('/');
+        await openHome(ctx);
         await expectShell(ctx, await running(ctx));
         if (await bar(ctx).count()) fail('the bar shows though the builds match');
         const worker = await ctx.page.evaluate<string | null>(

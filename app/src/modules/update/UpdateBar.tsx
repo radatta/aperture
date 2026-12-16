@@ -90,7 +90,8 @@ export function UpdateBarView({
       setWorking(false);
     }
   };
-  // "Update anyway" looks again as well: it agrees to what the question named, not to what came since.
+  // "Update anyway" looks again as well: it agrees to the kinds of loss the question named. A new kind asks again;
+  // more text after "you have text here" doesn't.
   const update = (told: readonly Stake[]) =>
     whileWorking(async () => {
       const found = await atStake(qc, () => now.current.timers.some((t) => t.paused));
@@ -141,7 +142,9 @@ export function UpdateBarView({
             <Button
               variant="ghost"
               size="sm"
+              aria-disabled={working || undefined}
               onClick={() => {
+                if (busy.current) return; // the reload was agreed to: no sending the user back to the text now
                 setAsked(null); // the next tap looks again
                 showSpot(spot);
               }}
@@ -179,10 +182,11 @@ function ArmedButton({
   }, []);
   return (
     // Not `disabled` while it waits on a save: that would drop the keyboard focus, and dim the one sign of progress.
-    // The width fits the longest label, so "Later" doesn't slide under a finger.
+    // The width fits "Update now", so "Later" doesn't slide when that turns into "Updating…". Any wider and the bar
+    // takes two rows on a 390px phone.
     <Button
       size="sm"
-      className="min-w-[7.75rem]"
+      className="min-w-[6.375rem]"
       disabled={!armed}
       aria-busy={working || undefined}
       onClick={onClick}

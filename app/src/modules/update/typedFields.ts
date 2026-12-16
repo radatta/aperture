@@ -1,7 +1,8 @@
 import { useEffect, useId, type RefObject } from 'react';
 
 // Text a reload would lose. One listener on the document sees every field, so a new form can't forget to register.
-// A field counts once it was typed in, unless it is empty now and was when it was focused (a line that was sent).
+// A field counts once it was typed in, unless it is empty now: then only if the user emptied it of what it held
+// (a form clears its own field once it was sent).
 // So it over-reports: a field that saves and keeps its text, or was typed back to what it held, still counts. It
 // can't tell which value was saved, and a question costs less than the text.
 const NOT_TEXT = new Set(
@@ -14,11 +15,11 @@ const asTextField = (t: EventTarget | null): TextField | null =>
     : null;
 
 const atFocus = new Map<TextField, string>();
-const typed = new Set<TextField>();
+const typed = new Map<TextField, string>(); // what the last keystroke left in it
 const held = new Map<string, RefObject<HTMLElement | null>>(); // useUnsaved's, by id
 
 function onFocusIn(e: Event) {
-  for (const el of [...atFocus.keys(), ...typed])
+  for (const el of [...atFocus.keys(), ...typed.keys()])
     if (!el.isConnected) {
       atFocus.delete(el);
       typed.delete(el);
@@ -28,7 +29,7 @@ function onFocusIn(e: Event) {
 }
 function onInput(e: Event) {
   const el = asTextField(e.target);
-  if (el) typed.add(el);
+  if (el) typed.set(el, el.value);
 }
 
 export function trackTyping(): () => void {
@@ -45,11 +46,11 @@ export function trackTyping(): () => void {
 
 const typedField = (): TextField | null =>
   [...typed].find(
-    (el) =>
+    ([el, left]) =>
       el.isConnected &&
-      (el.value !== '' || (atFocus.get(el) ?? '') !== '') &&
+      (el.value !== '' || (left === '' && (atFocus.get(el) ?? '') !== '')) &&
       !el.closest('dialog:not([open])'), // closed but still mounted: its text was sent or dropped
-  ) ?? null;
+  )?.[0] ?? null;
 
 export const hasUnsaved = (): boolean => held.size > 0 || typedField() !== null;
 
