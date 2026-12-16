@@ -762,7 +762,14 @@ export const fuel: Scenario = {
           [before.totals, after.totals],
         );
         // Off the day again: the next step needs today under the partial line.
-        await ctx.api.writes.deleteFoodEntry(`fuel-entry:${made.today}:${e!.id}`);
+        // The API can answer before the page's own response is in the ledger, which the delete needs.
+        const ledgerId = `fuel-entry:${made.today}:${e!.id}`;
+        const inLedger = await poll(
+          async () => ctx.createdIds().includes(ledgerId),
+          (v) => v,
+        );
+        expect(inLedger, 'the recorder filed the entry', ledgerId);
+        await ctx.api.writes.deleteFoodEntry(ledgerId);
         await ctx.page.reload();
         await ctx.page.getByRole('region', { name: 'Day totals' }).waitFor();
       },
