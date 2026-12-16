@@ -1,7 +1,7 @@
 // A lane's time from its first call to its PR opening, as working and waiting minutes per phase. Pure: the caller
 // hands in times (docs/ops/BOARD-ETA.md → Lane time). A gap between calls of GAP_MS or less is work; a longer one is
 // work only where one of the lane's own jobs covers it, and the rest waits on the first cause that covers it.
-import { STEP_PHASES, type StepPhase } from './tower/lanes.ts';
+import { STEP_PHASES, type StepPhase } from './tower/steps.ts';
 
 export const GAP_MS = 10 * 60e3;
 export type Iv = [from: number, to: number];

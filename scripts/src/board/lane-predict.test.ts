@@ -1,55 +1,9 @@
 // The lane rule (lane-predict.ts) on invented lanes from a seeded generator.
 import { describe, expect, it } from 'vitest';
-import {
-  backtest,
-  before,
-  MIN_LANES,
-  nearest,
-  predict,
-  remaining,
-  type LaneTime,
-} from './lane-predict.ts';
-import { STEP_PHASES, type StepPhase } from './tower/lanes.ts';
+import { backtest, before, MIN_LANES, nearest, predict, remaining } from './lane-predict.ts';
+import { history, lane } from './lane-fixtures.ts';
+import { STEP_PHASES, type StepPhase } from './tower/steps.ts';
 
-const H = 3600e3;
-// `work` minutes split over the phases by `shares` (evenly, unless given), with the time after each phase to match
-function lane(
-  i: number,
-  o: { files?: number; dev?: boolean; work: number; live?: number; shares?: number[] },
-): LaneTime {
-  const shares = o.shares ?? STEP_PHASES.map(() => 1 / STEP_PHASES.length);
-  const wait = o.live ?? 0;
-  const cut = (from: number) => ({
-    work: shares.slice(from).reduce((a, b) => a + b, 0) * o.work,
-    live: shares.slice(from).reduce((a, b) => a + b, 0) * wait,
-  });
-  return {
-    pr: 1000 + i,
-    branch: `lane-${i}`,
-    start: i * 10 * H,
-    opened: i * 10 * H + 5 * H,
-    files: o.files ?? 10,
-    dev: o.dev ?? false,
-    work: o.work,
-    wait: { slot: 0, held: 0, quiet: 0, other: wait },
-    phases: Object.fromEntries(
-      STEP_PHASES.map((p, k) => [p, { work: shares[k]! * o.work, live: shares[k]! * wait }]),
-    ),
-    after: Object.fromEntries(STEP_PHASES.map((p, k) => [p, cut(k)])),
-  };
-}
-function random(seed: number) {
-  let s = seed;
-  return () => (s = (s * 48271) % 2147483647) / 2147483647;
-}
-// size drives time, times a spread of up to about ×1.5 either way
-function history(n: number, seed = 3) {
-  const r = random(seed);
-  return Array.from({ length: n }, (_, i) => {
-    const files = 1 + Math.floor(r() * 60);
-    return lane(i, { files, work: 20 + files * 4 * (0.67 + r() * 0.83), live: r() * 30 });
-  });
-}
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
 describe('nearest', () => {
@@ -70,6 +24,12 @@ describe('nearest', () => {
     const few = lanes.map((l, i) => ({ ...l, dev: i < 14 }));
     expect(nearest(few, { files: 10, dev: true }).some((l) => !l.dev)).toBe(true);
   });
+});
+
+it('with the dev class not known, every lane counts', () => {
+  const lanes = Array.from({ length: 40 }, (_, i) => lane(i, { dev: i < 20, work: 1 }));
+  expect(nearest(lanes, { files: 10, dev: null }).some((l) => !l.dev)).toBe(true);
+  expect(nearest(lanes.reverse(), { files: 10, dev: null })).toHaveLength(15);
 });
 
 describe('predict', () => {
@@ -123,6 +83,16 @@ describe('remaining', () => {
   it('never drops below what they took from the next phase', () => {
     expect(left('review', 500).work).toBeCloseTo(30, 6);
     expect(left('pr', 500).work).toBe(0);
+  });
+
+  it('splits the work left over the phases still to come, adding up to it', () => {
+    const p = remaining(history(60), q, 'build')!;
+    expect(Object.keys(p.phases)).toEqual(STEP_PHASES.slice(1));
+    expect(sum(Object.values(p.phases))).toBeCloseTo(p.work, 6);
+    expect(left('review', 4).phases).toMatchObject({
+      review: expect.closeTo(6, 6),
+      pr: expect.closeTo(10, 6),
+    });
   });
 
   it('learns only from lanes that reached the phase', () => {

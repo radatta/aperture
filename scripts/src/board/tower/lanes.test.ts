@@ -2,6 +2,8 @@ import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { history, lane } from '../lane-fixtures.ts';
+import { PREDICTIONS, TIMES, append, readPredictions } from '../lane-table.ts';
 import {
   LANE_USAGE,
   laneEta,
@@ -114,6 +116,11 @@ describe('parseLaneArgs: the step plan and ETAs', () => {
       '--unblocks': ['u', '--needs', 'x', '--cmd', 'y'],
       '--plan': ['gate=1-2'],
       '--files': ['3'],
+      '--holds': ['1', '--files', '3'],
+      '--ui': ['--files', '3'],
+      '--ios': ['--files', '3'],
+      '--infra': ['--files', '3'],
+      '--stacked': ['--files', '3'],
       '--eta-next': ['1-2'],
       '--eta-pr': ['1-2'],
     };
@@ -134,12 +141,15 @@ describe('laneEta', () => {
     { phase: 'pr' as const, lo: 10, hi: 20, source: 'guess' as const, spentMs: 0 },
   ];
   const none = { etaNext: null, etaPr: null };
-  it('next is the current step less its time spent; the PR adds every later step', () => {
+  it('next is the current step less its time spent; the PR is never the steps added up', () => {
     expect(laneEta(plan, none, 'build', 30 * M, now)).toEqual({
       next: { lo: now + 30 * M, hi: now + 60 * M },
-      pr: { lo: now + 60 * M, hi: now + 120 * M },
-      source: 'guess', // the pr step is a guess
+      pr: null,
+      source: 'measured',
     });
+    const pr = { lo: now + 40 * M, hi: now + 90 * M };
+    const left = { work: 50, wait: 5 };
+    expect(laneEta(plan, none, 'build', 30 * M, now, { pr, left })).toMatchObject({ pr, left });
   });
   it('a step past its estimate is due now, never in the past', () => {
     expect(laneEta(plan, none, 'build', 120 * M, now)!.next).toEqual({ lo: now, hi: now });
@@ -170,10 +180,10 @@ describe('laneEta', () => {
     expect(laneEta(plan, none, 'merged', 0, now)).toBeNull();
     expect(laneEta(plan, none, 'blocked', 0, now)).toBeNull();
   });
-  it('a phase the plan skips is done now; the later steps still count', () => {
+  it('a phase the plan skips is done now', () => {
     expect(laneEta(plan, none, 'gate', 0, now)).toMatchObject({
       next: { lo: now, hi: now },
-      pr: { lo: now + 30 * M, hi: now + 60 * M },
+      pr: null,
     });
   });
 });
@@ -236,7 +246,7 @@ describe('writeLane', () => {
       ],
       eta: {
         next: { lo: at(60).toISOString(), hi: at(90).toISOString() },
-        pr: { lo: at(90).toISOString(), hi: at(150).toISOString() },
+        pr: null, // no finished lanes to predict from
         source: 'measured',
       },
     });
@@ -246,9 +256,10 @@ describe('writeLane', () => {
     expect(read(d).eta.next).toEqual({ lo: at(60).toISOString(), hi: at(90).toISOString() });
     expect(read(d).files).toBe(12);
     // a change: build took 70 min
-    expect(writeLane(d, args(['review']), env(at(70)))).toMatch(/· PR ~\d\d:\d\d–\d\d:\d\d$/);
+    expect(writeLane(d, args(['review']), env(at(70)))).toBe(
+      'lane tower-web: review · no PR time yet (too few finished lanes measured: pnpm usage lane-times)',
+    );
     expect(read(d).plan[0].spentMs).toBe(70 * 60e3);
-    expect(read(d).eta.pr).toEqual({ lo: at(100).toISOString(), hi: at(130).toISOString() });
     writeLane(d, args(['parked']), env(at(80)));
     expect(read(d).plan[1].spentMs).toBe(10 * 60e3);
     expect(read(d).eta).toBeNull();
@@ -264,7 +275,7 @@ describe('writeLane', () => {
       { phase: 'review', lo: 30, hi: 50, source: 'measured', spentMs: 10 * 60e3 },
       { phase: 'pr', lo: 10, hi: 20, source: 'guess', spentMs: 0 },
     ]);
-    expect(read(d).eta.source).toBe('guess');
+    expect(read(d).eta.source).toBe('measured'); // the guess is a later step's
   });
   it('no plan and no flags writes no ETA', () => {
     const d = dir();
@@ -363,5 +374,131 @@ describe('readLanes / parseLane', () => {
       plan: null,
       eta: null,
     });
+  });
+});
+
+describe('the predicted PR time', () => {
+  const args = parseLaneArgs;
+  const at = (min: number) => new Date(T0.getTime() + min * 60e3);
+  const min = (iso: string) => Math.round((Date.parse(iso) - T0.getTime()) / 60e3);
+  // Each of 40 lanes: 70 minutes of work, 10 a phase, and 7 of waiting; a few finished much faster or slower. The
+  // spread is in which phase ran long, so the phase ranges added up are far wider than the lanes themselves.
+  const board = (n = 40) => {
+    const d = dir();
+    const lanes = Array.from({ length: n }, (_, i) => {
+      const shares = Array.from({ length: 7 }, (_, k) => (k === i % 7 ? 0.7 : 0.05));
+      return lane(i, { work: 70 + (i % 5), live: 7, dev: true, shares });
+    });
+    append(join(d, TIMES), lanes);
+    return d;
+  };
+
+  it('--files predicts the window and the plan, and records the prediction once', () => {
+    const d = board();
+    const echo = writeLane(d, args(['plan', '--files', '10', '--holds', '1', '--ui']), env());
+    expect(echo).toMatch(/· PR ~\d\d:\d\d \(\d\d:\d\d–\d\d:\d\d\)$/);
+    const f = read(d);
+    expect(f.basis).toEqual({
+      holds: 1,
+      ui: true,
+      ios: false,
+      infra: false,
+      stacked: false,
+      reached: 'plan',
+    });
+    expect(f.eta.left).toEqual({ work: 72, wait: 7 });
+    const sumHi = f.plan.reduce((n: number, s: { hi: number }) => n + s.hi, 0);
+    expect(f.plan).toHaveLength(7);
+    expect(min(f.eta.pr.lo)).toBeGreaterThan(60);
+    expect(min(f.eta.pr.hi)).toBeLessThan(100);
+    expect(sumHi).toBeGreaterThan(200);
+    const [p, ...more] = readPredictions(d);
+    expect(more).toEqual([]);
+    expect(p).toMatchObject({
+      lane: 'tower-web',
+      at: T0.getTime(),
+      phase: 'plan',
+      files: 10,
+      holds: 1,
+      ui: true,
+    });
+    expect(p!.total.point).toBeCloseTo(79, 0);
+  });
+
+  it('a write without --files carries the inputs, predicts again and records nothing', () => {
+    const d = board();
+    writeLane(d, args(['plan', '--files', '10', '--holds', '1']), env());
+    writeLane(d, args(['review', '--step', 'round 1']), env(at(50)));
+    expect(read(d)).toMatchObject({ files: 10, basis: { holds: 1, reached: 'review' } });
+    expect(read(d).eta.left.work).toBeLessThan(72);
+    expect(readPredictions(d)).toHaveLength(1);
+  });
+
+  it('a step back keeps the furthest phase; back to plan starts again', () => {
+    const d = board();
+    writeLane(d, args(['dev', '--files', '10', '--holds', '1']), env());
+    const left = read(d).eta.left;
+    writeLane(d, args(['build']), env());
+    writeLane(d, args(['build', '--step', 'a second write']), env());
+    expect(read(d)).toMatchObject({ phase: 'build', basis: { reached: 'dev' }, eta: { left } });
+    writeLane(d, args(['plan']), env());
+    expect(read(d).basis.reached).toBe('plan');
+    expect(read(d).eta.left.work).toBeGreaterThan(left.work);
+  });
+
+  it('idle hours in a phase, and parking, move the PR time by that long, never into the past', () => {
+    const d = board();
+    writeLane(d, args(['build', '--files', '10', '--holds', '1']), env());
+    const first = read(d).eta;
+    writeLane(d, args(['build', '--step', 'next day']), env(at(600)));
+    expect(read(d).eta.left).toEqual(first.left);
+    expect(min(read(d).eta.pr.lo)).toBe(min(first.pr.lo) + 600);
+    writeLane(d, args(['parked']), env(at(610)));
+    expect(read(d).eta).toBeNull();
+    writeLane(d, args(['build']), env(at(2000)));
+    expect(read(d).basis.reached).toBe('build');
+    expect(min(read(d).eta.pr.lo)).toBe(min(first.pr.lo) + 2000);
+  });
+
+  it('--eta-pr still wins; a given --plan is kept', () => {
+    const d = board();
+    writeLane(d, args(['plan', '--files', '10', '--eta-pr', '5-9', '--plan', 'build=1-2']), env());
+    expect(min(read(d).eta.pr.hi)).toBe(9);
+    expect(read(d).eta.left).toBeNull();
+    expect(read(d).plan).toMatchObject([{ phase: 'build', lo: 1, hi: 2 }]);
+  });
+
+  it('too few finished lanes: writes, with no PR time and no record', () => {
+    const d = board(19);
+    expect(writeLane(d, args(['plan', '--files', '10']), env())).toMatch(/no PR time yet/);
+    expect(read(d)).toMatchObject({ plan: null, eta: null, files: 10 });
+    expect(existsSync(join(d, PREDICTIONS))).toBe(false);
+  });
+
+  it('a file from before predictions never shows its added-up window', () => {
+    const d = dir();
+    const old = (files: number | null) => {
+      mkdirSync(join(d, 'lanes'), { recursive: true });
+      writeLane(d, args(['review', '--plan', 'review=1-2', '--eta-pr', '10-900']), env());
+      const f = { ...read(d), files, basis: undefined };
+      writeFileSync(join(d, 'lanes/tower-web.json'), JSON.stringify(f));
+      return readLanes(d).lanes[0]!.eta!;
+    };
+    expect(old(10)).toMatchObject({ pr: null, next: expect.anything() }); // nothing to predict from
+    append(join(d, TIMES), history(40));
+    const { pr } = old(10);
+    expect(pr!.hi).toBeLessThan(T0.getTime() + 600 * 60e3);
+    expect(pr!.lo).toBeGreaterThan(T0.getTime());
+    expect(old(null).pr).toBeNull(); // no file count
+  });
+
+  it('reads a malformed basis as none, and refuses bad or stray flags', () => {
+    const d = board();
+    writeLane(d, args(['build', '--files', '10']), env());
+    const f = { ...read(d), basis: { holds: 'x', reached: 'lunch' } };
+    expect(parseLane(JSON.stringify(f), 'tower-web.json')).toMatchObject({ basis: null });
+    expect(() => args(['build', '--files', '1', '--holds', 'x'])).toThrow(/--holds wants/);
+    expect(() => args(['build', '--ui'])).toThrow(/go with --files/);
+    expect(() => args(['--clear', '--ui'])).toThrow(/nothing else/);
   });
 });

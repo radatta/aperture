@@ -1,7 +1,7 @@
 // The lane clock (lane-clock.ts) on invented times.
 import { describe, expect, it } from 'vitest';
 import { laneClock, quietSpans, type ClockIn, type Iv } from './lane-clock.ts';
-import { STEP_PHASES } from './tower/lanes.ts';
+import { STEP_PHASES } from './tower/steps.ts';
 
 const M = 60e3;
 // Minutes in, minutes out. Another session calls every minute unless `activity` says otherwise: nothing is quiet.

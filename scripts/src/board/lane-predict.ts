@@ -3,7 +3,7 @@
 // range comes from how far that rule missed whole lanes, never from adding phase ranges up.
 import { median, quantile } from '../usage/stats.ts';
 import type { Clock, Minutes } from './lane-clock.ts';
-import { STEP_PHASES, type StepPhase } from './tower/lanes.ts';
+import { STEP_PHASES, type StepPhase } from './tower/steps.ts';
 
 export const NEAREST = 15;
 export const MIN_LANES = 20; // fewer finished lanes than this: no prediction
@@ -18,7 +18,7 @@ export type LaneTime = Clock & {
   files: number;
   dev: boolean; // a dev check ran
 };
-export type Query = { files: number; dev: boolean };
+export type Query = { files: number; dev: boolean | null }; // null: not known, so every lane counts
 export type Est = { point: number; lo: number; hi: number }; // minutes
 export type Prediction = {
   work: Est;
@@ -34,7 +34,7 @@ const distance = (a: number, b: number) =>
 
 // The finished lanes nearest in file count, of the same dev class when that has enough of them.
 export function nearest<T extends LaneTime>(lanes: T[], q: Query): T[] {
-  const same = lanes.filter((l) => l.dev === q.dev);
+  const same = lanes.filter((l) => q.dev === null || l.dev === q.dev);
   return (same.length >= NEAREST ? same : lanes)
     .map((l) => ({ l, d: distance(l.files, q.files) }))
     .sort((a, b) => a.d - b.d || b.l.opened - a.l.opened) // a tie goes to the newer lane
@@ -90,7 +90,13 @@ export function predict(lanes: LaneTime[], q: Query): Prediction | null {
   };
 }
 
-export type Left = { work: number; wait: number; total: Est };
+// phases: the working minutes left in this phase and each later one; they add up to work
+export type Left = {
+  work: number;
+  wait: number;
+  total: Est;
+  phases: Partial<Record<StepPhase, number>>;
+};
 const sum = (m: Minutes) => m.work + m.live;
 
 // What is left once a lane has reached `at`, its furthest phase: what its neighbours still took from there, less
@@ -124,7 +130,15 @@ export function remaining(
     )!;
     return ratio(sum(l.after[at]!), sum(p));
   });
-  return { work, wait, total: spread(work + wait, ratios) };
+  // this phase ends where the next one's remainder begins; the later phases share that by their usual work
+  const near = nearest(reached, q);
+  const following = STEP_PHASES.slice(STEP_PHASES.indexOf(at) + 1);
+  const rest = Math.min(floor.work, work);
+  const usual = following.map((p) => near.reduce((n, l) => n + (l.phases[p]?.work ?? 0), 0));
+  const all = usual.reduce((a, b) => a + b, 0);
+  const phases: Left['phases'] = { [at]: all ? work - rest : work };
+  following.forEach((p, i) => (phases[p] = all ? (rest * usual[i]!) / all : 0));
+  return { work, wait, total: spread(work + wait, ratios), phases };
 }
 
 export type Score = { lanes: number; factor: number; held: number }; // the typical miss as a factor; share in range

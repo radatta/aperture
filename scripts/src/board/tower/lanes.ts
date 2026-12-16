@@ -3,7 +3,12 @@
 // The web tower derives NOW and NEEDS YOU from them; locks, PRs and runs stay the truth for state.
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { predict, remaining, type LaneTime } from '../lane-predict.ts';
+import { PREDICTIONS, append, learnFrom } from '../lane-table.ts';
 import { clean, hhmm, parseTime } from './fmt.ts';
+import { STEP_PHASES, isStepPhase, type StepPhase } from './steps.ts';
+
+export { STEP_PHASES, isStepPhase, type StepPhase };
 
 export const PHASES = [
   'plan',
@@ -24,11 +29,6 @@ export type Phase = (typeof PHASES)[number];
 const PHASE_ALIASES: Record<string, Phase> = { ready: 'local' };
 export const phaseAlias = (k: string): Phase | undefined =>
   Object.hasOwn(PHASE_ALIASES, k) ? PHASE_ALIASES[k] : undefined;
-// The phases a step plan covers, in order (the page's track up to the PR); time in the others counts to no step.
-export const STEP_PHASES = ['plan', 'build', 'gate', 'review', 'local', 'dev', 'pr'] as const;
-export type StepPhase = (typeof STEP_PHASES)[number];
-export const isStepPhase = (p: unknown): p is StepPhase =>
-  (STEP_PHASES as readonly unknown[]).includes(p);
 export const BRANCH_RE = /^[a-z0-9][a-z0-9-]{0,62}$/; // the mailroom's branch rule: a safe filename too
 
 export type Needs = {
@@ -47,7 +47,22 @@ export type Step = {
   spentMs: number;
 };
 export type Range = { lo: number; hi: number };
-export type LaneEta = { next: Range | null; pr: Range | null; source: 'measured' | 'guess' };
+// left: the working and waiting minutes until the PR at the usual pace, when `pr` is a prediction (lane-predict.ts)
+export type LaneEta = {
+  next: Range | null;
+  pr: Range | null;
+  source: 'measured' | 'guess';
+  left?: { work: number; wait: number } | null;
+};
+// What the prediction rests on besides the file count, and the furthest phase this cycle (a step back keeps it).
+export type Basis = {
+  holds: number | null; // dev slots the lane expects to take; null: not said
+  ui: boolean;
+  ios: boolean;
+  infra: boolean;
+  stacked: boolean;
+  reached: StepPhase;
+};
 export type LaneFile = {
   branch: string;
   session: string | null;
@@ -62,6 +77,7 @@ export type LaneFile = {
   files: number | null; // the plan's file count, which the estimates scale by
   plan: Step[] | null;
   eta: LaneEta | null;
+  basis?: Basis | null; // absent: written before predictions, when `eta.pr` was the step ranges added up
 };
 // a file that is there but can't be used: shown, never dropped
 export type LaneProblem = { file: string; problem: string };
@@ -106,7 +122,27 @@ function parseEta(x: unknown): LaneEta | null {
   if (!e || typeof e !== 'object' || !SOURCES.includes(e.source as string)) return null;
   const next = parseRange(e.next);
   const pr = parseRange(e.pr);
-  return next || pr ? { next, pr, source: e.source as LaneEta['source'] } : null;
+  if (!next && !pr) return null;
+  const l = e.left as Record<string, unknown> | null | undefined;
+  const left = pr && mins(l?.work) && mins(l?.wait) ? { work: l!.work, wait: l!.wait } : null;
+  return {
+    next,
+    pr,
+    source: e.source as LaneEta['source'],
+    ...(left ? { left: left as { work: number; wait: number } } : {}),
+  };
+}
+function parseBasis(x: unknown): Basis | null {
+  const b = x as Record<string, unknown> | null | undefined;
+  if (!b || typeof b !== 'object' || !isStepPhase(b.reached)) return null;
+  return {
+    holds: mins(b.holds) ? (b.holds as number) : null,
+    ui: b.ui === true,
+    ios: b.ios === true,
+    infra: b.infra === true,
+    stacked: b.stacked === true,
+    reached: b.reached,
+  };
 }
 
 export function parseLane(text: string, file: string): LaneFile | LaneProblem {
@@ -143,6 +179,7 @@ export function parseLane(text: string, file: string): LaneFile | LaneProblem {
     files: Number.isInteger(r.files) && (r.files as number) >= 0 ? (r.files as number) : null,
     plan: parsePlan(r.plan),
     eta: parseEta(r.eta),
+    basis: parseBasis(r.basis),
   };
 }
 
@@ -160,6 +197,7 @@ export function readLanes(boardDir: string): { lanes: LaneFile[]; problems: Lane
     return { lanes: [], problems: [{ file: 'lanes/', problem: clean((e as Error).message) }] };
   }
   const lanes: LaneFile[] = [];
+  let learned: LaneTime[] | null = null;
   const problems: LaneProblem[] = [];
   for (const f of files.sort()) {
     let text: string;
@@ -171,9 +209,43 @@ export function readLanes(boardDir: string): { lanes: LaneFile[]; problems: Lane
     }
     const l = parseLane(text, f);
     if (isProblem(l)) problems.push({ ...l, file: clean(f) });
-    else lanes.push(l);
+    else if (l.basis || !l.eta?.pr) lanes.push(l);
+    else lanes.push(repredicted(l, (learned ??= learnFrom(boardDir))));
   }
   return { lanes, problems };
+}
+
+// A file from before predictions holds the step ranges added up, never shown: predicted as of its last write instead,
+// or none.
+function repredicted(l: LaneFile, lanes: LaneTime[]): LaneFile {
+  const f = forecast(lanes, l.files, null, l.phase, l.phase, l.updatedAt);
+  const eta = {
+    next: l.eta!.next,
+    pr: f?.pr ?? null,
+    source: l.eta!.source,
+    left: f?.left ?? null,
+  };
+  return { ...l, eta: eta.next || eta.pr ? eta : null };
+}
+
+// When the PR opens for a lane that has reached `at`, from now. None for a lane off the track (parked, blocked,
+// merged), with no file count, or with too little history.
+function forecast(
+  lanes: LaneTime[],
+  files: number | null,
+  holds: number | null,
+  phase: Phase,
+  at: Phase,
+  now: number,
+): { pr: Range; left: { work: number; wait: number } } | null {
+  if (files === null || !isStepPhase(phase) || !isStepPhase(at)) return null;
+  const r = remaining(lanes, { files, dev: devOf(holds) }, at);
+  return (
+    r && {
+      pr: { lo: now + r.total.lo * 60e3, hi: now + r.total.hi * 60e3 },
+      left: { work: Math.round(r.work), wait: Math.round(r.wait) },
+    }
+  );
 }
 
 export type LaneArgs = {
@@ -189,17 +261,25 @@ export type LaneArgs = {
   files: number | null;
   etaNext: { lo: number; hi: number; guess: boolean } | null;
   etaPr: { lo: number; hi: number; guess: boolean } | null;
+  holds: number | null;
+  ui: boolean;
+  ios: boolean;
+  infra: boolean;
+  stacked: boolean;
 };
 
 export const LANE_USAGE =
   'usage: pnpm board lane <phase> [--step <text>] [--pr <n>] [--slot dev|devb] [--session <name>]\n' +
   '         [--needs <what> (--link <https url> | --cmd <one-line Mac command>) [--unblocks <text>]]\n' +
-  '         [--plan <step>=<lo>-<hi>[?],…] [--files <n>] [--eta-next <lo>-<hi>[?]] [--eta-pr <lo>-<hi>[?]]\n' +
+  '         [--plan <step>=<lo>-<hi>[?],…] [--files <n> [--holds <n>] [--ui] [--ios] [--infra] [--stacked]]\n' +
+  '         [--eta-next <lo>-<hi>[?]] [--eta-pr <lo>-<hi>[?]]\n' +
   '       pnpm board lane --clear\n' +
   `  phase: ${PHASES.join(' | ')} (ready = local)\n` +
   `  step:  ${STEP_PHASES.join(' | ')}; minutes, a trailing ? marks a guess (else measured)\n` +
-  '  the plan is kept until replaced; time per step accrues at each phase change; the ETAs follow from it\n' +
-  '  unless --eta-next / --eta-pr (minutes from now) set them';
+  '  the plan is kept until replaced; time per step accrues at each phase change; the next step follows from it\n' +
+  '  --files predicts the PR time from finished lanes like this one (docs/ops/BOARD-ETA.md), and the plan when\n' +
+  '  --plan gives none; --holds is how many dev slots it will take (0: none)\n' +
+  '  --eta-next / --eta-pr (minutes from now) win over both';
 
 // `60-90` or `60-90?` (a guess): whole minutes, lo ≤ hi
 const RANGE = /^(\d{1,5})-(\d{1,5})(\?)?$/;
@@ -237,6 +317,11 @@ export function parseLaneArgs(argv: string[]): LaneArgs {
     files: null,
     etaNext: null,
     etaPr: null,
+    holds: null,
+    ui: false,
+    ios: false,
+    infra: false,
+    stacked: false,
   };
   let what: string | null = null;
   let lnk: string | null = null;
@@ -263,7 +348,15 @@ export function parseLaneArgs(argv: string[]): LaneArgs {
       const v = val(++i, k);
       if (!/^\d{1,5}$/.test(v)) throw new Error('--files wants a number');
       a.files = Number(v);
-    } else if (k === '--pr') {
+    } else if (k === '--holds') {
+      const v = val(++i, k);
+      if (!/^\d{1,2}$/.test(v)) throw new Error('--holds wants a number');
+      a.holds = Number(v);
+    } else if (k === '--ui') a.ui = true;
+    else if (k === '--ios') a.ios = true;
+    else if (k === '--infra') a.infra = true;
+    else if (k === '--stacked') a.stacked = true;
+    else if (k === '--pr') {
       const v = val(++i, k);
       if (!/^\d+$/.test(v)) throw new Error('--pr wants a number');
       a.pr = Number(v);
@@ -279,11 +372,14 @@ export function parseLaneArgs(argv: string[]): LaneArgs {
     } else throw new Error(`unknown phase or argument ${JSON.stringify(k)}`);
   }
   if (a.clear) {
-    if (a.phase || what || a.plan || a.files !== null || a.etaNext || a.etaPr)
+    const inputs = a.holds !== null || a.ui || a.ios || a.infra || a.stacked;
+    if (a.phase || what || a.plan || a.files !== null || inputs || a.etaNext || a.etaPr)
       throw new Error('--clear takes nothing else');
     return a;
   }
   if (!a.phase) throw new Error('a phase is required');
+  if (a.files === null && (a.holds !== null || a.ui || a.ios || a.infra || a.stacked))
+    throw new Error('--holds, --ui, --ios, --infra and --stacked go with --files');
   if ((lnk || cmd || unblocks) && !what)
     throw new Error('--link, --cmd and --unblocks go with --needs');
   if (what) {
@@ -323,8 +419,21 @@ export function writeLane(boardDir: string, a: LaneArgs, env: LaneEnv): string {
   const now = env.now.getTime();
   const keepSince = prev && prev.phase === a.phase && prev.phaseSince !== null;
   const phaseSince = keepSince ? prev!.phaseSince! : now;
-  const plan = nextPlan(prev, a, now);
-  const eta = laneEta(plan, a, a.phase!, now - phaseSince, now);
+  const files = a.files ?? prev?.files ?? null;
+  const basis = nextBasis(prev, a);
+  const lanes = files === null ? [] : learnFrom(boardDir);
+  const kickoff =
+    a.files === null ? null : predict(lanes, { files: a.files, dev: devOf(basis.holds) });
+  const steps =
+    a.plan ??
+    (kickoff &&
+      STEP_PHASES.map((phase) => {
+        const { lo, hi } = kickoff.phases[phase];
+        return { phase, lo: Math.floor(lo), hi: Math.ceil(hi), guess: false };
+      }));
+  const plan = nextPlan(prev, { ...a, plan: steps }, now);
+  const f = forecast(lanes, files, basis.holds, a.phase!, basis.reached, now);
+  const eta = laneEta(plan, a, a.phase!, now - phaseSince, now, f);
   const out = {
     v: 1,
     branch: env.branch,
@@ -337,23 +446,60 @@ export function writeLane(boardDir: string, a: LaneArgs, env: LaneEnv): string {
     slot: a.slot ?? (a.phase === prev?.phase ? prev.slot : null),
     needs: a.needs, // cleared by any write without --needs: a stale "needs you" is worse than none
     updatedAt: t,
-    files: a.files ?? prev?.files ?? null,
+    files,
+    basis,
     plan: plan?.map((s) => ({ ...s })) ?? null,
     eta: eta && {
       next: eta.next && iso(eta.next),
       pr: eta.pr && iso(eta.pr),
       source: eta.source,
+      left: eta.left ?? null,
     },
   };
   mkdirSync(dir, { recursive: true });
   const tmp = `${file}.tmp.${process.pid}`;
   writeFileSync(tmp, JSON.stringify(out, null, 2) + '\n');
   renameSync(tmp, file);
-  const prEta = eta?.pr ? ` · PR ~${hhmm(eta.pr.lo)}–${hhmm(eta.pr.hi)}` : '';
+  if (kickoff) {
+    const { holds, ui, ios, infra, stacked } = basis;
+    const { work, wait, total, phases } = kickoff;
+    const inputs = { files: a.files!, holds, ui, ios, infra, stacked };
+    const row = {
+      lane: env.branch,
+      at: now,
+      phase: a.phase!,
+      ...inputs,
+      work,
+      wait,
+      total,
+      phases,
+    };
+    append(join(boardDir, PREDICTIONS), [row]);
+  }
+  const usual = eta?.left ? `${hhmm(now + (eta.left.work + eta.left.wait) * 60e3)} (` : '';
+  const prEta = eta?.pr
+    ? ` · PR ~${usual}${hhmm(eta.pr.lo)}–${hhmm(eta.pr.hi)}${usual ? ')' : ''}`
+    : files !== null && isStepPhase(a.phase)
+      ? ' · no PR time yet (too few finished lanes measured: pnpm usage lane-times)'
+      : '';
   return `lane ${env.branch}: ${a.phase}${a.step ? ` · ${a.step}` : ''}${prEta}${a.needs ? ` · needs you: ${a.needs.what}` : ''}`;
 }
 
 const iso = (r: Range) => ({ lo: new Date(r.lo).toISOString(), hi: new Date(r.hi).toISOString() });
+
+const devOf = (holds: number | null) => (holds === null ? null : holds > 0);
+
+// --files sets the inputs afresh; every other write carries them. Back to plan starts the track again.
+function nextBasis(prev: LaneFile | null, a: LaneArgs): Basis {
+  const old = prev?.basis ?? null;
+  const from = a.files === null && old ? old : a;
+  const before = old?.reached ?? (isStepPhase(prev?.phase) ? prev.phase : 'plan');
+  const at = isStepPhase(a.phase) ? a.phase : before;
+  const reached =
+    a.phase === 'plan' || STEP_PHASES.indexOf(at) > STEP_PHASES.indexOf(before) ? at : before;
+  const { holds, ui, ios, infra, stacked } = from;
+  return { holds, ui, ios, infra, stacked, reached };
+}
 
 // The plan after this write: --plan replaces it (keeping each step's time spent so far), else the last one carries.
 // On a phase change, the time in the phase just left accrues to its step, so est vs actual records itself.
@@ -373,22 +519,23 @@ function nextPlan(prev: LaneFile | null, a: LaneArgs, now: number): Step[] | nul
   return base.map((s) => ({ ...s, spentMs: spent.get(s.phase) ?? 0 }));
 }
 
-// When the next step and the PR land, from the plan: the current step's remaining time (its estimate less what it
-// has taken, never below now), then each later step up to and including `pr`. A flag sets its own ETA instead. No
-// plan and no flags: none (a stale ETA is worse than none). Past `pr` (merged, cleanup) there is nothing to estimate.
+// When the next step lands, from the plan (the current step's estimate less what it has taken, never below now), and
+// when the PR does, from the prediction: never the step ranges added up, which is far too wide. A flag sets its own
+// ETA instead. Neither: none (a stale ETA is worse than none). Past `pr` (merged, cleanup) nothing is estimated.
 export function laneEta(
   plan: Step[] | null,
   a: Pick<LaneArgs, 'etaNext' | 'etaPr'>,
   phase: Phase,
   inPhaseMs: number,
   now: number,
+  f: { pr: Range; left: { work: number; wait: number } } | null = null,
 ): (LaneEta & { next: Range | null; pr: Range | null }) | null {
   const flag = (f: LaneArgs['etaNext']) =>
     f && { range: { lo: now + f.lo * 60e3, hi: now + f.hi * 60e3 }, guess: f.guess };
   const fNext = flag(a.etaNext);
   const fPr = flag(a.etaPr);
   let next: Range | null = null;
-  let pr: Range | null = null;
+  let pr: Range | null = f?.pr ?? null;
   let guess = false;
   const at = STEP_PHASES.indexOf(phase as StepPhase);
   if (plan && at >= 0) {
@@ -397,18 +544,13 @@ export function laneEta(
     const left = (m: number) => Math.max(0, m * 60e3 - spent);
     next = cur ? { lo: now + left(cur.lo), hi: now + left(cur.hi) } : { lo: now, hi: now };
     guess = cur?.source === 'guess';
-    const later = plan.filter((s) => STEP_PHASES.indexOf(s.phase) > at);
-    pr = later.reduce((r, s) => ({ lo: r.lo + s.lo * 60e3, hi: r.hi + s.hi * 60e3 }), { ...next });
-    if (later.some((s) => s.source === 'guess')) guess = true;
-    if (!cur && !later.length) next = pr = null;
+    if (!cur && !plan.some((s) => STEP_PHASES.indexOf(s.phase) > at)) next = null;
   }
   if (fNext) next = fNext.range;
   if (fPr) pr = fPr.range;
   if (!next && !pr) return null;
   // a flag's own `?` decides its part; the plan's guesses count only for what the plan set
-  const src = [
-    fNext ? fNext.guess : plan && next ? guess : false,
-    fPr ? fPr.guess : plan && pr ? guess : false,
-  ];
-  return { next, pr, source: src.some(Boolean) ? 'guess' : 'measured' };
+  const src = [fNext ? fNext.guess : plan && next ? guess : false, fPr ? fPr.guess : false];
+  const source = src.some(Boolean) ? 'guess' : 'measured';
+  return { next, pr, source, ...(f && !fPr ? { left: f.left } : {}) };
 }

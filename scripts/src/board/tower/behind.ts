@@ -15,6 +15,7 @@ export const TOWER_PATHS = [
   'scripts/src/deploy-base.ts',
   'scripts/src/bot/api.ts',
   'scripts/src/classify-changes.ts',
+  'scripts/src/usage/stats.ts',
   'identifiers.json',
 ];
 const NOT_RUN = [':(exclude,glob)**/*.test.ts', ':(exclude)scripts/src/board/tower/fixtures'];

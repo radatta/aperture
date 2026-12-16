@@ -42,7 +42,18 @@ export const USAGE = `pnpm lanes <command>   (run from the main checkout; docs/o
         print the maintainer's Mac line, close the lane's window by id
   status                               active lanes against the cap`;
 
-const NO_PLAN = { plan: null, files: null, etaNext: null, etaPr: null }; // the step plan stays the lane's own
+// the step plan and its prediction stay the lane's own
+const NO_PLAN = {
+  plan: null,
+  files: null,
+  etaNext: null,
+  etaPr: null,
+  holds: null,
+  ui: false,
+  ios: false,
+  infra: false,
+  stacked: false,
+};
 
 const flag = (f: Record<string, string>, k: string) => (k in f ? f[k]! : null);
 
