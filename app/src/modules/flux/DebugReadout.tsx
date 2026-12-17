@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Euler } from '@aperture/shared/flux';
 import type { EngineDebug } from './engine/engine';
+import { fixed } from './readout';
 import type { FluxEngineHandle } from './useFluxEngine';
 
 // "Details": the instrument for checking Flux on a real device — which delegate is running, how fast,
@@ -8,7 +9,7 @@ import type { FluxEngineHandle } from './useFluxEngine';
 // Read-only numbers, collapsed by default, the same in every environment.
 
 const POLL_MS = 500;
-const deg = (e: Euler) => `${e.pitch.toFixed(1)} / ${e.yaw.toFixed(1)} / ${e.roll.toFixed(1)}`;
+const deg = (e: Euler) => `${fixed(e.pitch, 1)} / ${fixed(e.yaw, 1)} / ${fixed(e.roll, 1)}`;
 
 export function DebugReadout({ engine }: { engine: FluxEngineHandle }) {
   const [open, setOpen] = useState(false);

@@ -277,7 +277,7 @@ describe('reduceCue', () => {
       ];
       expect(cues.map(say)).toEqual([
         { text: 'Neutral set', priority: 'always' },
-        { text: 'Face the camera and hold still', priority: 'normal' },
+        { text: 'Sit facing the camera, look straight ahead, and hold still', priority: 'normal' },
         { text: 'Get ready', priority: 'always' },
         { text: 'Set two', priority: 'always' },
         { text: 'Other side', priority: 'always' },
@@ -319,7 +319,10 @@ describe('reduceCue', () => {
           { e: hint, t: 19_000 },
           { e: hint, t: 20_000 },
         ]),
-      ).toEqual(['Face the camera and hold still', 'Face the camera and hold still']);
+      ).toEqual([
+        'Sit facing the camera, look straight ahead, and hold still',
+        'Sit facing the camera, look straight ahead, and hold still',
+      ]);
     });
 
     it('the Start queue says "Neutral set" then "Get ready", both at once', () => {

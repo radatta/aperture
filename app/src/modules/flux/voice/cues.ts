@@ -126,8 +126,12 @@ function phraseFor(e: CueEvent): Utterance | null {
     case 'neutralSet':
       return { text: 'Neutral set', priority: 'always' };
     case 'holdStillHint':
-      // Also the only word when the neutral waits on a frontal face (D45), so it says both.
-      return { text: 'Face the camera and hold still', priority: 'normal' };
+      // Also the only word when the neutral waits on a frontal face (D45), so it says both — and where to
+      // look: a neutral taken looking down into a low phone reads every turn with tilt in it (D65).
+      return {
+        text: 'Sit facing the camera, look straight ahead, and hold still',
+        priority: 'normal',
+      };
     case 'getReady':
       return { text: 'Get ready', priority: 'always' };
     case 'nextSet':

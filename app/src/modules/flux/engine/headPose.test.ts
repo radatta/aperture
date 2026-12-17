@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Euler } from '@aperture/shared/flux';
-import { matrixToEuler, OneEuroFilter, RomTracker, relativeTo, speedOf, times } from './headPose';
+import {
+  eulerToMatrix,
+  matrixToEuler,
+  OneEuroFilter,
+  RomTracker,
+  relativeTo,
+  speedOf,
+  times,
+} from './headPose';
 
 // Column-major 4x4 rotation matrices (as MediaPipe hands them back).
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -39,9 +47,9 @@ function expectPose(got: Euler, want: Euler): void {
 
 // Cameras, as the rotation each puts in front of the head's own (the matrix maps head → camera).
 const LEVEL = IDENTITY;
-const LOW = rotX(25); // below the face, looking up at it
+const LOW = rotX(-25); // below the face, looking up at it: it sees the chin raised (nod is + chin down)
 const ROLLED = rotZ(15);
-const LOW_ROLLED = times(rotZ(15), rotX(20));
+const LOW_ROLLED = times(rotZ(15), rotX(-20));
 // What Flux reads for a head movement from a neutral square to the room, seen by `cam`.
 const read = (cam: number[], head: number[]): Euler =>
   relativeTo(matrixToEuler(times(cam, head)), matrixToEuler(cam));
@@ -110,7 +118,7 @@ describe('relativeTo', () => {
     ];
     for (const head of moves) {
       const want = read(LEVEL, head);
-      for (const cam of [LOW, rotX(-30), LOW_ROLLED, ROLLED, rotY(20)])
+      for (const cam of [LOW, rotX(30), LOW_ROLLED, ROLLED, rotY(20)])
         expectPose(read(cam, head), want);
     }
   });
@@ -122,6 +130,13 @@ describe('relativeTo', () => {
       expectPose(relativeTo(turned(-56), turned(35)), euler(0, -91, 0));
       expectPose(relativeTo(turned(60), turned(-55)), euler(0, 115, 0));
     }
+  });
+});
+
+describe('eulerToMatrix', () => {
+  it('round-trips through matrixToEuler', () => {
+    const e = euler(12, -35, 20);
+    expectPose(matrixToEuler(eulerToMatrix(e)), e);
   });
 });
 

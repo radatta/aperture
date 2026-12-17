@@ -8,7 +8,7 @@ import {
 } from '@aperture/shared/flux';
 import { FluxCore } from './core';
 import { createFakeEngine, syntheticPose } from './fakeEngine';
-import { eulerToMatrix, matrixToEuler, times } from './headPose';
+import { eulerToMatrix, times } from './headPose';
 import type { FluxEngineEvent } from './engine';
 import { mirrorForSide, type Side } from './side';
 import { stubCanvas2d } from '../../../test/canvas';
@@ -19,16 +19,6 @@ const STAGE = {
   video: document.createElement('video'),
   canvas: document.createElement('canvas'),
 };
-
-describe('eulerToMatrix', () => {
-  it('round-trips through matrixToEuler', () => {
-    const e = { pitch: 12, yaw: -35, roll: 20 };
-    const back = matrixToEuler(eulerToMatrix(e));
-    expect(back.pitch).toBeCloseTo(12, 6);
-    expect(back.yaw).toBeCloseTo(-35, 6);
-    expect(back.roll).toBeCloseTo(20, 6);
-  });
-});
 
 describe('syntheticPose', () => {
   // The headless review relies on this: on `?engine=fake` every exercise finishes a real set through
@@ -79,12 +69,13 @@ describe('a tilted camera', () => {
     return { types: events.map((e) => e.type), summary: done.summary, rom };
   }
 
-  it('every exercise reads the same set through a low, rolled camera as through a level one', () => {
-    for (const { id } of EXERCISES) {
+  it.each(EXERCISES.map((d) => d.id))(
+    'reads a set of %s through a low, rolled camera as through a level one',
+    (id) => {
       for (const side of ['a', 'b'] as Side[]) {
         const at = `${id} side ${side}`;
         const level = wholeSet(id, side, { pitch: 0, yaw: 0, roll: 0 });
-        const tilted = wholeSet(id, side, { pitch: 25, yaw: 0, roll: 12 });
+        const tilted = wholeSet(id, side, { pitch: -25, yaw: 0, roll: 12 });
         expect(tilted.types, at).toEqual(level.types);
         expect(tilted.types, at).not.toContain('postureWarning');
         expect(tilted.summary.count, at).toBe(level.summary.count);
@@ -96,8 +87,8 @@ describe('a tilted camera', () => {
         for (const axis of ['pitch', 'yaw', 'roll'] as const)
           expect(Math.abs(tilted.rom[axis] - level.rom[axis]), `${at} ${axis}`).toBeLessThan(2);
       }
-    }
-  });
+    },
+  );
 });
 
 describe('createFakeEngine', () => {

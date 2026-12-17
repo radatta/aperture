@@ -25,6 +25,10 @@ export interface Readout {
   readonly done: boolean;
 }
 
+// A number to fixed digits, without the minus a value that rounds to zero keeps ("-0").
+export const fixed = (n: number, digits = 0): string =>
+  (Number(n.toFixed(digits)) + 0).toFixed(digits);
+
 const secs = (n: number) => `${Math.max(0, Math.ceil(n))}`;
 
 // The rest between sets (D42), as the stage counts it down: seconds left, and the 1-based set it leads to.

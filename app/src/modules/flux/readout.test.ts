@@ -1,11 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import { getExercise, type ExerciseState } from '@aperture/shared/flux';
 import { initialState } from './engine/evaluate';
-import { liveReadout, restLine, restParts } from './readout';
+import { fixed, liveReadout, restLine, restParts } from './readout';
 
 // An evaluator state with some fields set, as the engine would hand it over mid-set.
 const with_ = (base: ExerciseState, over: Record<string, unknown>) =>
   ({ ...base, ...over }) as ExerciseState;
+
+describe('fixed', () => {
+  it('drops the minus of a value that rounds to zero, and keeps every other one', () => {
+    expect([-0.04, -0, 0.04, -0.06, 12.34].map((n) => fixed(n, 1))).toEqual([
+      '0.0',
+      '0.0',
+      '0.0',
+      '-0.1',
+      '12.3',
+    ]);
+    expect([-0.4, -0.5, -0.6, 0.4].map((n) => fixed(n))).toEqual(['0', '-1', '-1', '0']);
+  });
+});
 
 describe('restLine', () => {
   it('names the seconds left and the set the rest leads to, in the voice’s words', () => {

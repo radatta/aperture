@@ -396,8 +396,8 @@ describe('FluxCore', () => {
 
 // The matrix maps head → camera, so a camera's tilt multiplies in front of the head's own rotation.
 describe('FluxCore from a camera that is not level with the face', () => {
-  const LOW = pitch(30); // 30° below the face, looking up at it
-  const LOW_ROLLED = times(roll(15), pitch(20));
+  const LOW = pitch(-30); // 30° below the face, looking up at it: it sees the chin raised (+ is down)
+  const LOW_ROLLED = times(roll(15), pitch(-20));
   const hold = (m: number[], n: number) => Array.from({ length: n }, () => m);
 
   function run(core: FluxCore, cam: number[], heads: readonly number[][], t0Ms = 0) {
@@ -477,16 +477,23 @@ describe('FluxCore from a camera that is not level with the face', () => {
     }
   });
 
-  it('the between-sets re-set re-keys the range by the head’s own shift, from a camera 30° below', () => {
-    const { core, t: t0 } = neutralFrom(LOW);
+  // One finished set, held still at the neutral, seen from `cam`.
+  function finishedSet(cam: number[]) {
+    const { core, t: t0 } = neutralFrom(cam);
     core.selectExercise('isometric-flexion', 'a');
     core.control({ type: 'start' });
     let t = t0;
     let done = false;
-    while (!done) {
-      const r = core.frame(times(LOW, yaw(0)), (t += 1000 / 30));
+    for (let i = 0; i < 30 * 240 && !done; i++) {
+      const r = core.frame(times(cam, yaw(0)), (t += 1000 / 30));
       done = r?.events.some((e) => e.type === 'setCompleted') ?? false;
     }
+    expect(done).toBe(true);
+    return { core, t };
+  }
+
+  it('the between-sets re-set re-keys the range by the head’s own shift, from a camera 30° below', () => {
+    const { core, t } = finishedSet(LOW);
     const rest = run(core, LOW, hold(yaw(8), 75), t);
     expect(rest.out.filter((r) => r?.autoCalibrated)).toHaveLength(1);
     // Back to the old zero: 8° the other way, and one 8° range, not two.
@@ -494,5 +501,17 @@ describe('FluxCore from a camera that is not level with the face', () => {
     expect(back?.rel.yaw).toBeCloseTo(-8, 0);
     expect(back?.rom.yaw).toBeCloseTo(8, 0);
     expect(back?.rom.roll).toBeLessThan(1);
+  });
+
+  it('the re-set re-keys all three axes: a nod, turn and tilt apart, then back, is each axis once', () => {
+    const { core, t } = finishedSet(LOW);
+    const moved = times(roll(3), times(yaw(-4), pitch(6)));
+    const rest = run(core, LOW, hold(moved, 75), t);
+    expect(rest.out.filter((r) => r?.autoCalibrated)).toHaveLength(1);
+    const rom = run(core, LOW, hold(yaw(0), 30), rest.t).out.at(-1)?.sample.rom;
+    // Doubled if an axis shifted the wrong way; swapped if it took another's.
+    expect(rom?.pitch).toBeCloseTo(6, 0);
+    expect(rom?.yaw).toBeCloseTo(4, 0);
+    expect(rom?.roll).toBeCloseTo(3, 0);
   });
 });

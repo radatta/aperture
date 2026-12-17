@@ -64,6 +64,12 @@ describe('ExercisePanel', () => {
     expect(screen.getByTestId('hold-zone-mark').style.left).toBe('75%');
   });
 
+  it('a head a hair off the neutral reads +0°, never -0°', () => {
+    const def = getExercise('cervical-rotation');
+    panel(def, initialState(def), at({ yaw: -0.3 }));
+    expect(screen.getByText('current +0°')).toBeTruthy();
+  });
+
   it('romReps short of the hold zone asks for a little further; in it, times the hold', () => {
     const def = getExercise('cervical-rotation');
     const out = { ...initialState(def), zone: 'positive' } as ExerciseState;
