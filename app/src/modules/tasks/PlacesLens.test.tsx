@@ -178,6 +178,18 @@ describe('Places lens', () => {
       expect(done.actualAccruedMin).toBeCloseTo(7, 0); // stopped before the finish, so they land on it
     });
 
+    it('checking it off stops a timer this page never loaded', async () => {
+      const { api, milk, essay } = await timedErrand();
+      vi.spyOn(api, 'listRunningSessions').mockResolvedValueOnce([]); // the page's own read, before it started
+      const user = userEvent.setup();
+      renderApp({ api, path: '/tasks?lens=places' });
+      await timersAdopted();
+      await user.click(await screen.findByRole('button', { name: 'Check off milk' }));
+      expect(await screen.findByText('Checked off “milk”.')).toBeTruthy();
+      expect(await running(api)).toEqual([essay.session.id]);
+      expect((await api.getTask(milk.task.id))!.actualAccruedMin).toBeCloseTo(7, 0);
+    });
+
     it('a stop that fails says so and leaves the errand and its timer as they were', async () => {
       const { api, milk, essay } = await timedErrand();
       vi.spyOn(api, 'stopSession').mockRejectedValue(new Error('stopSession failed (503)'));

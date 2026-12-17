@@ -113,7 +113,7 @@ export function PlacesLens({
     void action.run(
       task.id,
       async () => {
-        await stopFocus([task.id]);
+        await stopFocus(task.id);
         const done = await checkOff.mutateAsync(task).catch(() => {
           throw new Error(CHECK_OFF_ERROR);
         });

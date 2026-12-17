@@ -33,9 +33,10 @@ export interface PomodoroContextValue {
   extend: (id: string) => void; // give a done timer one more block
   // Resolves after accrual persists; rejects when the stop didn't land (the timer stays, its row says so).
   stop: (id: string, status?: 'completed' | 'discarded') => Promise<void>;
-  // Stops the task's focus before it leaves play (Backlog, Done, Split): this page's timers on it, and any the server
-  // has that this page doesn't know of. Resolves whether one was stopped; rejects when the check or a stop didn't land.
-  stopWork: (taskId: string) => Promise<boolean>;
+  // Stops the focus on one task or several before they leave play (Backlog, Done, Split, a check-off): this page's
+  // timers on them, and any the server has that this page doesn't know of. Resolves whether one was stopped; rejects
+  // when the check or a stop didn't land.
+  stopWork: (taskIds: string | string[]) => Promise<boolean>;
   keepStale: (id: string) => void;
   discardStale: (id: string) => void;
 }

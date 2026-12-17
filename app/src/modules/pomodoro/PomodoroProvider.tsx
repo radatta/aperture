@@ -339,8 +339,10 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
   // too (it stopped beating, so the server's row looks stale). Of the rest, a fresh one is stopped, with no more than
   // is left to its target; a stale one is the stale prompt's to settle.
   const stopWork = useCallback(
-    async (taskId: string) => {
-      const onTask = (s: PomodoroSession) => s.kind === 'work' && s.taskId === taskId;
+    async (taskIds: string | string[]) => {
+      const ids = new Set([taskIds].flat());
+      const onTask = (s: PomodoroSession) =>
+        s.kind === 'work' && s.taskId !== null && ids.has(s.taskId);
       // Through the query client for its read retries; its own key, or it could join the page's older read.
       const running = (
         await qc.fetchQuery({
