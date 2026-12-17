@@ -467,7 +467,9 @@ Open **Details** on the stage; it's the instrument.
     off-plane warning shows. The turn itself reads 0–4° short at 50°, up to 8° at 70°.
   - From a level camera that is worse than subtracting was (exact there). Looking down into a low lens for the
     neutral gives what subtracting gave: no better, no worse.
-  - The between-sets re-set (D46) can take such a neutral by itself, up to 10° off the set's own.
+  - Two ways into such a neutral: the between-sets re-set (D46), up to 10° off the set's own, and a Calibrate,
+    Re-calibrate or Start now tap, which takes the pose at once, often while looking down at the button. On a low
+    phone, let the neutral set itself.
 - **Around a swing of exactly 90° from the neutral** nod and tilt are noisy for a few frames (D65).
 - **A set ended while the app is evicted in the background is lost** (a reload or a closed tab is caught by `pagehide`): a stopped set is saved from the
   worker's last state, and an iOS eviction while paused never reaches that point (D55). A periodic outbox
