@@ -276,14 +276,38 @@ export function tasksWrites(c: Core, reads: Reads) {
         ledger.append({ run, op: 'refused', via: SERIES_VIA, title: input.title });
       return got;
     },
-    // A recorded series goes with every occurrence it spawned: those tasks were made server-side by getDay
-    // (no create response named them), so the series id is their record. deleteTask is the BFF's — the app's
-    // and MCP's delete refuse an occurrence only because the series would respawn it, which the tombstone ends.
+    // One occurrence of a recorded series: no create response named it, so the series id is its record, and the
+    // task must carry it.
+    async deleteOccurrence(seriesId: string, taskId: string): Promise<void> {
+      assertLedger(seriesId, 'series');
+      if ((await reads.getTask(taskId))?.seriesId !== seriesId)
+        throw new Error(`${taskId} is not an occurrence of ${seriesId}`);
+      await call<null>('deleteTask', [taskId]);
+    },
+    // A recorded series goes with every occurrence it spawned: those tasks were made server-side, by getDay or
+    // the poller's clock (no create response named them), so the series id is their record. deleteTask is the
+    // BFF's — the app's and MCP's delete refuse an occurrence. Stopped first, so nothing spawns behind the
+    // deletes; deleted last, so a retry after a failed one still finds it listed (pipeline.ts exists). A pass
+    // under way at the stop can land one more, so it lists until nothing new shows, and once more at the end.
     async deleteSeries(id: string): Promise<void> {
       assertLedger(id, 'series');
-      for (const t of (await reads.listTasks()).filter((t) => t.seriesId === id))
-        await call<null>('deleteTask', [t.id]);
+      await call<DevSeries>('deactivateSeries', [id]);
+      const deleted = new Set<string>(); // an eventual read can list a deleted one again
+      const sweep = async () => {
+        for (;;) {
+          const left = (await reads.listTasks()).filter(
+            (t) => t.seriesId === id && !deleted.has(t.id),
+          );
+          if (!left.length) return;
+          for (const t of left) {
+            await call<null>('deleteTask', [t.id]);
+            deleted.add(t.id);
+          }
+        }
+      };
+      await sweep();
       await call<null>('deleteSeries', [id]);
+      await sweep();
     },
     // The area write (setCategoryArea). `area` is sent as given — a step proving the refusal passes a bad one.
     async setCategoryArea(id: string, area: string | null): Promise<DevCategory> {

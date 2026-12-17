@@ -673,6 +673,7 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
       deleteSeries: async () => {
         throw new Error('unused');
       },
+      deleteOccurrence: unused,
       upsertPlace: async () => {
         throw new Error('unused');
       },

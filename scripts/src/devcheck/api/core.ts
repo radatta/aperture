@@ -686,8 +686,8 @@ export const coachSlotOf = (id: string): { day: string; slug: string } => {
 // The test user's Shortcut token. It has no id, so a rotate records `place-token:<run>` — before the call, like
 // a Flux set: a crash mid-call still leaves a token for the next run's sweep to revoke.
 // A recurring series this harness created — through the API, the browser's upsertSeries create (recorder.ts)
-// or MCP's create_series. Cleanup deletes its occurrences (tasks with that seriesId, which getDay spawned
-// server-side, so no create response ever named them) and then the series, by this one recorded id.
+// or MCP's create_series. Cleanup deletes its occurrences (tasks with that seriesId, spawned server-side
+// by getDay or the poller, so no create response ever named them) and then the series, by this one recorded id.
 export const SERIES_VIA = 'api:upsertSeries';
 export const UI_SERIES_VIA = 'ui:upsertSeries';
 export const MCP_SERIES_VIA = 'mcp:create_series';

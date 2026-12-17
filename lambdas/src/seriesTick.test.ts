@@ -236,6 +236,18 @@ describe('the series clock', () => {
     expect((await row())!.doneDay).toBe(D);
   });
 
+  it('a series edited after its occurrence was made gets no second one', async () => {
+    const { client, tick, row } = setup();
+    const b = client();
+    const s = await b.upsertSeries(daily());
+    await tick();
+    await b.upsertSeries({ ...daily({ title: 'Stretch more' }), id: s.id });
+    expect((await row())!.doneDay).toBeNull(); // the edit made the pass due again
+    await tick();
+    expect((await b.listTasks()).map((t) => t.title)).toEqual(['Stretch']);
+    expect((await row())!.doneDay).toBe(D);
+  });
+
   it('starts no pass without the time to finish it', async () => {
     const { doc, client, tick, lines } = setup();
     const b = client();
