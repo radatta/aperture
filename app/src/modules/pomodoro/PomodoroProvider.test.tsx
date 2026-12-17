@@ -3,8 +3,9 @@ import { useState } from 'react';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ApiClient, PomodoroSession } from '@aperture/shared';
-import { renderApp, renderWithProviders } from '../../test/utils';
+import { renderApp, renderWithProviders, timersAdopted } from '../../test/utils';
 import { usePomodoro, type RunningTimer } from './pomodoro-context';
+import { ApiError, retryQuery } from '../../data/retry';
 import { createStubClient } from '../../data/stubClient';
 
 beforeEach(() => globalThis.localStorage?.clear());
@@ -406,5 +407,110 @@ describe('PomodoroProvider: failed calls never look like success', () => {
     await screen.findByText('Done');
     await user.click(screen.getByRole('button', { name: 'Stop' }));
     await waitFor(() => expect(calls).toEqual(['stop:0'])); // nothing left to its target; no reset
+  });
+});
+
+// Backlog, Done and Split stop a task's focus through this: it asks the server at the press, so a timer this page
+// never heard of stops too.
+describe('stopWork', () => {
+  async function mounted(rows: (s: PomodoroSession) => PomodoroSession[], first = rows) {
+    const api = stub();
+    const s0 = await api.startSession({
+      taskId: 'task-1',
+      categoryId: null,
+      kind: 'work',
+      label: null,
+      day: '2026-01-01',
+    });
+    const read = vi.fn(async () => rows(s0));
+    api.listRunningSessions = async () => first(s0);
+    const calls = recordStops(api);
+    const ctx: { current: ReturnType<typeof usePomodoro> | null } = { current: null };
+    function Probe() {
+      ctx.current = usePomodoro();
+      return null;
+    }
+    const { client } = renderWithProviders(<Probe />, { api });
+    await timersAdopted();
+    api.listRunningSessions = read;
+    return { api, calls, s0, client, pomo: () => ctx.current! };
+  }
+  const aged = (s: PomodoroSession, min: number, activeMinutes = s.activeMinutes) => ({
+    ...s,
+    activeMinutes,
+    lastHeartbeatAt: Date.now() - min * 60_000,
+  });
+
+  it('stopWork stops a long-paused timer with nothing added', async () => {
+    // Adopted fresh, then paused: it stops beating, and ten minutes on the server's row looks stale.
+    const m = await mounted(
+      (s) => [aged(s, 10)],
+      (s) => [s],
+    );
+    m.api.heartbeatSession = async () => aged(m.s0, 10);
+    await act(async () => m.pomo().pause(m.s0.id));
+    await act(async () => expect(await m.pomo().stopWork('task-1')).toBe(true));
+    expect(m.calls).toEqual(['stop:0']);
+    expect(m.pomo().timers).toEqual([]);
+    expect(m.pomo().stale).toEqual([]);
+  });
+
+  it('stopWork stops a timer long on done, crediting only what was left to its target', async () => {
+    const m = await mounted((s) => [aged(s, 0.5, 25.5)]);
+    expect(m.pomo().timers[0]?.done).toBe(true);
+    m.api.listRunningSessions = async () => [aged(m.s0, 10, 25.5)]; // ten minutes on, its row looks stale
+    await act(async () => expect(await m.pomo().stopWork('task-1')).toBe(true));
+    expect(m.calls).toEqual(['stop:0']);
+    expect(m.pomo().stale).toEqual([]);
+  });
+
+  it('stopWork stops a fresh timer this page never adopted, with no more than is left to its target', async () => {
+    const m = await mounted(
+      (s) => [aged(s, 1, 24), { ...s, id: 'other', taskId: 'task-2' }],
+      () => [],
+    );
+    await waitFor(() => expect(m.pomo().timers).toEqual([]));
+    await act(async () => expect(await m.pomo().stopWork('task-1')).toBe(true));
+    expect(m.calls).toEqual(['stop:1']); // 25-minute blocks; the other task's timer is left alone
+  });
+
+  it('stopWork leaves a stale session to its prompt', async () => {
+    const m = await mounted(
+      (s) => [aged(s, 10)],
+      () => [],
+    );
+    await act(async () => expect(await m.pomo().stopWork('task-1')).toBe(false));
+    expect(m.calls).toEqual([]);
+    expect(m.pomo().stale.map((s) => s.id)).toEqual([m.s0.id]);
+  });
+
+  it('a 5xx on the stop’s read is retried, and the timer still stops', async () => {
+    const m = await mounted((s) => [s]);
+    m.client.setDefaultOptions({ queries: { retry: retryQuery, retryDelay: 1 } }); // the app's own rule
+    const read = m.api.listRunningSessions;
+    let reads = 0;
+    m.api.listRunningSessions = () =>
+      ++reads === 1 ? Promise.reject(new ApiError('503', 503)) : read();
+    await act(async () => expect(await m.pomo().stopWork('task-1')).toBe(true));
+    expect(reads).toBe(2);
+    expect(m.calls).toHaveLength(1);
+  });
+
+  it('stopWork rejects when the check or the stop fails; a timer it couldn’t stop shows with the error', async () => {
+    const m = await mounted(
+      (s) => [s],
+      () => [],
+    );
+    const read = m.api.listRunningSessions;
+    m.api.listRunningSessions = boom('listRunningSessions');
+    await act(() => expect(m.pomo().stopWork('task-1')).rejects.toThrow('503'));
+    expect(m.calls).toEqual([]);
+
+    m.api.listRunningSessions = read;
+    m.api.stopSession = boom('stopSession');
+    await act(() => expect(m.pomo().stopWork('task-1')).rejects.toThrow('503'));
+    expect(m.pomo().timers.map((t) => [t.session.id, t.error])).toEqual([
+      [m.s0.id, 'Couldn’t stop — try again.'],
+    ]);
   });
 });

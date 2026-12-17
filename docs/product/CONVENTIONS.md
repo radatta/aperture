@@ -144,7 +144,8 @@ ground crushes contrast for everything sitting on the dock.
 it reloads over unsaved text, and it sees a typed field by itself, for as long as that field stays mounted and keeps
 its text. It can't see words that live elsewhere: a tag that became a chip, a ticked draft line, a field filled by a
 button, rows whose text moves to another field when one is removed, an edit whose field closed before its save landed,
-a token shown once. Those pass it `useUnsaved(dirty, ref)`.
+a token shown once. Those pass it `useUnsaved(dirty, ref)`. A field on `useFieldSave` needs nothing: `SaveError` passes
+a failed save to it, and the tap also asks over a save kept for a closed page (`hasKeptText`), with no "Show me".
 
 **The bottom dock is one element.** `AppShell` renders a single fixed column: the update bar
 (`modules/update`, only when a new version is ready), then the timer stack, then the capture bar. Never add a second `fixed` bottom-anchored element — that is exactly how the
@@ -232,5 +233,28 @@ retries a **5xx or a dropped connection on reads only**, because a write that ma
 error, not run twice. A Pomodoro call that fails says so on its row in the dock, and a failed `stop()` rejects
 and keeps the timer. Reads run with `networkMode: 'always'`, so offline they fail and say so instead of pausing
 on "Loading…". Writes through `useMutation` keep TanStack's `'online'`: once the browser reports offline, a write is
-paused and resumed on reconnect (`resumePausedMutations`); one started before the browser notices, or at an
-offline launch, fails and takes its error path. Direct `api.*` writes (Pomodoro) aren't held.
+paused and resumed on reconnect (`resumePausedMutations`), and lost if the app closes first; one started before the
+browser notices, or at an offline launch, fails and takes its error path. Direct `api.*` writes (Pomodoro) aren't
+held. **The settings, category, Google connect, hours and intent writes run `'always'`**: offline they fail at once and
+the page says so, because a held write looks saved. **Writes to one row take turns** (`data/inOrder.ts`): the server puts
+the whole row back, so two at once could undo each other. Settings is one such row (Disconnect in Calendar writes it
+too), a day (hours, intent, reflection) another. The fresh read before a resend takes a turn as well, as a request of
+its own: a query's read can be cancelled by a write and then answers with the old row. A turn never waits for another
+on its row. A settings save that changes a list takes a function of the row, worked out when its turn comes, so two quick
+ticks both stay.
+
+**Fields that save on blur go through `lib/useFieldSave`.** Not yet on it: a log entry's row, Places and the Fuel day
+facts, which save their own way; a new field, or one of those when it is next reworked, uses the hook. Untouched, a
+field shows the stored value, follows a newer one and writes nothing: saving what it was first shown would put an old
+value back over a newer one. Typed, the text stays until it is stored. A save that fails shows "Not saved" with Try
+again (`components/SaveError`, and the section's `SectionFlag` in Settings); so does a value that doesn't parse, with
+its reason and no Try again. Back online, or when you leave the failed field again, it goes by itself, after a fresh
+read and only over the value it was typed over (a change made elsewhere between that read and the save is still lost); a
+day's text is never sent to the next day by itself. Leaving the page doesn't drop a save that was tried: it is kept
+under the field's `id` (one of a kind in the app) until it is stored, still goes back online, and coming back shows it.
+Where what it belongs to can be deleted, `reread` answers null, and the page that lists them
+calls `giveUpKept`. Text that was never sent
+(left mid-typing, or it doesn't parse) goes with the page, and at the day rollover, when the page loads the new day.
+Closing the app drops both, and nothing says "Not saved" while you are on another page. Mount the field only once its
+stored value has loaded: a blank stand-in reads as a change made elsewhere. A test that nothing was sent waits first
+(`realWait`): a mutation starts a tick after the blur.

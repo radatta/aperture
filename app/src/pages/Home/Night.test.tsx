@@ -50,6 +50,7 @@ async function night() {
   return { api, user, essay, lab };
 }
 
+const NOT_SAVED = "Couldn't save that — try again.";
 const row = (title: string) => within(screen.getByRole('group', { name: title }));
 
 describe('night: still open — when?', () => {
@@ -150,6 +151,98 @@ describe('night: still open — when?', () => {
     expect(await api.listRunningSessions()).toEqual([]);
     expect((await api.listPlansForDay(today())).map((p) => p.taskId)).not.toContain(lab.id);
     expect(screen.queryByText("Couldn't save that — try again.")).toBeNull();
+  });
+
+  it('Backlog pressed before the running-sessions read lands still stops the timer', async () => {
+    const api = createStubClient({ seed: false, storageKey: `night-early-${Math.random()}` });
+    const lab = await onToday(api, 'lab report', 'in_progress', 0);
+    const timer = await api.startSession({
+      taskId: lab.id,
+      categoryId: null,
+      kind: 'work',
+      label: null,
+      day: today(),
+    });
+    // The page's own read never answers: the dock shows no timer, and only the server knows of one.
+    const read = api.listRunningSessions.bind(api);
+    let first = true;
+    api.listRunningSessions = () => {
+      if (!first) return read();
+      first = false;
+      return new Promise(() => {});
+    };
+    const user = userEvent.setup();
+    renderApp({ api });
+    await user.click(screen.getByRole('button', { name: 'Night' }));
+    await screen.findByText('Still open — when?');
+
+    await user.click(row('lab report').getByRole('button', { name: 'Backlog' }));
+    await waitFor(async () => expect((await api.getTask(lab.id))?.status).toBe('backlog'));
+    expect((await read()).map((s) => s.id)).not.toContain(timer.id);
+  });
+
+  it('Backlog says so and changes nothing when it can’t check for a timer', async () => {
+    const { api, user, lab } = await night();
+    api.listRunningSessions = () => Promise.reject(new Error('503'));
+    await user.click(row('lab report').getByRole('button', { name: 'Backlog' }));
+    await screen.findByText("Couldn't save that — try again.");
+    row('lab report').getByText("Couldn't save that — try again."); // on its own row, however long the list
+    expect((await api.getTask(lab.id))?.status).toBe('in_progress');
+  });
+
+  it('two rows that fail together each say so', async () => {
+    const { api, user } = await night();
+    api.listRunningSessions = () => Promise.reject(new Error('503'));
+    await user.click(row('essay draft').getByRole('button', { name: 'Backlog' }));
+    await user.click(row('lab report').getByRole('button', { name: 'Backlog' }));
+    for (const title of ['essay draft', 'lab report'])
+      await row(title).findByText(NOT_SAVED, undefined, { timeout: 5_000 });
+    await user.click(row('essay draft').getByRole('button', { name: 'Leave' }));
+    expect(screen.getAllByText(NOT_SAVED)).toHaveLength(1); // answered: nothing left to try again
+  });
+
+  it('a row that went before its failure landed is said under the list, the last one too', async () => {
+    const { api, user, essay } = await night();
+    await user.click(row('lab report').getByRole('button', { name: 'Leave' }));
+    const unplan = api.removePlan.bind(api);
+    const plan = (await api.listPlansForDay(today())).find((p) => p.taskId === essay.id)!;
+    let fail!: (err: Error) => void;
+    api.removePlan = () => new Promise((_resolve, reject) => (fail = reject));
+    await user.click(row('essay draft').getByRole('button', { name: 'Backlog' }));
+    await waitFor(() => expect(fail).toBeTruthy());
+    await unplan(plan.id); // another device
+    await api.transitionTask(essay.id, 'backlog');
+    fail(new Error('offline'));
+    await screen.findByText('Everything open has a when.');
+    expect(screen.getByRole('alert').textContent).toBe(NOT_SAVED);
+  });
+
+  it('a failure said under the list doesn’t come back when another row fails later', async () => {
+    const { api, user, essay } = await night();
+    const other = await onToday(api, 'reading', 'planned', 3);
+    cleanup();
+    renderApp({ api });
+    await user.click(screen.getByRole('button', { name: 'Night' }));
+    await screen.findByRole('group', { name: 'reading' });
+    const unplan = api.removePlan.bind(api);
+    const plan = (await api.listPlansForDay(today())).find((p) => p.taskId === essay.id)!;
+    let fail!: (err: Error) => void;
+    api.removePlan = () => new Promise((_resolve, reject) => (fail = reject));
+    await user.click(row('essay draft').getByRole('button', { name: 'Backlog' }));
+    await waitFor(() => expect(fail).toBeTruthy());
+    await unplan(plan.id); // another device
+    await api.transitionTask(essay.id, 'backlog');
+    fail(new Error('offline'));
+    await screen.findByText(NOT_SAVED);
+
+    api.removePlan = unplan;
+    await user.click(row('reading').getByRole('button', { name: 'Backlog' }));
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'reading' })).toBeNull());
+    expect((await api.getTask(other.id))?.status).toBe('backlog');
+    api.removePlan = () => Promise.reject(new Error('offline'));
+    await user.click(row('lab report').getByRole('button', { name: 'Backlog' }));
+    await row('lab report').findByText(NOT_SAVED);
+    expect(screen.getAllByText(NOT_SAVED)).toHaveLength(1);
   });
 
   it('Leave hides it for the session without writing anything', async () => {

@@ -99,6 +99,10 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
   let settings: DevSettings = {
     dayStartHour: 4,
     pomodoroWorkMin: 25,
+    pomodoroBreakMin: 5,
+    theme: 'auto',
+    financeBudgetCents: 0,
+    financePaymentDay: 1,
     fluxSets: {},
     ...REMINDERS_RESTORED,
   };

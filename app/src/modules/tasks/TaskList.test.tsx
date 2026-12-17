@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addDays, todayKey } from '@aperture/shared';
 import { renderApp } from '../../test/utils';
@@ -33,6 +33,134 @@ describe('/tasks lenses', () => {
     expect(pill('Today').getAttribute('aria-pressed')).toBe('true');
     expect(await screen.findByRole('button', { name: 'Week · 1' })).toBeTruthy();
     expect(screen.getByText('Nothing planned yet.')).toBeTruthy();
+  });
+
+  it('blurring the hours field untouched keeps a capacity set elsewhere', async () => {
+    const { api } = await seeded();
+    const user = userEvent.setup();
+    renderApp({ api, path: '/tasks' });
+    const hours = await screen.findByLabelText<HTMLInputElement>('Hours available today');
+    await api.setDayCapacity(today(), 6);
+    const write = vi.spyOn(api, 'setDayCapacity');
+    await user.click(hours);
+    await user.tab();
+    expect(write).not.toHaveBeenCalled();
+    expect((await api.getDay(today())).capacityHours).toBe(6);
+
+    // Typed: Enter saves once, the blur after it adds nothing, and emptying it clears the number.
+    await user.type(hours, '4.5{Enter}');
+    await user.tab();
+    await waitFor(async () => expect((await api.getDay(today())).capacityHours).toBe(4.5));
+    expect(write).toHaveBeenCalledTimes(1);
+    await user.clear(hours);
+    await user.tab();
+    await waitFor(async () => expect((await api.getDay(today())).capacityHours).toBeNull());
+  });
+
+  it('a failed hours save says so and keeps the number', async () => {
+    const { api } = await seeded();
+    vi.spyOn(api, 'setDayCapacity').mockRejectedValue(new Error('503'));
+    const user = userEvent.setup();
+    renderApp({ api, path: '/tasks' });
+    await user.type(await screen.findByLabelText('Hours available today'), '5{Enter}');
+    expect((await screen.findByRole('alert')).textContent).toContain('Not saved');
+    expect(screen.getByLabelText<HTMLInputElement>('Hours available today').value).toBe('5');
+  });
+
+  // A number box reads half a number ("-", "1e") as '', which is also what emptying it reads.
+  it('half a number left in the hours box is gone on return, and a click in and out saves nothing', async () => {
+    const { api } = await seeded();
+    await api.setDayCapacity(today(), 3.5);
+    const write = vi.spyOn(api, 'setDayCapacity');
+    const user = userEvent.setup();
+    const { router } = renderApp({ api, path: '/tasks' });
+    const box = () => screen.findByLabelText<HTMLInputElement>('Hours available today');
+    for (const blurred of [false, true]) {
+      const hours = await box();
+      await waitFor(() => expect(hours.value).toBe('3.5'));
+      await user.type(hours, '-');
+      expect(hours.value).toBe('');
+      if (blurred) {
+        Object.defineProperty(hours, 'validity', { value: { badInput: true } }); // jsdom never says so
+        await user.tab();
+        expect((await screen.findByRole('alert')).textContent).toContain('Enter hours');
+      }
+      await act(() => router.navigate('/rolls'));
+      await waitFor(() => expect(screen.queryByLabelText('Hours available today')).toBeNull());
+      await act(() => router.navigate('/tasks'));
+      await user.click(await box());
+      await user.tab();
+      expect((await box()).value).toBe('3.5');
+      expect(write).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each(['leaving it', 'Enter'])(
+    'half a number typed into empty hours, then %s: it says why',
+    async (how) => {
+      const { api } = await seeded();
+      const write = vi.spyOn(api, 'setDayCapacity');
+      const user = userEvent.setup();
+      renderApp({ api, path: '/tasks' });
+      const box = await screen.findByLabelText<HTMLInputElement>('Hours available today');
+      let bad = true;
+      Object.defineProperty(box, 'validity', { get: () => ({ badInput: bad }) }); // jsdom never says so
+      await user.type(box, '-');
+      await (how === 'Enter' ? user.keyboard('{Enter}') : user.tab());
+      expect((await screen.findByRole('alert')).textContent).toContain('Enter hours');
+      bad = false; // emptied again
+      await user.click(box);
+      await user.tab();
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+      expect(write).not.toHaveBeenCalled();
+    },
+  );
+
+  it('a preset tapped over half a number is saved', async () => {
+    const { api } = await seeded();
+    const user = userEvent.setup();
+    renderApp({ api, path: '/tasks' });
+    const box = await screen.findByLabelText<HTMLInputElement>('Hours available today');
+    await user.type(box, '-');
+    Object.defineProperty(box, 'validity', { value: { badInput: true } }); // jsdom never says so
+    await user.click(screen.getByRole('button', { name: '6h' }));
+    await waitFor(async () => expect((await api.getDay(today())).capacityHours).toBe(6));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('hours that failed go once back online, but not over hours set elsewhere meanwhile', async () => {
+    const { api } = await seeded();
+    await api.setDayCapacity(today(), 3.5);
+    const save = api.setDayCapacity.bind(api);
+    const user = userEvent.setup();
+    renderApp({ api, path: '/tasks' });
+    const box = await screen.findByLabelText<HTMLInputElement>('Hours available today');
+    const failed = async (hours: string) => {
+      api.setDayCapacity = () => Promise.reject(new TypeError('Load failed'));
+      await user.clear(box);
+      await user.type(box, hours);
+      await user.tab();
+      await screen.findByText(/Not saved/);
+    };
+    const online = () => act(() => void window.dispatchEvent(new Event('online')));
+    const hours = async () => (await api.getDay(today())).capacityHours;
+
+    await failed('6');
+    const sent = vi.fn(save);
+    api.setDayCapacity = sent;
+    online();
+    await waitFor(() => expect(screen.queryByText(/Not saved/)).toBeNull());
+    expect(sent.mock.calls).toEqual([[today(), 6]]);
+    expect(await hours()).toBe(6);
+
+    await failed('7');
+    await save(today(), 2); // another device
+    api.setDayCapacity = sent;
+    online();
+    await screen.findByText(/changed somewhere else/);
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(await hours()).toBe(2);
+    expect(box.value).toBe('7');
   });
 
   it('Week is flat and soonest-first; adding to today moves the task to the Today lens', async () => {

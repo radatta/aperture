@@ -56,7 +56,7 @@ export function DoneForm({
   const setActual = useSetActual();
   const setEstimate = useSetEstimate();
   const transition = useTransitionTask();
-  const { timers, stop } = usePomodoro();
+  const { timers, stopWork } = usePomodoro();
   const [actual, setActual_] = useState<string>(() => {
     const tracked = Math.round(initialActualMin ?? liveElapsedMin(task, timers));
     return tracked > 0 ? String(tracked) : '';
@@ -84,12 +84,10 @@ export function DoneForm({
     setBusy(true);
     setStopFailed(false);
     try {
-      for (const t of timers)
-        if (t.session.kind === 'work' && t.session.taskId === task.id)
-          await stop(t.session.id).catch((e: unknown) => {
-            setStopFailed(true);
-            throw e;
-          });
+      await stopWork(task.id).catch((e: unknown) => {
+        setStopFailed(true);
+        throw e;
+      });
       if (askEstimate)
         await setEstimate.mutateAsync({
           id: task.id,

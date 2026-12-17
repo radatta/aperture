@@ -47,7 +47,7 @@ export function StillOpenSection({ today, dayStartHour }: { today: string; daySt
   const { unplan } = useAddToDay();
   const setDue = useSetDue();
   const { data: tasks = [] } = useAllTasks();
-  const { timers, stop, startFocus } = usePomodoro();
+  const { stopWork, startFocus } = usePomodoro();
   const [left, setLeft] = useState(() => readLeft(today));
   // Once something's been answered, the section closes on a line instead of vanishing — focus needs
   // somewhere to land when the last row goes.
@@ -65,27 +65,28 @@ export function StillOpenSection({ today, dayStartHour }: { today: string; daySt
   const open = stillOpen(rows, new Set((tomorrowQ.data ?? []).map((p) => p.taskId)), left);
   // Until tomorrow's plan loads we can't tell what's already headed there — show nothing yet.
   if (!tomorrowQ.data) return null;
+  // A row that went anyway (another device moved it): said under the list rather than not at all. Not one left since.
+  const goneUnsaid =
+    action.failedId !== null &&
+    !left.has(action.failedId) &&
+    !open.some((r) => r.task.id === action.failedId);
   if (open.length === 0)
     return answered ? (
       <div ref={headingRef} tabIndex={-1} className="border-t border-line pt-3 outline-none">
         <Text size="sm" tone="muted">
           Everything open has a when.
         </Text>
+        {goneUnsaid && <NotSaved />}
       </div>
     ) : null;
 
   // Backlog on a started task: stop its running focus first, so the session's minutes land now
   // instead of accruing onto a task that's no longer in play. If the unplan then fails, its minutes
   // are already on the task; a fresh focus block (from zero — the day's sessions sum the same) puts
-  // the row back as it was, and the row says the save failed. A stop that fails stops here: the timer
-  // stays, its own row says so, and the task stays on the plan.
+  // the row back as it was, and the row says the save failed. A stop that fails, or a check for a timer
+  // that does, stops here: the timer and the task stay as they are, and the row says so.
   async function toBacklog(r: TodayRow) {
-    let stopped = false;
-    for (const t of timers)
-      if (t.session.kind === 'work' && t.session.taskId === r.task.id) {
-        await stop(t.session.id);
-        stopped = true;
-      }
+    const stopped = await stopWork(r.task.id);
     try {
       if (r.plan) await unplan(r.plan, r.task, { fromInProgress: true });
     } catch (err) {
@@ -133,6 +134,7 @@ export function StillOpenSection({ today, dayStartHour }: { today: string; daySt
           row={r}
           dayStartHour={dayStartHour}
           busy={action.isBusy(r.task.id)}
+          failed={action.failedIds.has(r.task.id)}
           // Tomorrow keeps today's row as history; a started task stays started. A timed task's
           // Tomorrow is its time, a day on — Leave only, if that's past its parent's deadline.
           onTomorrow={
@@ -145,13 +147,17 @@ export function StillOpenSection({ today, dayStartHour }: { today: string; daySt
           onLeave={() => leave(r.task.id)}
         />
       ))}
-      <div role="status">
-        {action.failed && (
-          <Text size="sm" tone="danger">
-            Couldn&apos;t save that — try again.
-          </Text>
-        )}
-      </div>
+      {goneUnsaid && <NotSaved />}
+    </div>
+  );
+}
+
+function NotSaved() {
+  return (
+    <div role="alert">
+      <Text size="sm" tone="danger">
+        Couldn&apos;t save that — try again.
+      </Text>
     </div>
   );
 }
@@ -160,6 +166,7 @@ function StillOpenRow({
   row,
   dayStartHour,
   busy,
+  failed,
   onTomorrow,
   onBacklog,
   onLeave,
@@ -167,47 +174,47 @@ function StillOpenRow({
   row: TodayRow;
   dayStartHour: number;
   busy: boolean;
+  failed: boolean;
   onTomorrow?: () => void;
   onBacklog?: () => void;
   onLeave: () => void;
 }) {
   const { task } = row;
   return (
-    <div
-      role="group"
-      aria-label={task.title}
-      // Stacked on phones so every row's buttons line up, whatever the title's length.
-      className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
-    >
-      <div className="flex min-w-0 items-center gap-2">
-        <Text size="sm" className="min-w-0 truncate">
-          {task.title}
-        </Text>
-        <CategoryTag categoryId={task.categoryId} />
-        {row.byTime && task.dueTime && (
-          <Text size="xs" tone="muted" className="shrink-0">
-            {/* The clock alone would read as this morning; tonight's small hours say so. */}
-            {task.parentId ? 'ends' : 'due'}{' '}
-            {beforeDayStart(task.dueTime, dayStartHour) && 'tonight '}
-            {fmtClock12(task.dueTime)}
+    <div role="group" aria-label={task.title} className="flex flex-col gap-1">
+      {/* Stacked on phones so every row's buttons line up, whatever the title's length. */}
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <Text size="sm" className="min-w-0 truncate">
+            {task.title}
           </Text>
-        )}
-      </div>
-      <div className="flex shrink-0 items-center gap-1">
-        {onTomorrow && (
-          <Button variant="ghost" size="sm" disabled={busy} onClick={onTomorrow}>
-            Tomorrow
+          <CategoryTag categoryId={task.categoryId} />
+          {row.byTime && task.dueTime && (
+            <Text size="xs" tone="muted" className="shrink-0">
+              {/* The clock alone would read as this morning; tonight's small hours say so. */}
+              {task.parentId ? 'ends' : 'due'}{' '}
+              {beforeDayStart(task.dueTime, dayStartHour) && 'tonight '}
+              {fmtClock12(task.dueTime)}
+            </Text>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {onTomorrow && (
+            <Button variant="ghost" size="sm" disabled={busy} onClick={onTomorrow}>
+              Tomorrow
+            </Button>
+          )}
+          {onBacklog && (
+            <Button variant="quiet" size="sm" disabled={busy} onClick={onBacklog}>
+              Backlog
+            </Button>
+          )}
+          <Button variant="quiet" size="sm" disabled={busy} onClick={onLeave}>
+            Leave
           </Button>
-        )}
-        {onBacklog && (
-          <Button variant="quiet" size="sm" disabled={busy} onClick={onBacklog}>
-            Backlog
-          </Button>
-        )}
-        <Button variant="quiet" size="sm" disabled={busy} onClick={onLeave}>
-          Leave
-        </Button>
+        </div>
       </div>
+      {failed && <NotSaved />}
     </div>
   );
 }

@@ -52,7 +52,7 @@ export function SplitForm({
 }) {
   const standalone = !task.parentId;
   const split = useSplitTask();
-  const { timers, stop } = usePomodoro();
+  const { timers, stopWork } = usePomodoro();
   // "Done" is only a legal finish once work has started — the state machine forbids backlog|planned →
   // done. An unstarted task can only keep going, so there's no choice to offer.
   const canFinishDone = canTransitionTask(task.status, 'done');
@@ -139,12 +139,10 @@ export function SplitForm({
     setStopFailed(false);
     try {
       if (done)
-        for (const t of timers)
-          if (t.session.kind === 'work' && t.session.taskId === task.id)
-            await stop(t.session.id).catch((e: unknown) => {
-              setStopFailed(true);
-              throw e;
-            });
+        await stopWork(task.id).catch((e: unknown) => {
+          setStopFailed(true);
+          throw e;
+        });
       const { original } = await split.mutateAsync({
         id: task.id,
         input: {

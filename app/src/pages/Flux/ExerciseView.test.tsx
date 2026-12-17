@@ -59,6 +59,42 @@ describe('sets prescription (D61)', () => {
     expect((await s.api.getSettings()).fluxSets['cervical-rotation']).toBeUndefined();
   });
 
+  it('a count that didn’t save says so, and the session still uses it', async () => {
+    const s = await stage('/flux/chin-tuck');
+    s.api.updateSettings = () => Promise.reject(new Error('503'));
+    await s.user.click(screen.getByRole('button', { name: 'More sets' }));
+    await s.user.click(screen.getByRole('button', { name: 'Start camera' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('uses 3');
+  });
+
+  it('two exercises’ counts saved back to back are both kept', async () => {
+    const s = await stage('/flux/chin-tuck');
+    const save = s.api.updateSettings.bind(s.api);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let sends = 0;
+    s.api.updateSettings = async (patch) => {
+      if (++sends === 1) await held;
+      return save(patch);
+    };
+    await s.user.click(screen.getByRole('button', { name: 'More sets' }));
+    await s.user.click(screen.getByRole('button', { name: 'Start camera' }));
+    await s.user.click(screen.getByRole('link', { name: /All exercises/ }));
+    await waitFor(() =>
+      expect(document.querySelector('a[href="/flux/cervical-rotation"]')).toBeTruthy(),
+    );
+    await s.user.click(document.querySelector('a[href="/flux/cervical-rotation"]')!);
+    await s.user.click(await screen.findByRole('button', { name: 'More sets' }));
+    await s.user.click(screen.getByRole('button', { name: 'Start camera' }));
+    act(() => release());
+    await waitFor(async () =>
+      expect((await s.api.getSettings()).fluxSets).toEqual({
+        'chin-tuck': 3,
+        'cervical-rotation': 3,
+      }),
+    );
+  });
+
   it('an untouched stepper never writes on Start', async () => {
     const s = await stage('/flux/chin-tuck');
     expect(screen.getByRole('group', { name: 'Sets this session' }).textContent).toContain(

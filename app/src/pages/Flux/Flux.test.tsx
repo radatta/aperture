@@ -1,5 +1,6 @@
-import { beforeAll, describe, expect, it } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { onlineManager } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import { EXERCISES } from '@aperture/shared/flux';
 import { renderApp } from '../../test/utils';
@@ -29,6 +30,23 @@ describe('Flux page', () => {
     await user.click(screen.getByRole('button', { name: 'I understand — continue' }));
     expect(await screen.findByText('Neck Rotation')).toBeTruthy();
     expect((await api.getSettings()).fluxDisclaimerAckAt).toEqual(expect.any(Number));
+  });
+
+  it('offline, accepting the disclaimer says it didn’t save and keeps the gate', async () => {
+    const api = freshApi();
+    const user = userEvent.setup();
+    renderApp({ api, path: '/flux' });
+    const accept = await screen.findByRole('button', { name: 'I understand — continue' });
+    const save = vi.spyOn(api, 'updateSettings').mockRejectedValue(new TypeError('Load failed'));
+    act(() => onlineManager.setOnline(false));
+    try {
+      await user.click(accept);
+      expect(await screen.findByText(/Couldn.t save that/)).toBeTruthy();
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Before you start')).toBeTruthy();
+    } finally {
+      act(() => onlineManager.setOnline(true));
+    }
   });
 
   it('gates a deep link to an exercise too', async () => {

@@ -36,11 +36,24 @@ export function useCategoryOptions(currentId: string | null | undefined) {
   return { options, failed: q.isError && q.data === undefined, retry: () => void q.refetch() };
 }
 
+// The four writes fail offline and say so (Settings), never held back looking saved.
 export function useUpsertCategory() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    networkMode: 'always',
     mutationFn: (input: UpsertCategoryInput) => api.upsertCategory(input),
+    // The fields this write named go into the list at once, so a renamed field never shows its old name until the
+    // re-read; the rest of the answer may be older than another write's.
+    onSuccess: async (saved, input) => {
+      await qc.cancelQueries({ queryKey: qk.categories() });
+      const named = Object.fromEntries(
+        Object.keys(input).map((k) => [k, saved[k as keyof Category]]),
+      );
+      qc.setQueryData<Category[]>(qk.categories(), (cats) =>
+        cats?.map((c) => (c.id === saved.id ? { ...c, ...named } : c)),
+      );
+    },
     onSettled: (_d, _e, input) => {
       void qc.invalidateQueries({ queryKey: qk.categories() });
       // calibration points carry their category's area, joined at read (docs/areas/calibration/dev-lane.md)
@@ -54,6 +67,7 @@ export function useSetCategoryWork() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    networkMode: 'always',
     mutationFn: (v: { id: string; isWork: boolean; backfillPast: boolean }) =>
       api.setCategoryWork(v.id, v.isWork, v.backfillPast),
     onSettled: () => qc.invalidateQueries({ queryKey: qk.categories() }),
@@ -65,6 +79,7 @@ export function useSetCategoryArea() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    networkMode: 'always',
     mutationFn: (v: { id: string; area: Area | null }) => api.setCategoryArea(v.id, v.area),
     onSettled: () =>
       Promise.all([
@@ -79,6 +94,7 @@ export function useDeleteCategory() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    networkMode: 'always',
     mutationFn: (v: { id: string; reassignToId: string | null }) =>
       api.deleteCategory(v.id, v.reassignToId),
     onSettled: () => {

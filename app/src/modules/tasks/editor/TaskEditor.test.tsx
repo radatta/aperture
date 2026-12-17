@@ -538,6 +538,37 @@ describe('TaskEditor', () => {
     });
   });
 
+  it('split stops a timer the page had not adopted', async () => {
+    const client = createStubClient({ seed: false, storageKey: `editor-${Math.random()}` });
+    let t = await client.createTask({ title: 'Pset', estimateMin: 45 });
+    t = await client.transitionTask(t.id, 'in_progress');
+    const onFinished = vi.fn();
+    renderWithProviders(
+      <TaskEditor
+        task={t}
+        intent="view"
+        edits={slots()}
+        onFinished={onFinished}
+        onRequestClose={vi.fn()}
+        onLeaveReveal={(go) => go()}
+      />,
+      { api: client },
+    );
+    await timersAdopted();
+    await client.startSession({
+      taskId: t.id,
+      categoryId: null,
+      kind: 'work',
+      day: '2026-08-04',
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Split/ }));
+    await user.type(screen.getByLabelText("This part's actual (min)"), '20');
+    await user.click(screen.getByRole('button', { name: 'Split' }));
+    await waitFor(() => expect(onFinished).toHaveBeenCalled());
+    expect(await client.listRunningSessions()).toEqual([]);
+  });
+
   it('a done split stops this task’s running timer first; the follow-up starts at zero', async () => {
     // The stub's clock sits 7 minutes behind while the timer starts; a heartbeat at real time banks the gap
     // (and keeps the timer fresh enough to adopt), so the split's Actual prefills with 7.

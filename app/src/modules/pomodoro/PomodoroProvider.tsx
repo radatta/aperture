@@ -305,13 +305,9 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
   // Not found means the server has no running row by that id: the stop already landed (its response was
   // lost, or another device stopped it), so it's settled here too — Mark done waits on this, and a row stuck
   // on "Couldn't stop" would hold it until a reload re-adopted. The task's accrual is re-read either way.
-  const stop = useCallback(
-    (id: string, status: 'completed' | 'discarded' = 'completed') => {
+  const stopCapped = useCallback(
+    (id: string, status: 'completed' | 'discarded', capMin: number | undefined) => {
       clear(id);
-      const { timers: live, targetFor: tf } = beatRef.current;
-      const timer = live.find((t) => t.session.id === id);
-      const capMin =
-        status === 'completed' && timer ? stopCapMin(timer, tf(timer.session)) : undefined;
       const settled = () => {
         void invalidateTaskData(qc);
         remove(id);
@@ -326,6 +322,54 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
         });
     },
     [api, qc, remove, fail, clear],
+  );
+  const stop = useCallback(
+    (id: string, status: 'completed' | 'discarded' = 'completed') => {
+      const { timers: live, targetFor: tf } = beatRef.current;
+      const timer = live.find((t) => t.session.id === id);
+      const capMin =
+        status === 'completed' && timer ? stopCapMin(timer, tf(timer.session)) : undefined;
+      return stopCapped(id, status, capMin);
+    },
+    [stopCapped],
+  );
+
+  // Asks the server at the press, not this page's list: the list may still be loading, its read may have failed, or
+  // the timer was started on another device. This page's own go through stop() with their caps, a paused or done one
+  // too (it stopped beating, so the server's row looks stale). Of the rest, a fresh one is stopped, with no more than
+  // is left to its target; a stale one is the stale prompt's to settle.
+  const stopWork = useCallback(
+    async (taskId: string) => {
+      const onTask = (s: PomodoroSession) => s.kind === 'work' && s.taskId === taskId;
+      // Through the query client for its read retries; its own key, or it could join the page's older read.
+      const running = (
+        await qc.fetchQuery({
+          queryKey: [...qk.runningSessions(), 'stop'],
+          queryFn: () => api.listRunningSessions(),
+          staleTime: 0,
+        })
+      ).filter(onTask);
+      const { sessions: live, targetFor: tf, settings: known } = beatRef.current;
+      const mine = live.filter(onTask);
+      const others = running.filter(
+        (s) => !mine.some((m) => m.id === s.id) && !stopped.current.has(s.id),
+      );
+      const t = Date.now();
+      const old = others.filter((s) => isStale(s, t));
+      if (old.length)
+        setStale((cur) => [...cur, ...old.filter((s) => !cur.some((c) => c.id === s.id))]);
+      const fresh = others.filter((s) => !isStale(s, t));
+      for (const s of mine) await stop(s.id);
+      for (const s of fresh) {
+        const left = known ? Math.max(0, tf(s) / 60 - s.activeMinutes) : undefined;
+        await stopCapped(s.id, 'completed', left).catch((e: unknown) => {
+          upsert(s); // its row in the dock says the stop failed
+          throw e;
+        });
+      }
+      return mine.length + fresh.length > 0;
+    },
+    [api, qc, stop, stopCapped, upsert],
   );
 
   const keepStale = useCallback(
@@ -371,6 +415,7 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
       resume,
       extend,
       stop,
+      stopWork,
       keepStale,
       discardStale,
     }),
@@ -387,6 +432,7 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
       resume,
       extend,
       stop,
+      stopWork,
       keepStale,
       discardStale,
     ],

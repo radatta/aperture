@@ -118,6 +118,7 @@ export const PACKAGE_FULL: FullRule[] = [
       'app/src/data/attachmentTransport.ts',
       'app/src/data/calls.ts',
       'app/src/lib/useDisclosure.ts',
+      'app/src/lib/useFieldSave.ts',
       'app/src/modules/finances/usePlaidLink.ts',
       'app/src/modules/pomodoro/chime.ts',
       'app/src/modules/flux/engine/engine.ts',

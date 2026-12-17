@@ -158,6 +158,22 @@ describe('DoneForm', () => {
     expect(await client.getTask(task.id)).toMatchObject({ status: 'done', actualAccruedMin: 30 });
   });
 
+  it('Mark done stops a timer the page had not adopted', async () => {
+    const client = api();
+    const task = await started(client);
+    const { onDone, user } = renderDone(client, task);
+    await timersAdopted();
+    await client.startSession({
+      taskId: task.id,
+      categoryId: null,
+      kind: 'work',
+      day: '2026-08-04',
+    });
+    await user.click(screen.getByRole('button', { name: 'Mark done' }));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(await client.listRunningSessions()).toEqual([]);
+  });
+
   it('a stop that fails keeps the form, the timer and the typed actual; the task stays in progress', async () => {
     const { client, task, session } = await timed(2);
     vi.spyOn(client, 'stopSession').mockRejectedValue(new Error('offline'));

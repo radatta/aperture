@@ -103,6 +103,8 @@ non-primary picker later, add `calendar.calendarlist.readonly` and restore the g
   `GET /api/google/callback?code&state`, a **real redirect route special-cased in `index.ts`, outside the
   RPC dispatch**. It verifies the state (carrying the Cognito userId — no JWT on the navigation), exchanges
   the code, stores the token, records the account, and 302s back with `?google=connected`.
+  A refused or cancelled consent comes back with `?google=error`: the Calendar section opens and says Google
+  didn’t connect, and its header says so too.
 - **Shape read**: `getCalendarBusy({day, windowStartMs, windowEndMs})` — the client computes the window
   bounds via local `Date` (DST-safe) and sends epoch ms; the BFF reads each shape ref via the right token,
   normalizes, and returns raw merged-later intervals + an all-day count. React Query `staleTime` (~10 min)

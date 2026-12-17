@@ -1,12 +1,18 @@
 import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PULL_THROTTLE_MS } from '@aperture/shared';
-import type { GetCalendarBusyInput, InsertCalendarEventInput, Task } from '@aperture/shared';
+import type {
+  GetCalendarBusyInput,
+  InsertCalendarEventInput,
+  Settings,
+  Task,
+} from '@aperture/shared';
 import { useApi } from '../api-context';
+import { inOrder } from '../inOrder';
 import { qk } from '../queryKeys';
 import { putTasks } from '../taskCache';
 import { invalidateTaskData } from './invalidate';
-import { useSettings } from './useSettings';
+import { putSettings, useSettings } from './useSettings';
 
 // Per-account connection health — drives the Settings account list and Home's connect/reconnect prompt.
 export function useGoogleStatus() {
@@ -41,6 +47,7 @@ export function useCalendarBusy(input: GetCalendarBusyInput, enabled: boolean) {
 export function useConnectGoogle() {
   const api = useApi();
   return useMutation({
+    networkMode: 'always', // offline it fails and says so
     mutationFn: async () => {
       const { url } = await api.googleConnectUrl();
       window.location.assign(url);
@@ -48,18 +55,36 @@ export function useConnectGoogle() {
   });
 }
 
+// It takes the account's calendars out of the settings row, so it takes a settings turn, and takes them out of the cached
+// row as the server does: a calendar ticked right after works from that one. Not a read: one this soon may still answer
+// with the old row.
 export function useDisconnectGoogleAccount() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (accountSub: string) => api.disconnectGoogleAccount(accountSub),
+    networkMode: 'always',
+    mutationFn: (accountSub: string) =>
+      inOrder(qc, 'settings', async () => {
+        await api.disconnectGoogleAccount(accountSub);
+        const now = qc.getQueryData<Settings>(qk.settings());
+        if (now) await putSettings(qc, withoutAccount(now, accountSub));
+      }),
+    onError: () => void qc.invalidateQueries({ queryKey: qk.settings() }), // it may have landed
     onSettled: () => {
-      for (const key of ['googleStatus', 'googleCalendars', 'calendarBusy', 'settings']) {
+      for (const key of ['googleStatus', 'googleCalendars', 'calendarBusy']) {
         qc.invalidateQueries({ queryKey: [key] });
       }
     },
   });
 }
+
+const withoutAccount = (s: Settings, accountSub: string): Settings => ({
+  ...s,
+  googleAccounts: s.googleAccounts.filter((a) => a.sub !== accountSub),
+  calendarShapeRefs: s.calendarShapeRefs.filter((r) => r.accountSub !== accountSub),
+  calendarWriteDefault:
+    s.calendarWriteDefault?.accountSub === accountSub ? null : s.calendarWriteDefault,
+});
 
 export function useInsertCalendarEvent() {
   const api = useApi();

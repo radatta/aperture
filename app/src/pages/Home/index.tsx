@@ -11,15 +11,17 @@ import { DeltaBar } from '../../components/DeltaBar';
 import { EmptyState } from '../../components/EmptyState';
 import { MiniBar } from '../../components/MiniBar';
 import { LoadError } from '../../components/LoadError';
+import { SaveError } from '../../components/SaveError';
 import { Text } from '../../components/Text';
 import { fmtDuration, fmtTime } from '../../lib/format';
+import { useFieldSave } from '../../lib/useFieldSave';
 import { useBacklog } from '../../data/hooks/useBacklog';
 import { useHabits } from '../../data/hooks/useHabits';
 import { useLog } from '../../data/hooks/useLog';
 import { useSettings } from '../../data/hooks/useSettings';
 import { useFuelToday } from '../../data/hooks/useFuel';
 import { useAllTasks } from '../../data/hooks/useTasks';
-import { useDay, useSetIntent, useSetReflection } from '../../data/hooks/useDay';
+import { useDay, useRereadDay, useSetIntent, useSetReflection } from '../../data/hooks/useDay';
 import { useHomeMode } from '../../modules/home/home-context';
 import { RollPicker } from '../../modules/rolls/RollPicker';
 import { rollupLabel } from '../../modules/calibration/calibration';
@@ -122,30 +124,64 @@ function useDayOrFail(today: string) {
   return { data: dayQ.data, failed, retry };
 }
 
+const INTENT_INPUT = {
+  placeholder: 'One line to aim the day…',
+  'aria-label': 'Day intent',
+  className: 'w-full bg-transparent text-ink outline-none placeholder:text-ink-muted',
+};
+
 // Morning: one optional line to aim the day — never scored.
 function IntentCard() {
   const { data: settings } = useSettings();
   const today = todayKey(settings?.dayStartHour ?? 4);
   const { data: day, failed, retry } = useDayOrFail(today);
-  const setIntent = useSetIntent(today);
-  const [value, setValue] = useState('');
-  useEffect(() => setValue(day?.intent ?? ''), [day?.intent]);
-  // Only once the day has loaded: typing over an intent you were never shown would overwrite it.
-  const commit = () => day && value !== (day.intent ?? '') && setIntent.mutate(value.trim());
   return (
     <HomeCard title="Intent">
       {failed && <LoadError onRetry={retry}>Couldn’t load today’s intent.</LoadError>}
-      <input
-        disabled={!day}
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-        placeholder="One line to aim the day…"
-        aria-label="Day intent"
-        className="w-full bg-transparent text-ink outline-none placeholder:text-ink-muted"
-      />
+      {/* Disabled until it loads: typing over an intent you were never shown would overwrite it. */}
+      {day ? (
+        <IntentField today={today} stored={day.intent ?? ''} />
+      ) : (
+        <input disabled {...INTENT_INPUT} />
+      )}
     </HomeCard>
+  );
+}
+
+function IntentField({ today, stored }: { today: string; stored: string }) {
+  const setIntent = useSetIntent();
+  const reread = useRereadDay();
+  const field = useFieldSave<string>({
+    id: 'day:intent',
+    scope: today,
+    stored,
+    parse: (text) => ({ value: text.trim(), text: text.trim() }),
+    save: (intent) => setIntent.mutateAsync({ day: today, intent }),
+    reread: async () => (await reread(today)).intent ?? '',
+  });
+  return (
+    <>
+      <input
+        {...INTENT_INPUT}
+        value={field.text}
+        onChange={(e) => field.onChange(e.target.value)}
+        onBlur={field.onBlur}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter') return;
+          field.saveNow();
+          e.currentTarget.blur();
+        }}
+        aria-describedby={field.error ? 'intent-error' : undefined}
+      />
+      {field.error && (
+        <SaveError
+          id="intent-error"
+          error={field.error}
+          onRetry={field.canRetry ? field.saveNow : undefined}
+          className="mt-2"
+        />
+      )}
+    </>
   );
 }
 

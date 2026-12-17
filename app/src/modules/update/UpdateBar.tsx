@@ -18,6 +18,7 @@ export const ARM_MS = 600;
 
 const WHY: Record<Stake, string> = {
   text: 'What you entered here may not be saved.',
+  kept: 'Something you entered on another page isn’t saved.',
   failed: 'Something didn’t go through.',
   busy: 'The app is still saving or loading.',
   timer: 'Your paused timer won’t stay paused.',

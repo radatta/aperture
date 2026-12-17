@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
+import { onlineManager } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import { renderApp } from '../../test/utils';
 import { openAllSettingsSections } from '../../test/settingsSections';
+import { realWait } from '../../test/realWait';
 import { createStubClient } from '../../data/stubClient';
+import { qk } from '../../data/queryKeys';
+import { hasKeptText } from '../../lib/useFieldSave';
 
 beforeEach(() => {
   globalThis.localStorage?.clear();
@@ -456,5 +460,333 @@ describe('the coach’s plan mode', () => {
     );
     await user.click(screen.getByRole('radio', { name: /^Balanced/ }));
     await waitFor(async () => expect((await api.getSettings()).coachPlanMode).toBe('balanced'));
+  });
+});
+
+// Two causes of one loss (silent-bugs): a blur saved whatever the box first showed, and a failed save said nothing.
+describe('settings fields: typed text is saved or said, untouched text is neither', () => {
+  const stub = () => createStubClient({ seed: true, storageKey: `fields-${Math.random()}` });
+  const value = (label: string) => screen.getByLabelText<HTMLInputElement>(label).value;
+  // Notifications keeps its alert boxes mounted and empty: only those that say something count.
+  const said = () => screen.queryAllByRole('alert').filter((a) => a.textContent);
+  const oneAlert = async (text: RegExp) => {
+    await waitFor(() =>
+      expect(said().map((a) => a.textContent)).toEqual([expect.stringMatching(text)]),
+    );
+    return said()[0]!;
+  };
+
+  it('a failed Preferences save says so at the field and keeps the text', async () => {
+    const api = stub();
+    const real = api.updateSettings.bind(api);
+    const update = vi.spyOn(api, 'updateSettings').mockRejectedValue(new Error('503'));
+    const user = userEvent.setup();
+    renderApp({ api, path: '/settings' });
+    const field = await screen.findByLabelText('Break (min)');
+    await user.clear(field);
+    await user.type(field, '9');
+    await user.tab();
+    const alert = await oneAlert(/Not saved/);
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(value('Break (min)')).toBe('9');
+
+    update.mockImplementation(real);
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(said()).toEqual([]));
+    expect((await api.getSettings()).pomodoroBreakMin).toBe(9);
+    expect(value('Break (min)')).toBe('9');
+  });
+
+  it('Try again by keyboard: once it saves, the focus goes back to the field', async () => {
+    const api = stub();
+    const real = api.updateSettings.bind(api);
+    const update = vi.spyOn(api, 'updateSettings').mockRejectedValue(new Error('503'));
+    const user = userEvent.setup();
+    renderApp({ api, path: '/settings' });
+    const field = await screen.findByLabelText('Break (min)');
+    await user.clear(field);
+    await user.type(field, '9');
+    await user.tab();
+    const alert = await oneAlert(/Not saved/);
+    update.mockImplementation(real);
+    within(alert).getByRole('button', { name: 'Try again' }).focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(said()).toEqual([]));
+    expect(document.activeElement).toBe(field);
+  });
+
+  it('a field nobody typed in writes nothing and follows a newer stored value', async () => {
+    const api = stub();
+    const user = userEvent.setup();
+    renderApp({ api, path: '/settings' });
+    await screen.findByLabelText('Waking hours start');
+    await api.updateSettings({
+      dayStartHour: 3,
+      pomodoroWorkMin: 33,
+      pomodoroBreakMin: 7,
+      dayFocusStart: 6,
+      dayEndHour: 21,
+      financeBudgetCents: 12300,
+      financePaymentDay: 17,
+    });
+    const update = vi.spyOn(api, 'updateSettings');
+    const now: Record<string, string> = {
+      'Waking hours start': '6',
+      'Waking hours end': '21',
+      'Day starts at (hour)': '3',
+      'Pomodoro work (min)': '33',
+      'Break (min)': '7',
+      'Budget per period ($)': '123.00',
+      'Card payment day': '17',
+    };
+    for (const label of Object.keys(now)) {
+      await user.click(screen.getByLabelText(label));
+      await user.tab();
+    }
+    expect(update).not.toHaveBeenCalled();
+
+    // Any save answers with the whole row: the fields follow it, and a blur then still writes nothing.
+    await user.selectOptions(screen.getByLabelText('Theme'), 'dark');
+    for (const [label, text] of Object.entries(now)) {
+      await waitFor(() => expect(value(label)).toBe(text));
+      await user.click(screen.getByLabelText(label));
+      await user.tab();
+    }
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it('an untouched rename writes nothing once the list re-read shows a newer name', async () => {
+    const { api, hw } = await twoCats();
+    const user = userEvent.setup();
+    renderApp({ api, path: '/settings' });
+    await screen.findByLabelText('Rename Homework');
+    await api.upsertCategory({ id: hw.id, label: 'Problem sets' });
+    await user.type(screen.getByLabelText('New category'), 'Errands');
+    await user.click(screen.getByRole('button', { name: 'Add' }));
+    const renamed = await screen.findByLabelText<HTMLInputElement>('Rename Problem sets');
+    await user.click(renamed);
+    await user.tab();
+    expect(renamed.value).toBe('Problem sets');
+    expect((await api.listCategories()).find((c) => c.id === hw.id)?.label).toBe('Problem sets');
+  });
+
+  it('typed offline, then the page left: it still saves once back online', async () => {
+    const api = stub();
+    const real = api.updateSettings.bind(api);
+    const user = userEvent.setup();
+    const { router } = renderApp({ api, path: '/settings' });
+    const box = await screen.findByLabelText('Break (min)');
+    const net = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    api.updateSettings = (patch) =>
+      navigator.onLine ? real(patch) : Promise.reject(new TypeError('Load failed'));
+    act(() => onlineManager.setOnline(false));
+    try {
+      await user.clear(box);
+      await user.type(box, '9');
+      await user.tab();
+      await act(() => router.navigate('/rolls'));
+      await waitFor(() => expect(screen.queryByLabelText('Break (min)')).toBeNull());
+      await realWait(50);
+    } finally {
+      net.mockReturnValue(true);
+      act(() => onlineManager.setOnline(true));
+    }
+    act(() => void window.dispatchEvent(new Event('online')));
+    await waitFor(async () => expect((await api.getSettings()).pomodoroBreakMin).toBe(9));
+  });
+
+  it.each(['here', 'on another device'])(
+    'a failed rename is given up when its category is deleted %s: the update bar has nothing to ask about',
+    async (where) => {
+      const { api, hw } = await twoCats();
+      const save = api.upsertCategory.bind(api);
+      const user = userEvent.setup();
+      const { client } = renderApp({ api, path: '/settings' });
+      const name = await screen.findByLabelText('Rename Homework');
+      api.upsertCategory = () => Promise.reject(new Error('503'));
+      await user.clear(name);
+      await user.type(name, 'Psets');
+      await user.tab();
+      await oneAlert(/Not saved/);
+      api.upsertCategory = save;
+      if (where === 'here') {
+        await user.click(screen.getByLabelText('More actions for Homework'));
+        await user.click(screen.getByRole('menuitem', { name: 'Delete…' }));
+        await user.click(screen.getByRole('button', { name: 'Delete' }));
+      } else {
+        const other = (await api.listCategories()).find((c) => c.id !== hw.id)!;
+        await api.deleteCategory(hw.id, other.id);
+        await act(() => client.invalidateQueries({ queryKey: qk.categories() }));
+      }
+      await waitFor(async () =>
+        expect((await api.listCategories()).map((c) => c.id)).not.toContain(hw.id),
+      );
+      await waitFor(() => expect(screen.queryByLabelText('Rename Homework')).toBeNull());
+      expect(hasKeptText()).toBe(false);
+    },
+  );
+
+  // Another save's answer drops the page's own reads of the row: the fresh read before a resend must not be one.
+  it('back online, a save landing during the fresh read can’t send kept text over a newer value', async () => {
+    const api = stub();
+    const save = api.updateSettings.bind(api);
+    const read = api.getSettings.bind(api);
+    const user = userEvent.setup();
+    renderApp({ api, path: '/settings' });
+    const box = await screen.findByLabelText('Break (min)');
+    api.updateSettings = () => Promise.reject(new TypeError('Load failed'));
+    await user.clear(box);
+    await user.type(box, '9');
+    await user.tab();
+    await oneAlert(/Not saved/);
+
+    await save({ pomodoroBreakMin: 12 }); // another device
+    const sent = vi.fn(save);
+    api.updateSettings = sent;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    api.getSettings = () => held.then(read);
+    act(() => void window.dispatchEvent(new Event('online')));
+    await user.selectOptions(screen.getByLabelText('Theme'), 'dark');
+    await realWait(50);
+    act(() => release());
+    await waitFor(async () => expect((await read()).theme).toBe('dark'));
+    await realWait(50);
+    expect(sent.mock.calls).toEqual([[{ theme: 'dark' }]]);
+    expect((await read()).pomodoroBreakMin).toBe(12);
+    expect(value('Break (min)')).toBe('9');
+    await oneAlert(/changed somewhere else/);
+  });
+
+  it('a category change landing during the rename’s fresh read doesn’t send the old name over a newer one', async () => {
+    const { api, hw } = await twoCats();
+    const save = api.upsertCategory.bind(api);
+    const read = api.listCategories.bind(api);
+    const user = userEvent.setup();
+    renderApp({ api, path: '/settings' });
+    const name = await screen.findByLabelText('Rename Homework');
+    api.upsertCategory = () => Promise.reject(new TypeError('Load failed'));
+    await user.clear(name);
+    await user.type(name, 'Psets');
+    await user.tab();
+    await oneAlert(/Not saved/);
+
+    await save({ id: hw.id, label: 'Problem sets' }); // another device
+    api.upsertCategory = save;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    api.listCategories = () => held.then(read);
+    act(() => void window.dispatchEvent(new Event('online')));
+    await user.type(screen.getByLabelText('New category'), 'Errands');
+    await user.click(screen.getByRole('button', { name: 'Add' }));
+    await waitFor(async () => expect(await read()).toHaveLength(3));
+    await realWait(50);
+    act(() => release());
+    await realWait(50);
+    expect((await read()).find((c) => c.id === hw.id)?.label).toBe('Problem sets');
+    await oneAlert(/changed somewhere else/);
+  });
+
+  it('two calendars ticked before the first save returns are both kept', async () => {
+    const api = stub();
+    const real = api.updateSettings.bind(api);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let sends = 0;
+    api.updateSettings = async (patch) => {
+      if (++sends === 1) await held;
+      return real(patch);
+    };
+    await real({ calendarShapeRefs: [] });
+    const user = userEvent.setup();
+    renderApp({ api, path: '/settings' });
+    const [a, b] = await api.listGoogleCalendars();
+    await user.click(await screen.findByRole('checkbox', { name: `${a!.summary} (primary)` }));
+    await user.click(screen.getByRole('checkbox', { name: `${b!.summary} (primary)` }));
+    act(() => release());
+    await waitFor(async () =>
+      expect((await api.getSettings()).calendarShapeRefs.map((r) => r.calendarId)).toEqual([
+        a!.calendarId,
+        b!.calendarId,
+      ]),
+    );
+  });
+
+  it('a value out of bounds says why and is not saved', async () => {
+    const api = stub();
+    const update = vi.spyOn(api, 'updateSettings');
+    const user = userEvent.setup();
+    renderApp({ api, path: '/settings' });
+    await user.clear(await screen.findByLabelText('Day starts at (hour)'));
+    await user.tab(); // emptied: this used to save 0
+    await oneAlert(/Enter an hour from 0 to 12\./);
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('a failed choice, Add, flip, delete or Google action each says so', async () => {
+    const { api } = await twoCats();
+    const boom = () => Promise.reject(new Error('503'));
+    api.updateSettings = boom;
+    const user = userEvent.setup();
+    renderApp({ api, path: '/settings' });
+    await user.selectOptions(await screen.findByLabelText('Theme'), 'dark');
+    await oneAlert(/Couldn.t save that/);
+    cleanup();
+
+    api.upsertCategory = boom;
+    renderApp({ api, path: '/settings' });
+    await user.type(await screen.findByLabelText('New category'), 'Errands');
+    await user.click(screen.getByRole('button', { name: 'Add' }));
+    await oneAlert(/Couldn.t add that/);
+    expect(value('New category')).toBe('Errands');
+    cleanup();
+
+    api.setCategoryWork = boom;
+    api.deleteCategory = boom;
+    renderApp({ api, path: '/settings' });
+    await user.click(await screen.findByLabelText('More actions for Homework'));
+    await user.click(screen.getByRole('menuitem', { name: 'Make non-work…' }));
+    await user.click(screen.getByRole('button', { name: 'Just going forward' }));
+    await oneAlert(/Couldn.t save that change/);
+    cleanup();
+
+    renderApp({ api, path: '/settings' });
+    await user.click(await screen.findByLabelText('Move Homework down'));
+    await oneAlert(/Couldn.t save that change/);
+    cleanup();
+
+    renderApp({ api, path: '/settings' });
+    await user.click(await screen.findByLabelText('More actions for Homework'));
+    await user.click(screen.getByRole('menuitem', { name: 'Retire…' }));
+    await user.click(screen.getByRole('button', { name: 'Retire' }));
+    await oneAlert(/Couldn.t save that change/);
+    cleanup();
+
+    api.setCategoryArea = boom;
+    renderApp({ api, path: '/settings' });
+    await user.click(await screen.findByLabelText('More actions for Homework'));
+    await user.click(screen.getByRole('menuitem', { name: 'Area…' }));
+    await user.click(screen.getByRole('button', { name: 'School' }));
+    await oneAlert(/Couldn.t save that change/);
+    cleanup();
+
+    renderApp({ api, path: '/settings' });
+    await screen.findByLabelText('More actions for Homework');
+    await user.click(screen.getByLabelText('More actions for Homework'));
+    await user.click(screen.getByRole('menuitem', { name: 'Delete…' }));
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await oneAlert(/Couldn.t save that change/);
+    expect(screen.getByLabelText('Move its items to')).toBeTruthy(); // the panel stays, to try again
+    cleanup();
+
+    const seeded = stub();
+    seeded.disconnectGoogleAccount = boom;
+    seeded.googleConnectUrl = boom;
+    renderApp({ api: seeded, path: '/settings' });
+    await user.click((await screen.findAllByRole('button', { name: 'Disconnect' }))[0]!);
+    await oneAlert(/Couldn.t disconnect/);
+    await user.click(screen.getByRole('button', { name: 'Add another account' }));
+    await waitFor(() => expect(screen.getByText(/Couldn.t reach Google/)).toBeTruthy());
   });
 });
