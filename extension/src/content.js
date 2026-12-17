@@ -23,6 +23,7 @@
   // packages/shared/src/sittings.ts SITTING_ACTIVE_ERROR (background.test.ts checks the copy).
   const ACTIVE_ERROR = 'Another sitting is still open — end it in Aperture first.';
   const START_TIME_ERROR = 'The Start’s time is off by more than a day.';
+  const SIGN_IN = 'You’re signed out of LeetCode. Sign in, reload this page, then Start.';
   const PENDING_MAX = 500; // page messages waiting for the relay; past it a flood is dropped
   const bootState = document.readyState; // Safari may run document_start late — the debug log says
   const PROBLEM_MAX = 64 * 1024;
@@ -358,17 +359,22 @@
     if (state.phase !== 'hidden') paint();
     maybeFill();
   }
-  // The doc LeetCode rendered into a fresh load's __NEXT_DATA__ (README → step 8), kept only when it names
-  // the problem this document was loaded for — after an SPA nav the tag still holds the first problem's. It's
-  // names and text only: never a question id (the hint check, learnQuestionId, the binding's id) — the one id
-  // it may supply is the display-only frontendId (startBody) — and a fetched doc wins over it (docFor).
-  function readPageDoc(when) {
+  // The page's __NEXT_DATA__: no text past the cap, its length still told.
+  function pageData() {
     let text = null;
     try {
       text = document.getElementById('__NEXT_DATA__')?.textContent || null;
     } catch {}
     const chars = text ? text.length : 0;
-    const doc = text && chars <= PAGE_DATA_MAX ? wire.pageProblem(text) : null;
+    return { text: chars <= PAGE_DATA_MAX ? text : null, chars };
+  }
+  // The doc LeetCode rendered into a fresh load's __NEXT_DATA__ (README → step 8), kept only when it names
+  // the problem this document was loaded for — after an SPA nav the tag still holds the first problem's. It's
+  // names and text only: never a question id (the hint check, learnQuestionId, the binding's id) — the one id
+  // it may supply is the display-only frontendId (startBody) — and a fetched doc wins over it (docFor).
+  function readPageDoc(when) {
+    const { text, chars } = pageData();
+    const doc = text ? wire.pageProblem(text) : null;
     const match = !!doc && !!loadSlug && doc.titleSlug === loadSlug;
     const detail = match ? wire.fitProblemDetail(doc, PROBLEM_MAX) : null;
     const fit = detail && detail.doc;
@@ -686,6 +692,16 @@
     if (r.error === ACTIVE_ERROR) return `${r.error} Then Retry.`;
     return r.error || `Start failed (HTTP ${r.status}).`;
   }
+  // A signed-out LeetCode may render no reset button, so a Start there would open a sitting and then fail. Both
+  // must hold: signed out with the button there starts as ever, and a missing button alone is the reset step's to name.
+  async function signedOutNoReset() {
+    const { text } = pageData();
+    const signedOut = !!text && wire.pageSignedOut(text);
+    const button = !sel.editorReset || !!q(sel.editorReset);
+    debug.log('page.signedOut', { signedOut, button });
+    if (!signedOut || button) return false;
+    return !(await waitFor(() => q(sel.editorReset), 1500)); // the toolbar may still be rendering
+  }
   // The Start is for the problem it was clicked on: a nav away mid-send stops it acting on this page, and a
   // sitting Aperture opened meanwhile is still bound to its own problem, so going back resumes it.
   async function sendStart() {
@@ -694,6 +710,12 @@
     const stale = () => screenSlug !== slug || pendingStart !== start;
     await chain; // what LeetCode already sent (the question id, its problem doc) is read before the body
     if (!docFor(slug)) readPageDoc('start');
+    const noReset = await signedOutNoReset();
+    if (stale()) return;
+    if (noReset) {
+      debug.dumpControls();
+      return act({ type: 'stepFail', step: 'send', reason: SIGN_IN });
+    }
     const deadline = Date.now() + START_RETRY_MS;
     for (let tries = 0; ; tries++) {
       if (stale()) return;
