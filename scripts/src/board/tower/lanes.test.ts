@@ -467,27 +467,111 @@ describe('the predicted PR time', () => {
     expect(readLanes(d).lanes[0]!.eta?.pr ?? null).toBeNull();
   });
 
-  it('the next lane on a name starts clean: no old PR, no old progress', () => {
-    for (const [last, first] of [
-      ['merged', 'build'],
-      ['cleanup', 'plan'],
-      ['dev', 'plan'],
-    ] as const) {
-      const d = board();
-      writeLane(d, args(['pr', '--files', '10', '--holds', '1', '--pr', '41']), env());
-      writeLane(d, args([last]), env(at(10)));
-      writeLane(d, args([first]), env(at(20)));
-      expect(read(d)).toMatchObject({ pr: null, basis: { reached: first } });
-      expect(read(d).eta.pr).not.toBeNull();
-    }
+  // Each write 30 min after the last, from a first one that sets the inputs and a step plan.
+  const PLAN = 'plan=1-2,build=3-4,review=5-6,dev=7-8,pr=9-10';
+  const chain = (...writes: string[]) => {
     const d = board();
-    writeLane(d, args(['merged', '--pr', '41']), env());
-    writeLane(d, args(['plan', '--pr', '42']), env(at(5)));
-    expect(read(d).pr).toBe(42); // said, so kept
-    writeLane(d, args(['plan', '--step', 'again']), env(at(6)));
-    writeLane(d, args(['parked']), env(at(7)));
-    writeLane(d, args(['build']), env(at(8)));
-    expect(read(d).pr).toBe(42); // parking is not a new lane
+    const [first, ...rest] = writes;
+    const set = ['--files', '10', '--holds', '1', '--plan', PLAN];
+    writeLane(d, args([...first!.split(' '), ...set]), env());
+    rest.forEach((w, i) => writeLane(d, args(w.split(' ')), env(at(30 * (i + 1)))));
+    return d;
+  };
+  const state = (d: string) => {
+    const f = read(d);
+    const spent = f.plan.filter((s: { spentMs: number }) => s.spentMs > 0);
+    return {
+      pr: f.pr,
+      reached: f.basis.reached,
+      spent: spent.map((s: { phase: string; spentMs: number }) => [s.phase, s.spentMs / 60e3]),
+    };
+  };
+  const kickoffLeft = () => read(chain('plan')).eta.left;
+
+  it.each([
+    [['dev', 'plan']],
+    [['dev', 'parked', 'plan']],
+    [['pr --pr 41', 'blocked', 'plan']],
+    [['pr --pr 41', 'merged', 'build']],
+    [['pr --pr 41', 'merged', 'parked', 'build']],
+    [['pr --pr 41', 'cleanup', 'blocked', 'plan']],
+    [['dev', 'parked', 'blocked', 'plan']],
+  ])('a new lane on the name drops the PR, the progress and the time spent: %j', (writes) => {
+    const d = chain(...writes);
+    const last = writes.at(-1)!;
+    expect(state(d)).toEqual({ pr: null, reached: last, spent: [] });
+    if (last === 'plan') expect(read(d).eta.left).toEqual(kickoffLeft());
+    else expect(read(d).eta.left.work).toBeGreaterThan(0);
+  });
+
+  it('parked, blocked, merged and cleanup never start a lane; a merge is the furthest phase', () => {
+    expect(state(chain('dev', 'parked'))).toEqual({
+      pr: null,
+      reached: 'dev',
+      spent: [['dev', 30]],
+    });
+    const open = { pr: 41, spent: [['pr', 30]] };
+    expect(state(chain('pr --pr 41', 'blocked'))).toEqual({ ...open, reached: 'pr' });
+    expect(state(chain('pr --pr 41', 'merged'))).toEqual({ ...open, reached: 'merged' });
+    expect(state(chain('pr --pr 41', 'merged', 'parked'))).toEqual({ ...open, reached: 'merged' });
+    expect(state(chain('pr --pr 41', 'merged', 'cleanup'))).toEqual({ ...open, reached: 'merged' });
+  });
+
+  it('a step back to anything but plan carries all three', () => {
+    const left = read(chain('dev')).eta.left;
+    for (const back of [
+      ['dev', 'build'],
+      ['dev', 'parked', 'build'],
+    ]) {
+      const d = chain(...back);
+      expect(state(d)).toEqual({ pr: null, reached: 'dev', spent: [['dev', 30]] });
+      expect(read(d).eta.left).toEqual(left);
+    }
+    const fix = { pr: 41, reached: 'pr', spent: [['pr', 30]] };
+    expect(state(chain('pr --pr 41', 'dev'))).toEqual(fix);
+    expect(state(chain('pr --pr 41', 'parked', 'dev'))).toEqual(fix);
+  });
+
+  it('plan again, parked between or not, is the same lane; a --pr on the write is kept', () => {
+    const same = { pr: 42, reached: 'plan', spent: [] };
+    expect(state(chain('plan --pr 42', 'plan'))).toEqual(same);
+    expect(state(chain('plan --pr 42', 'plan --files 12'))).toEqual(same);
+    expect(state(chain('plan --pr 42', 'parked', 'plan'))).toEqual({
+      ...same,
+      spent: [['plan', 30]],
+    });
+    expect(state(chain('merged --pr 41', 'plan --pr 42'))).toEqual(same); // said, so kept
+  });
+
+  it('a new lane never inherits the phase just left, and counts its own', () => {
+    expect(state(chain('review', 'plan'))).toMatchObject({ spent: [] });
+    expect(state(chain('review', 'plan', 'build'))).toMatchObject({ spent: [['plan', 30]] });
+  });
+
+  it('files written before `basis`, and by its first version', () => {
+    const from = (o: object, ...writes: string[]) => {
+      const d = chain('pr --pr 41');
+      writeFileSync(join(d, 'lanes/tower-web.json'), JSON.stringify({ ...read(d), ...o }));
+      writes.forEach((w, i) => writeLane(d, args([w]), env(at(30 * (i + 1)))));
+      return state(d);
+    };
+    const parked = { phase: 'parked', basis: undefined };
+    const fresh = { pr: null, spent: [] };
+    expect(from(parked, 'plan')).toEqual({ ...fresh, reached: 'plan' });
+    expect(from(parked, 'parked')).toMatchObject({ pr: 41, reached: null });
+    expect(from(parked, 'parked', 'plan')).toEqual({ ...fresh, reached: 'plan' });
+    expect(from(parked, 'build')).toMatchObject({ pr: 41, reached: 'build' }); // late rather than early
+    expect(from({ phase: 'merged' }, 'build')).toEqual({ ...fresh, reached: 'build' }); // its `reached` says pr
+  });
+
+  it('reads a furthest phase of merged and none back; anything else is no basis', () => {
+    const d = chain('build');
+    const parsed = (reached: unknown) =>
+      parseLane(JSON.stringify({ ...read(d), basis: { reached } }), 'tower-web.json');
+    expect(parsed('merged')).toMatchObject({ basis: { reached: 'merged' } });
+    expect(parsed(null)).toMatchObject({ basis: { reached: null } });
+    expect(parsed('lunch')).toMatchObject({ basis: null });
+    expect(parsed(undefined)).toMatchObject({ basis: null });
   });
 
   it('says why a write has no PR time', () => {

@@ -6,7 +6,7 @@
 import { learnFrom, readPredictions, readTimes } from './lane-table.ts';
 import { scoreLine, scoreOf, scored } from './lane-view.ts';
 import { readLanes, type LaneFile } from './tower/lanes.ts';
-import { hhmm } from './tower/fmt.ts';
+import { clean, hhmm } from './tower/fmt.ts';
 import { burnLines, hm } from '../usage/burn.ts';
 import { readLedger, readManual, readMeter } from '../usage/cli.ts';
 import { cachedPRs } from '../usage/gh.ts';
@@ -133,16 +133,27 @@ const shownLanes = (board: string) => {
   };
 };
 
-const scoreNow = (board: string) => scoreOf(scored(readTimes(board).lanes, readPredictions(board)));
+// An unreadable table costs the score, never the lanes.
+function scoreNow(board: string) {
+  try {
+    const score = scoreOf(scored(readTimes(board).lanes, readPredictions(board)));
+    return { score, line: scoreLine(score, learnFrom(board).length), problem: null };
+  } catch (e) {
+    const problem = clean((e as Error).message);
+    return { score: null, line: `PR times: score not read (${problem})`, problem };
+  }
+}
 
 export function lanesJson(board: string, u: UsageSide, now: number) {
   const h = hundredAt(u.m, now);
   const { shown, problems } = shownLanes(board);
+  const { score, problem } = scoreNow(board);
   return {
     hundred: h,
     lanes: shown.map((l) => laneRow(l, openEntry(u.entries, l.branch), h, now)),
     problems,
-    score: scoreNow(board),
+    score,
+    ...(problem ? { scoreProblem: problem } : {}),
   };
 }
 
@@ -155,7 +166,7 @@ export function lanesView(board: string, u: UsageSide, now: number): string {
   out.push(`LANES${shown.length ? '' : ' none'}`);
   for (const l of shown) out.push(laneLine(l, openEntry(u.entries, l.branch), h, now));
   for (const p of problems) out.push(`  ${p.file}: ${p.problem}`);
-  out.push(scoreLine(scoreNow(board), learnFrom(board).length));
+  out.push(scoreNow(board).line);
   out.push('one job: pnpm board eta <class> [context] (docs/ops/BOARD-ETA.md)');
   return out.join('\n');
 }

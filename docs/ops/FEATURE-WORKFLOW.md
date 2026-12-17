@@ -121,8 +121,9 @@ _Self-compact_.
 `pnpm board lane plan --files <n> --holds <n> [--ui] [--ios] [--infra] [--stacked]`, which takes each step's range and
 the PR time from finished lanes like it; at every phase change after, a plain `pnpm board lane <phase> --step …`
 accrues the time each step took and predicts the rest again, and a fresh `--files` replaces the inputs when they move (`docs/ops/TOWER.md` → _Lane
-files_). The tower reads lane files directly — a step bar, `PR ~HH:MM–HH:MM`, the next ask — so status needs no extra
-hub message (the checkpoints stay).
+files_). A re-plan of one piece stays in its phase: `plan` means the whole lane starts over, and drops its PR number,
+progress and time spent. The tower reads lane files directly — a step bar, `PR ~HH:MM–HH:MM`, the next ask — so
+status needs no extra hub message (the checkpoints stay).
 
 ## Phases
 

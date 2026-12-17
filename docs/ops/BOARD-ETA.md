@@ -109,7 +109,8 @@ sum runs hours past the truth. The phases' usual minutes are shares of the lane'
 its PR an hour later. A parked lane has no PR time, and is predicted again when it resumes.
 
 **Once its PR is open** (`pnpm board lane pr --pr <n>`) a lane has no PR time, a fix back on dev included. The next lane
-on that name starts clean: `plan` again, or any step after `merged` or `cleanup`, drops the old PR and progress.
+on that name starts clean: `plan` after any later phase, or any step once the last one merged, drops the old PR,
+progress and time spent, parked or blocked between or not (docs/ops/TOWER.md → _Lane files_).
 
 **While a lane runs**, the rest is what those neighbours still took from the furthest phase it has reached.
 `eta-lane` takes off the time already spent in that phase. `pnpm board lane` has no clock (it never loads the usage
@@ -142,15 +143,17 @@ were in some of them; `--stacked` has never been tested.
   phases, then the waiting. `--holds` is how many times it will take a dev slot.
 - **`pnpm board eta-lane [<branch>]`**: a running lane, this one by default: what each phase took, what is left. It
   needs `--files` in the lane file. Its clock stops at the newest call in the usage cache, and it says so when that is
-  over 10 min old (`pnpm usage scan`).
+  over 10 min old (`pnpm usage scan`). With no cached list of merged PRs it says the time so far may include an
+  earlier lane on the name.
 - **`pnpm usage lane-times`**: measures each merged PR's lane that has no row yet. It scans, fetches the merged PRs
   and appends; `pnpm lanes end` runs it. A lane with under 3 phase marks or 10 calls gets a row saying so. A failed
   scan writes nothing and exits 1; with GitHub down it measures what it has and exits 1.
 - **`pnpm board eta-score`**: each lane's kickoff prediction beside what it took. `--backtest` adds the table above,
   with each phase, from today's lanes. `--check` lists what isn't recorded, exit 1 on any: a predicted lane whose
   merged PR has no measured time, a lane past plan with no prediction, and what it can't check: no list of merged PRs,
-  an unreadable lane file, or a predicted lane gone since that list was fetched, which may have merged (for an abandoned
-  one the next `lane-times` clears it). No scan, no fetch.
+  an unreadable lane file, or a predicted lane that may have merged: over by its own file, or gone, since that list was
+  fetched (for an abandoned one the next `lane-times` clears it), or gone at a time the phase log doesn't say. No scan,
+  no fetch.
 
 `--json` on `eta-lane` and `eta-score` prints the objects.
 
@@ -186,7 +189,8 @@ so their dev-slot waits and jobs can't be measured again.
 - each unfinished lane: phase, step, next and PR ETA (from its lane file) with the minutes left,
   `~<n> min working + <n> waiting left`, as of the file's last write, and its open estimate from the estimate
   ledger as `est <qu> QU (<lo>–<hi>)`;
-- how the kickoff predictions have scored so far (_Lane time_), or why there are none.
+- how the kickoff predictions have scored so far (_Lane time_), or why there is no score, an unreadable table
+  included (`--json`: `score: null` and `scoreProblem`).
 
 Flags:
 

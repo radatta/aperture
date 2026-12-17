@@ -484,8 +484,13 @@ pnpm board lane --clear          (Cleanup)
 - An unreadable file shows as a problem row in SOURCES, never dropped.
 - **The inputs** (`--files`, at Plan's end, again when the count moves): the rough file count, with `--holds` (how many
   times it will take a dev slot) and `--ui`, `--ios`, `--infra`, `--stacked`. They carry across writes as `files` and
-  `basis`; a new `--files` replaces them all. `basis.reached` is the furthest phase reached, reset by `plan`. Each
-  `--files` write records a prediction for the score (docs/ops/BOARD-ETA.md → _Lane time_).
+  `basis`; a new `--files` replaces them all. Each `--files` write records a prediction for the score
+  (docs/ops/BOARD-ETA.md → _Lane time_).
+- **A new lane on the name**: `basis.reached` is the furthest phase reached (`merged` once merged or in cleanup, `null`
+  when a file from before it doesn't say), and `parked` and `blocked` leave it alone. A step after `merged`, or `plan`
+  after any later phase, starts a new lane, parked or blocked between or not: the old `pr`, `reached` and every step's
+  `spentMs` are dropped together. Any other write carries all three. So `plan` means the whole lane starts over; a
+  re-plan of one piece stays in its phase.
 - **The step plan**: each step of `plan build gate review local dev pr` with its range in minutes. `--files` writes it
   from finished lanes like this one; `--plan` sets the ranges by hand instead, a trailing `?` a guess, e.g.
   `--plan build=60-90,gate=3-6,review=40-70,pr=10-20?`. It carries across writes until
@@ -495,7 +500,8 @@ pnpm board lane --clear          (Cleanup)
   now); `pr` is predicted from finished lanes at this point, never by adding the step ranges, with `left`, its working
   and waiting minutes (docs/ops/BOARD-ETA.md → _Lane time_). With no file count, under 20 finished lanes, or the lane
   `parked` or `blocked`, there is no `pr`, and the echo says why; a write that resumes it predicts again. With `--pr`
-  written, or past the `pr` phase, there are none; the next lane on the name drops the old `pr`. `--eta-next` / `--eta-pr` (minutes from now, `?` a guess) set one directly instead. The echo ends
+  written, or past the `pr` phase, there are none. `--eta-next` / `--eta-pr` (minutes from now, `?` a guess) set one
+  directly instead. The echo ends
   `· PR ~HH:MM–HH:MM`.
 - A malformed `plan`, `eta`, `basis` or `files` reads as absent, never a problem row: the lane looks as it did before them.
 

@@ -54,14 +54,15 @@ export type LaneEta = {
   source: 'measured' | 'guess';
   left?: { work: number; wait: number } | null;
 };
-// What the prediction rests on besides the file count, and the furthest phase this cycle (a step back keeps it).
+export type Reached = StepPhase | 'merged'; // merged: the lane is over (merged or cleanup)
+// What the prediction rests on besides the file count, and the furthest phase reached (`reachedOf`).
 export type Basis = {
   holds: number | null; // dev slots the lane expects to take; null: not said
   ui: boolean;
   ios: boolean;
   infra: boolean;
   stacked: boolean;
-  reached: StepPhase;
+  reached: Reached | null;
 };
 export type LaneFile = {
   branch: string;
@@ -134,14 +135,16 @@ function parseEta(x: unknown): LaneEta | null {
 }
 function parseBasis(x: unknown): Basis | null {
   const b = x as Record<string, unknown> | null | undefined;
-  if (!b || typeof b !== 'object' || !isStepPhase(b.reached)) return null;
+  if (!b || typeof b !== 'object') return null;
+  const { reached } = b;
+  if (reached !== null && reached !== 'merged' && !isStepPhase(reached)) return null;
   return {
     holds: mins(b.holds) ? (b.holds as number) : null,
     ui: b.ui === true,
     ios: b.ios === true,
     infra: b.infra === true,
     stacked: b.stacked === true,
-    reached: b.reached,
+    reached,
   };
 }
 
@@ -244,7 +247,7 @@ function forecast(
   files: number | null,
   holds: number | null,
   phase: Phase,
-  at: Phase,
+  at: Phase | null,
   now: number,
 ): { pr: Range; left: { work: number; wait: number } } | null {
   if (files === null || !isStepPhase(phase) || !isStepPhase(at)) return null;
@@ -429,9 +432,9 @@ export function writeLane(boardDir: string, a: LaneArgs, env: LaneEnv): string {
   const keepSince = prev && prev.phase === a.phase && prev.phaseSince !== null;
   const phaseSince = keepSince ? prev!.phaseSince! : now;
   const files = a.files ?? prev?.files ?? null;
-  const fresh = newCycle(prev, a);
-  const pr = a.pr ?? (fresh ? null : (prev?.pr ?? null));
-  const basis = nextBasis(prev, a, fresh);
+  const before = carried(prev, a.phase!, now);
+  const pr = a.pr ?? before.pr;
+  const basis = nextBasis(prev?.basis ?? null, a, before.reached);
   const { lanes, problem } = files === null ? { lanes: [], problem: null } : finished(boardDir);
   const kickoff =
     a.files === null ? null : predict(lanes, { files: a.files, dev: devOf(basis.holds) });
@@ -442,9 +445,9 @@ export function writeLane(boardDir: string, a: LaneArgs, env: LaneEnv): string {
         const { lo, hi } = kickoff.phases[phase];
         return { phase, lo: Math.floor(lo), hi: Math.ceil(hi), guess: false };
       }));
-  const plan = nextPlan(prev, { ...a, plan: steps }, now);
+  const plan = nextPlan(prev?.plan ?? null, { ...a, plan: steps }, before.spent);
   // its PR open, there is no opening left to predict (a fix back on dev included)
-  const f = pr ? null : forecast(lanes, files, basis.holds, a.phase!, basis.reached, now);
+  const f = pr ? null : forecast(lanes, files, basis.holds, a.phase!, before.reached, now);
   const eta = laneEta(plan, a, a.phase!, now - phaseSince, now, f);
   const out = {
     v: 1,
@@ -514,34 +517,42 @@ const iso = (r: Range) => ({ lo: new Date(r.lo).toISOString(), hi: new Date(r.hi
 // The class a lane learns from: does it expect a dev slot? null: not said
 export const devOf = (holds: number | null) => (holds === null ? null : holds > 0);
 
-// A step after the last lane on this name merged, or back to plan from a later step: the track starts again, and the
-// old PR isn't this one's.
-const newCycle = (prev: LaneFile | null, a: LaneArgs) =>
-  !!prev &&
-  isStepPhase(a.phase) &&
-  (prev.phase === 'merged' ||
-    prev.phase === 'cleanup' ||
-    (a.phase === 'plan' && isStepPhase(prev.phase) && prev.phase !== 'plan'));
+// The furthest phase the lane in this file is known to have reached; null: not recorded (a file from before `basis`,
+// parked or blocked since).
+export function reachedOf(l: LaneFile | null): Reached | null {
+  if (!l) return 'plan';
+  if (l.phase === 'merged' || l.phase === 'cleanup') return 'merged';
+  if (l.basis) return l.basis.reached;
+  return isStepPhase(l.phase) ? l.phase : null;
+}
+
+// What a write inherits from the lane so far: the only reader of the last file's PR number, progress and time spent.
+// A new lane on the name inherits none of the three. It is judged by the furthest phase, never the last one written
+// (parked and blocked hide that): a step once the last lane is over, or back to plan from anything later.
+const TRACK: Reached[] = [...STEP_PHASES, 'merged'];
+type Carried = { pr: number | null; reached: Reached | null; spent: Map<StepPhase, number> };
+function carried(prev: LaneFile | null, to: Phase, now: number): Carried {
+  const far = reachedOf(prev);
+  if (isStepPhase(to) && (far === 'merged' || (to === 'plan' && far !== 'plan')))
+    return { pr: null, reached: to, spent: new Map() };
+  const spent = new Map((prev?.plan ?? []).map((s) => [s.phase, s.spentMs]));
+  // on a phase change, the time in the phase just left accrues to its step, so est vs actual records itself
+  if (prev && prev.phase !== to && prev.phaseSince !== null && isStepPhase(prev.phase))
+    spent.set(prev.phase, (spent.get(prev.phase) ?? 0) + Math.max(0, now - prev.phaseSince));
+  const over = to === 'merged' || to === 'cleanup';
+  const at: Reached | null = over ? 'merged' : isStepPhase(to) ? to : null;
+  const later = at !== null && (far === null || TRACK.indexOf(at) > TRACK.indexOf(far));
+  return { pr: prev?.pr ?? null, reached: later ? at : far, spent };
+}
 
 // --files sets the inputs afresh; every other write carries them.
-function nextBasis(prev: LaneFile | null, a: LaneArgs, fresh: boolean): Basis {
-  const old = prev?.basis ?? null;
-  const from = a.files === null && old ? old : a;
-  const before = fresh
-    ? 'plan'
-    : (old?.reached ?? (isStepPhase(prev?.phase) ? prev.phase : 'plan'));
-  const at = isStepPhase(a.phase) ? a.phase : before;
-  const reached = STEP_PHASES.indexOf(at) > STEP_PHASES.indexOf(before) ? at : before;
-  const { holds, ui, ios, infra, stacked } = from;
+function nextBasis(old: Basis | null, a: LaneArgs, reached: Reached | null): Basis {
+  const { holds, ui, ios, infra, stacked } = a.files === null && old ? old : a;
   return { holds, ui, ios, infra, stacked, reached };
 }
 
-// The plan after this write: --plan replaces it (keeping each step's time spent so far), else the last one carries.
-// On a phase change, the time in the phase just left accrues to its step, so est vs actual records itself.
-function nextPlan(prev: LaneFile | null, a: LaneArgs, now: number): Step[] | null {
-  const spent = new Map((prev?.plan ?? []).map((s) => [s.phase, s.spentMs]));
-  if (prev && prev.phase !== a.phase && prev.phaseSince !== null && isStepPhase(prev.phase))
-    spent.set(prev.phase, (spent.get(prev.phase) ?? 0) + Math.max(0, now - prev.phaseSince));
+// The plan after this write: --plan replaces it, else the last one carries; each step with its time spent so far.
+function nextPlan(old: Step[] | null, a: LaneArgs, spent: Carried['spent']): Step[] | null {
   const base: Omit<Step, 'spentMs'>[] | null = a.plan
     ? a.plan.map((p) => ({
         phase: p.phase,
@@ -549,7 +560,7 @@ function nextPlan(prev: LaneFile | null, a: LaneArgs, now: number): Step[] | nul
         hi: p.hi,
         source: p.guess ? 'guess' : 'measured',
       }))
-    : (prev?.plan ?? null);
+    : old;
   if (!base) return null;
   return base.map((s) => ({ ...s, spentMs: spent.get(s.phase) ?? 0 }));
 }

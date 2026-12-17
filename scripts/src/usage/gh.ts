@@ -100,7 +100,8 @@ const DAY_MS = 86_400_000;
 
 export async function mergedPRs(
   cache: string,
-  o: { since: string; refresh?: boolean; now: number; gh?: GhText },
+  // incrementalMs: the time limit when the fetch only adds to the cached list; a full one keeps the default
+  o: { since: string; refresh?: boolean; now: number; gh?: GhText; incrementalMs?: number },
 ): Promise<{ prs: PR[]; note: string | null; stale: Stale | null; fetchedAt: number }> {
   const path = join(cache, 'prs.json');
   // an unreadable file is no cache: the full fetch below rewrites it
@@ -131,7 +132,8 @@ export async function mergedPRs(
   const args = prArgs(keep, from);
   try {
     // one retry: a big query with files now and then fails upstream and works the second time
-    const got = parsePRs(await gh(args).catch(() => gh(args)));
+    const ask = () => gh(args, base ? o.incrementalMs : undefined);
+    const got = parsePRs(await ask().catch(ask));
     const byNumber = new Map((base ?? []).map((p) => [p.number, p]));
     for (const p of got) byNumber.set(p.number, p);
     const prs = [...byNumber.values()].sort((a, b) => a.mergedAt - b.mergedAt);

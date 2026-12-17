@@ -20,8 +20,7 @@ import {
   tooFew,
   type Running,
 } from './lane-view.ts';
-import { devOf, readLanes } from './tower/lanes.ts';
-import { isStepPhase } from './tower/steps.ts';
+import { devOf, reachedOf, readLanes } from './tower/lanes.ts';
 
 type Flags = Record<string, string>;
 const INPUTS = ['holds', 'ui', 'ios', 'infra', 'stacked'];
@@ -68,7 +67,8 @@ export function etaLane(board: string, branch: string | undefined, flags: Flags,
   const lane = readLanes(board).lanes.find((l) => l.branch === name);
   if (!lane)
     throw new Error(`eta-lane: no lane file for ${name} (a lane about to start: --files <n>)`);
-  if (lane.phase === 'merged' || lane.phase === 'cleanup')
+  const far = reachedOf(lane);
+  if (far === 'merged')
     return json
       ? JSON.stringify({ lane: name, phase: lane.phase })
       : `${name} is ${lane.phase}: its PR has opened`;
@@ -83,6 +83,7 @@ export function etaLane(board: string, branch: string | undefined, flags: Flags,
   const e = env();
   const loaded = loadCache(e.cache);
   const seenTo = loaded.calls.reduce((m, c) => Math.max(m, c.ts), -Infinity);
+  const prs = cachedPRs(e.cache);
   const live = liveClock(
     {
       loaded,
@@ -90,11 +91,11 @@ export function etaLane(board: string, branch: string | undefined, flags: Flags,
       events: readEvents(board) as unknown as Record<string, unknown>[],
       hub: hubName(),
     },
-    cachedPRs(e.cache)?.prs ?? [],
+    prs?.prs ?? [],
     name,
     Math.min(now, seenTo), // past the cache's end nothing is known: never counted as this lane's waiting
   );
-  const reached = lane.basis?.reached ?? (isStepPhase(lane.phase) ? lane.phase : 'plan');
+  const reached = far ?? 'plan'; // not recorded: the whole lane, so late rather than early
   const clock = live?.clock ?? null;
   const q = { files: lane.files, dev: devOf(lane.basis?.holds ?? null) };
   const left = remaining(lanes, q, reached, spentIn(clock, reached));
@@ -104,6 +105,7 @@ export function etaLane(board: string, branch: string | undefined, flags: Flags,
     left,
     clock,
     seenTo: Number.isFinite(seenTo) ? seenTo : null,
+    prsFetchedAt: prs?.fetchedAt ?? null,
     backtest: backtest(lanes),
     lanes: reachedBy(lanes, reached),
   };
@@ -116,6 +118,7 @@ export function etaLane(board: string, branch: string | undefined, flags: Flags,
     left,
     clock,
     seenTo: r.seenTo,
+    prsFetchedAt: r.prsFetchedAt,
     backtest: r.backtest,
   });
 }
@@ -129,7 +132,7 @@ export function etaScore(board: string, flags: Flags): string {
     const e = env();
     const log = readPhaseLog(e.usageDir);
     const gone = (lane: string, since: number) =>
-      log.findLast((r) => r.lane === lane && r.to === null && r.ts >= since)?.ts ?? since;
+      log.findLast((r) => r.lane === lane && r.to === null && r.ts >= since)?.ts ?? null;
     const prs = cachedPRs(e.cache);
     const gaps = scoreGaps({ times, skipped, predictions, prs, gone, ...readLanes(board) });
     if (gaps.length) process.exitCode = 1;

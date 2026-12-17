@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { history } from './lane-fixtures.ts';
-import { TIMES, append } from './lane-table.ts';
+import { PREDICTIONS, TIMES, append } from './lane-table.ts';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { LaneFile } from './tower/lanes.ts';
 import type { Entry } from '../usage/ledger.ts';
@@ -150,6 +150,25 @@ describe('lanesView', () => {
       'alpha',
       'zeta',
     ]);
+  });
+
+  it('an unreadable table costs the score, never the lanes', () => {
+    const none = { m: null, entries: [] };
+    for (const table of [TIMES, PREDICTIONS]) {
+      const board = mkdtempSync(join(tmpdir(), 'eta-lanes-'));
+      mkdirSync(join(board, 'lanes'));
+      mkdirSync(join(board, table)); // a folder where the table goes: reading it throws
+      const f = { v: 1, branch: 'alpha', phase: 'build', updatedAt: new Date(NOW).toISOString() };
+      writeFileSync(join(board, 'lanes', 'alpha.json'), JSON.stringify(f));
+      const v = lanesView(board, none, NOW);
+      expect(v).toMatch(/^ {2}alpha /m);
+      expect(v).toMatch(/^PR times: score not read \(.*EISDIR/m);
+      expect(lanesJson(board, none, NOW)).toMatchObject({
+        lanes: [{ branch: 'alpha' }],
+        score: null,
+        scoreProblem: expect.stringMatching(/EISDIR/),
+      });
+    }
   });
 
   it("puts the usage CLI's own header first, a lane's ledger estimate on its row, a torn lane file as a problem", () => {

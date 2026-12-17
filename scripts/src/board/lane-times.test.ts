@@ -247,16 +247,29 @@ describe('pnpm usage lane-times', () => {
     expect(lines.at(-1)).toMatch(/opening times not fetched: HTTP 502; run it again/);
   });
 
-  it('asks GitHub briefly once there is a list to add to', async () => {
+  it('asks GitHub briefly only to add to a list that covers the default since', async () => {
     transcript(working());
     const waits: (number | undefined)[] = [];
     const slow = async (_: string[], timeoutMs?: number) => {
       waits.push(timeoutMs);
       return JSON.stringify([pr()]);
     };
-    await main(['lane-times'], out, { gh: slow });
-    await main(['lane-times'], out, { gh: slow });
-    expect(waits).toEqual([undefined, 20_000]);
+    const ask = async () => {
+      waits.length = 0;
+      await main(['lane-times'], out, { gh: slow });
+      return [...waits];
+    };
+    expect(await ask()).toEqual([undefined]); // the first, whole list
+    expect(await ask()).toEqual([20_000]);
+    const list = JSON.parse(readFileSync(join(cache, 'prs.json'), 'utf8'));
+    const seed = (o: object) =>
+      writeFileSync(join(cache, 'prs.json'), JSON.stringify({ ...list, ...o }));
+    for (const whole of [{ since: '2026-11-10' }, { since: 'soon' }, { prs: [] }]) {
+      seed(whole);
+      expect(await ask()).toEqual([undefined]);
+    }
+    seed({ prs: list.prs.map((p: object) => ({ ...p, number: 5, createdAt: undefined })) });
+    expect(await ask()).toEqual([20_000, 20_000]); // the second fills in opening times
   });
 
   it('a failed scan writes nothing and exits 1', async () => {
