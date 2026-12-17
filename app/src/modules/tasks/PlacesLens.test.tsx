@@ -175,7 +175,7 @@ describe('Places lens', () => {
       expect(await running(api)).toEqual([essay.session.id]);
       const done = (await api.getTask(milk.task.id))!;
       expect(done.status).toBe('done');
-      expect(done.actualAccruedMin).toBeCloseTo(7, 0); // stopped before the finish, so they land on it
+      expect(Math.floor(done.actualAccruedMin)).toBe(7); // stopped before the finish, so they land on it
     });
 
     it('checking it off stops a timer this page never loaded', async () => {
@@ -187,7 +187,7 @@ describe('Places lens', () => {
       await user.click(await screen.findByRole('button', { name: 'Check off milk' }));
       expect(await screen.findByText('Checked off “milk”.')).toBeTruthy();
       expect(await running(api)).toEqual([essay.session.id]);
-      expect((await api.getTask(milk.task.id))!.actualAccruedMin).toBeCloseTo(7, 0);
+      expect(Math.floor((await api.getTask(milk.task.id))!.actualAccruedMin)).toBe(7);
     });
 
     it('a stop that fails says so and leaves the errand and its timer as they were', async () => {
