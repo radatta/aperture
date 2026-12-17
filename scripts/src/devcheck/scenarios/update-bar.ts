@@ -462,6 +462,7 @@ export const updateBar: Scenario = {
       async run(ctx) {
         await withOtherShell(ctx, async () => {
           await raiseBar(ctx);
+          await button(ctx, 'Morning').click(); // the night Home has no Add to today; a reload undoes this
           await button(ctx, 'Add to today').click();
           const dialog = ctx.page.getByRole('dialog', { name: 'Add to today' });
           await dialog.getByLabel('Find a task').waitFor({ timeout: 15_000 });
