@@ -22,6 +22,14 @@ import {
 } from './core';
 
 // The fields the scenario and cleanup read — the server's shapes are packages/shared/src/fuel/types.ts.
+export interface DevEntryIngredient {
+  id: string;
+  foodId: string | null;
+  name: string;
+  amount: number | null;
+  cal: number;
+  proteinG: number;
+}
 export interface DevFoodEntry {
   id: string;
   day: string;
@@ -32,6 +40,9 @@ export interface DevFoodEntry {
   proteinG: number;
   fatG: number;
   carbsG: number;
+  amount?: number | null;
+  allergens?: string[] | null;
+  ingredients?: DevEntryIngredient[] | null; // a dish's (docs/areas/fuel/recipes.md)
   loggedBy: string;
   deletedAt?: number | null;
 }
@@ -119,6 +130,10 @@ export interface DevFood {
   brand: string | null;
   isUsual: boolean;
   allergens: string[] | null;
+  cal?: number; // a dish's, for one serving
+  servingSize?: number | null;
+  servingUnit?: string | null;
+  components?: { foodId: string; amount: number; unit: string; name?: string }[] | null;
 }
 export interface DevTargets {
   id: string;

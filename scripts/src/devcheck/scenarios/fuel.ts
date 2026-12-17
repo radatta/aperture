@@ -241,7 +241,11 @@ export const fuel: Scenario = {
           expect(d.includes('get_nutrition_profile'), `${name} names get_nutrition_profile`, d);
         }
         const log = tools.find((t) => t.name === 'log_food')!.description ?? '';
-        expect(log.includes('one item per ingredient'), 'log_food splits homemade food', log);
+        expect(
+          log.includes('is one item with a name and ingredients'),
+          'log_food keeps homemade food together',
+          log,
+        );
         const save = tools.find((t) => t.name === 'upsert_food')!.description ?? '';
         expect(save.includes('as a combo'), 'upsert_food saves a dish as a combo', save);
         for (const t of tools.filter((x) =>

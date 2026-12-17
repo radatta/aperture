@@ -13,6 +13,7 @@ import {
   fuelTargetsId,
   type DevBodyDay,
   type DevBodySummary,
+  type DevEntryIngredient,
   type DevFood,
   type DevFuelWarning,
   type DevWeighIn,
@@ -32,7 +33,16 @@ export interface DevMcpFuelDay {
   status: string;
   partial: boolean;
   partialSetBy: 'auto' | 'user';
-  entries: { id: string; name: string; amountText: string; fractionEaten: number; cal: number }[];
+  entries: {
+    id: string;
+    name: string;
+    amountText: string;
+    fractionEaten: number;
+    cal: number;
+    proteinG: number;
+    ingredientCount?: number; // a dish's
+    ingredients?: DevEntryIngredient[]; // only when asked for, or the entry a write touched
+  }[];
   note: string;
   steps: number | null;
   body?: Omit<DevBodyDay, 'weighIn'> & { weighIn: DevWeighInLb | null }; // absent from an older Lambda

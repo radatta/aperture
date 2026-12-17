@@ -10,6 +10,7 @@ import {
 import { AGENT_TOKEN_HEADER, assertDevOrigin, targetOrigin } from '../config';
 import { DevcheckError } from '../errors';
 import type { Ledger } from '../ledger';
+import type { DevMcpFuelDay } from './fuel';
 
 // What live_sitting answers (lambdas/src/mcp/leetcodeTools.ts) — the fields the scenario reads.
 export interface DevJudged {
@@ -206,7 +207,7 @@ export interface DevDayView {
   fuel: {
     day: string;
     totals: { cal: number; proteinG: number };
-    entries: { id: string }[];
+    entries: DevMcpFuelDay['entries'];
     body?: { weighIn: { lb: number } | null; checkin: object | null; activities: { id: string }[] };
   };
   today: string;
