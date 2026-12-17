@@ -697,10 +697,11 @@
   async function signedOutNoReset() {
     const { text } = pageData();
     const signedOut = !!text && wire.pageSignedOut(text);
-    const button = !sel.editorReset || !!q(sel.editorReset);
-    debug.log('page.signedOut', { signedOut, button });
-    if (!signedOut || button) return false;
-    return !(await waitFor(() => q(sel.editorReset), 1500)); // the toolbar may still be rendering
+    const atOnce = !sel.editorReset || !!q(sel.editorReset);
+    // The toolbar may still be rendering. Only a signed-out page waits for it here.
+    const late = signedOut && !atOnce && !!(await waitFor(() => q(sel.editorReset), 1500));
+    debug.log('page.signedOut', { signedOut, button: atOnce || late, late });
+    return signedOut && !atOnce && !late;
   }
   // The Start is for the problem it was clicked on: a nav away mid-send stops it acting on this page, and a
   // sitting Aperture opened meanwhile is still bound to its own problem, so going back resumes it.

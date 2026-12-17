@@ -2,7 +2,7 @@
 // lands. Keyboard focus must stay on that card, not drop to the page.
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createStubClient } from '../../data/stubClient';
 import { Card } from '../../components/Card';
@@ -68,6 +68,28 @@ describe('Retry in a Settings card keeps keyboard focus on the card', () => {
     await user.keyboard('{Enter}');
     await waitFor(() => expect(screen.queryByText('Couldn’t load places.')).toBeNull());
     expect(document.activeElement).toBe(content('places'));
+  });
+
+  it('one card of a list: focus stays on that card, not on the list', async () => {
+    const user = userEvent.setup();
+    const api = stub();
+    await api.upsertPlace({ name: 'Corner shop' });
+    const places = await api.listPlaces();
+    expect(places.length).toBeGreaterThan(1);
+    const last = places.at(-1)!;
+    const read = vi.spyOn(api, 'listPlaceTasks').mockImplementation(failed);
+    renderWithProviders(<PlacesSection />, { api });
+    const test = await screen.findByRole('button', { name: `Test ${last.name}` });
+    await user.click(test);
+    await screen.findByText('Couldn’t read this list.');
+    const retry = within(screen.getByText('Couldn’t read this list.').parentElement!);
+    read.mockRestore();
+    retry.getByRole('button', { name: 'Retry' }).focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.queryByText('Couldn’t read this list.')).toBeNull());
+    const held = document.activeElement as HTMLElement;
+    expect(held.contains(test)).toBe(true);
+    expect(within(held).getAllByRole('button', { name: /^Test / })).toHaveLength(1);
   });
 
   // The rest drive the error line by hand: what it sits in, and what the user does meanwhile.

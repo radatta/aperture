@@ -1,13 +1,14 @@
 // Small fixes a user meets in Settings: a keyboard Retry keeps its place on the card, and the reminder health
 // line tells a page that hasn't checked lately from a poller that stopped. Reads only: the harness answers or
-// fails getPushStatus itself, so nothing is written and the real poller's state doesn't matter. Order 379: after
+// fails getPushStatus and listPlaces itself, so nothing is written and the real poller's state doesn't matter. Order 379: after
 // task-search-mcp (377), before fuel (380); it leaves no state for them.
 import { noConsoleErrors, type Ctx, type Scenario } from '../scenario';
 
 const FAILED = 'Couldn’t load reminder status.';
+const STALE = 'Couldn’t refresh reminder status.';
+const NO_PLACES = 'Couldn’t load places.';
 const LIMIT_MS = 5 * 60_000; // the app's PUSH_STALE_MS
 const FOCUS_TEST = 'app/src/pages/Settings/retryFocus.test.tsx';
-const HEALTH_TEST = 'app/src/pages/Settings/NotificationsSection.test.tsx';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(what: string, ok: () => Promise<boolean>, timeoutMs = 15_000) {
@@ -31,18 +32,29 @@ const health = (ctx: Ctx) =>
   ctx.page.getByRole('group', { name: 'Reminder health', exact: true }).first();
 const line = async (ctx: Ctx) => ((await health(ctx).textContent()) ?? '').trim();
 
-// Settings › Notifications with a heartbeat this old in its one good read; every other field is the real one.
-async function openWithHeartbeat(ctx: Ctx, ageMs: number) {
+// getPushStatus answered with a heartbeat this old, `ahead` of the real time for a page whose clock was moved on.
+// Every other field is the real one.
+async function heartbeat(ctx: Ctx, ageMs: number, opts: { ahead?: number; delayMs?: number } = {}) {
   const real = await ctx.api.reads.getPushStatus();
-  const poller = { ...real.poller, lastRunAt: Date.now() - ageMs, lastError: null };
-  const i = await ctx.intercept('getPushStatus', {
-    status: 200,
-    body: { ...real, configured: true, poller },
-  });
+  const lastRunAt = Date.now() + (opts.ahead ?? 0) - ageMs;
+  const poller = { ...real.poller, lastRunAt, lastError: null };
+  const body = { ...real, configured: true, poller };
+  return ctx.intercept('getPushStatus', { status: 200, body, delayMs: opts.delayMs });
+}
+async function openHealth(ctx: Ctx) {
   await ctx.ui.openSettings('notifications');
   await health(ctx).waitFor({ timeout: 15_000 });
-  return i;
 }
+// The page as it is after that long in the background, without the wait: its own clock moved on (until the next
+// full load), and the event a browser sends as the page is shown again.
+const backAfter = (ctx: Ctx, ms: number) =>
+  ctx.page.evaluate(`(() => {
+    const now = Date.now;
+    Date.now = () => now() + ${ms};
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+  })()`);
+const AWAY_MS = 10 * 60_000;
+const OLD = /^Reminders were on at .* · not checked since/;
 
 export const smallFixes: Scenario = {
   id: 'small-fixes',
@@ -61,21 +73,22 @@ export const smallFixes: Scenario = {
       entry: 'ui',
       kind: 'edge',
       what: 'Moving to another field while the retry runs: focus stays in that field',
-      offDev: {
-        file: FOCUS_TEST,
-        test: 'never takes focus back from a field the user moved to while it retried',
-        why: 'same path as retry-focus (proven on dev): the same error line leaving, with focus already elsewhere',
-      },
     },
     {
       id: 'retry-no-card',
       entry: 'ui',
       kind: 'edge',
       what: 'An error line that isn’t in a card: focus goes to the section’s content',
+    },
+    {
+      id: 'retry-own-card',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'An error line in one of several places’ cards: focus stays on that place’s card, not the list',
       offDev: {
         file: FOCUS_TEST,
-        test: 'a list that isn’t in a card: focus goes to the section’s content',
-        why: 'same path as retry-focus (proven on dev): the same hand-back, with no card to go to',
+        test: 'one card of a list: focus stays on that card, not on the list',
+        why: 'same path as retry-focus (proven on dev): the same look-up of the nearest card, here one deeper; on dev it would need two places made and deleted',
       },
     },
     {
@@ -95,22 +108,12 @@ export const smallFixes: Scenario = {
       entry: 'ui',
       kind: 'edge',
       what: 'Back after 10 minutes in the background: it reads again at once and says “on”',
-      offDev: {
-        file: HEALTH_TEST,
-        test: 'back after 10 minutes in the background: never "paused", and it reads again at once',
-        why: 'same path as health-old-read (proven on dev): the same line on the same event, here old enough to read again; on dev it would add minutes to every full run',
-      },
     },
     {
       id: 'health-reads-fail',
       entry: 'ui',
       kind: 'edge',
-      what: 'Reads failing for 6 minutes: “Couldn’t refresh reminder status.”, never “paused”',
-      offDev: {
-        file: HEALTH_TEST,
-        test: 'reads failing for 6 minutes: says it couldn’t refresh, never "paused"',
-        why: 'same path as health-old-read (proven on dev): the same old read, with the failed-read line beside it; on dev it would add minutes to every full run',
-      },
+      what: 'A read that fails over an old one: “Couldn’t refresh reminder status.” beside the old line, never “paused”',
     },
   ],
   steps: [
@@ -142,25 +145,75 @@ export const smallFixes: Scenario = {
       },
     },
     {
-      id: 'old-read',
+      id: 'no-card',
       entry: 'ui',
-      proves: ['health-old-read'],
-      title: 'A read 10 seconds short of the limit, then the limit passes',
+      proves: ['retry-no-card'],
+      title: 'Places fails to load; its error line is in no card',
       async run(ctx) {
-        const asked = Date.now();
-        const i = await openWithHeartbeat(ctx, LIMIT_MS - 10_000);
+        const i = await ctx.intercept('listPlaces', { status: 400 });
+        await ctx.ui.openSettings('places');
+        await ctx.ui.expectText(NO_PLACES, 15_000);
+        await i.release();
+        await retry(ctx).press('Enter');
+        await ctx.page.getByText(NO_PLACES).first().waitFor({ state: 'hidden', timeout: 15_000 });
+        const there = await ctx.page.evaluate<boolean>(
+          `document.activeElement === document.getElementById('settings-panel-places').firstElementChild`,
+        );
+        if (!there)
+          throw new Error(`focus is on "${await focused(ctx)}", not the section’s content`);
+      },
+    },
+    {
+      id: 'back',
+      entry: 'ui',
+      proves: ['health-old-read', 'health-back'],
+      title: 'Back after 10 minutes: the old read’s words, then a new read at once',
+      async run(ctx) {
+        let i = await heartbeat(ctx, 60_000);
+        await openHealth(ctx);
         const first = await line(ctx);
         if (!first.startsWith('Reminders on · checked')) throw new Error(`fresh read: "${first}"`);
-        await wait(Math.max(0, asked + 11_000 - Date.now()));
-        // The app re-reads its clock each minute, or as the page comes back: this is the second, without the wait.
-        await ctx.page.evaluate(
-          `document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))`,
-        );
-        await until('the line to age', async () => (await line(ctx)) !== first, 5_000);
+        await i.release();
+        i = await heartbeat(ctx, 0, { ahead: AWAY_MS, delayMs: 2_000 });
+        await backAfter(ctx, AWAY_MS);
+        await until('the line to age', async () => (await line(ctx)) !== first, 1_500);
         const old = await line(ctx);
-        if (!/^Reminders were on at .* · not checked since/.test(old))
-          throw new Error(`old read: "${old}"`);
+        if (!OLD.test(old)) throw new Error(`old read: "${old}"`);
+        await until('a read as the page comes back', async () => i.hits() > 0, 1_500);
+        await until('the new read', async () => (await line(ctx)) !== old, 10_000);
+        const now = await line(ctx);
+        if (!now.startsWith('Reminders on · checked just now')) throw new Error(`back: "${now}"`);
+        await i.release();
+      },
+    },
+    {
+      id: 'reads-fail',
+      entry: 'ui',
+      proves: ['health-reads-fail', 'retry-moved-on'],
+      title: 'Back after 10 minutes and the read fails; Retry, then on to another field',
+      async run(ctx) {
+        let i = await heartbeat(ctx, 60_000);
+        await openHealth(ctx);
+        await i.release();
+        i = await ctx.intercept('getPushStatus', { status: 400 });
+        await backAfter(ctx, AWAY_MS);
+        await ctx.ui.expectText(STALE, 15_000);
+        const old = await line(ctx);
+        if (!OLD.test(old)) throw new Error(`a failed read: "${old}"`);
         await ctx.shot('health-old-read');
+        await i.release();
+        // Held, so the error line is still there as focus leaves it.
+        i = await heartbeat(ctx, 0, { ahead: AWAY_MS, delayMs: 1_500 });
+        await retry(ctx).press('Enter');
+        const field = ctx.page.getByRole('checkbox', { name: /^Timed deadlines/ }).first();
+        await field.press('Shift'); // takes focus, changes nothing
+        if (!(await ctx.page.getByText(STALE).first().isVisible()))
+          throw new Error('the error line left before focus moved on');
+        await ctx.page.getByText(STALE).first().waitFor({ state: 'hidden', timeout: 15_000 });
+        const there = await ctx.page.evaluate<boolean>(
+          `document.activeElement.matches('input[type=checkbox]')`,
+        );
+        if (!there) throw new Error(`focus was taken back to "${await focused(ctx)}"`);
         await i.release();
       },
     },
@@ -170,7 +223,8 @@ export const smallFixes: Scenario = {
       proves: ['health-stopped'],
       title: 'A read that finds the last run 6 minutes old',
       async run(ctx) {
-        const i = await openWithHeartbeat(ctx, LIMIT_MS + 60_000);
+        const i = await heartbeat(ctx, LIMIT_MS + 60_000);
+        await openHealth(ctx);
         const got = await line(ctx);
         if (!got.startsWith('Reminders paused since ')) throw new Error(`stopped: "${got}"`);
         await ctx.shot('health-stopped');

@@ -292,7 +292,7 @@ export const lcExtension: Scenario = {
       kind: 'edge',
       what: 'LeetCode in Safari, really signed out: the page still says so, and Start names it',
       needsYou:
-        'only your signed-out Safari shows what LeetCode renders there: next time you’re signed out, turn Debug mode on, press Start on a problem, read the overlay, and save the debug log (its page.signedOut entry)',
+        'only your Safari shows what LeetCode renders there. With Debug mode on: one ordinary Start while signed in (the log’s page.signedOut must say signedOut: false), then, next time you’re signed out, Start on a problem, read the overlay, and save the debug log',
     },
     {
       id: 'ext-retry-dialog',
@@ -1388,7 +1388,7 @@ export const lcExtension: Scenario = {
       id: 'ext-version-safari',
       entry: 'extension',
       kind: 'nominal',
-      what: 'In Safari: Options shows 2.2.1 after the rebuild, and Settings → LeetCode reads it up to date after one real Start',
+      what: 'In Safari: Options shows the manifest’s version after the rebuild, and Settings → LeetCode reads it up to date after one real Start',
       needsYou: 'the rebuilt Safari extension is the maintainer’s — the post-merge Safari pass',
     },
     {

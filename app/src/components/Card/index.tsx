@@ -9,6 +9,7 @@ export interface CardProps extends HTMLAttributes<HTMLDivElement> {
 export function Card({ raised = false, className, children, ...rest }: CardProps) {
   return (
     <div
+      data-card // how a Settings section finds the card a Retry was in (SettingsSection)
       className={cx(
         'rounded-2xl border border-line p-4',
         raised ? 'bg-panel-2' : 'bg-panel',

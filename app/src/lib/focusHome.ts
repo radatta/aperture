@@ -6,6 +6,7 @@ export type FocusHome = (leaving: HTMLElement) => void;
 export const FocusHomeContext = createContext<FocusHome | null>(null);
 
 // Focus a container that isn't a control, for as long as the focus stays: the next Tab goes to its first control.
+// No scroll (so not `revealFocus`): the container is where the user just pressed Retry.
 export function holdFocus(el: HTMLElement): void {
   el.tabIndex = -1;
   el.focus({ preventScroll: true });
