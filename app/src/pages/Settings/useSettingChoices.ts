@@ -1,11 +1,14 @@
 import { useRef, useState } from 'react';
 import {
-  NUDGE_SETTING_KEYS,
+  FUEL_TIME_KEY,
+  fuelTimesOf,
   nudgeSettingsError,
   nudgeSettingsOf,
   REMINDER_SETTINGS_DEFAULTS,
 } from '@aperture/shared';
 import type {
+  FuelNudgeKind,
+  FuelTimeKey,
   NudgeSettingKey,
   NudgeSettings,
   ReminderSettingKey,
@@ -13,18 +16,26 @@ import type {
 } from '@aperture/shared';
 import { useSettings, useUpdateSettings } from '../../data/hooks/useSettings';
 
-type Choices = Pick<Settings, ReminderSettingKey> & NudgeSettings;
+type Choices = Pick<Settings, ReminderSettingKey | FuelTimeKey> & NudgeSettings;
 type ChoiceKey = keyof Choices;
 
 const TOGGLE_KEYS = Object.keys(REMINDER_SETTINGS_DEFAULTS) as ReminderSettingKey[];
 const HOUR_KEYS: readonly ChoiceKey[] = ['nudgeStartHour', 'nudgeEndHour'];
-const isToggle = (k: ChoiceKey) => !(NUDGE_SETTING_KEYS as ChoiceKey[]).includes(k);
+const isToggle = (k: ChoiceKey) => (TOGGLE_KEYS as ChoiceKey[]).includes(k);
+
+const fuelTimeChoices = (s: Settings) => {
+  const times = fuelTimesOf(s);
+  return Object.fromEntries(
+    (Object.keys(times) as FuelNudgeKind[]).map((k) => [FUEL_TIME_KEY[k], times[k]]),
+  ) as Pick<Settings, FuelTimeKey>;
+};
 
 // A row from before the toggles reads undefined: on (reminderEnabled).
 const choicesOf = (s: Settings) =>
   ({
     ...Object.fromEntries(TOGGLE_KEYS.map((k) => [k, s[k] !== false])),
     ...nudgeSettingsOf(s),
+    ...fuelTimeChoices(s),
   }) as Choices;
 const without = <T extends object>(o: T, keys: readonly (keyof T)[]): T => {
   const out = { ...o };
@@ -110,7 +121,7 @@ export function useSettingChoices(settings: Settings) {
     shown,
     choose,
     toggleError: (key: ReminderSettingKey) => refusal(key) && 'Couldn’t save that — try again.',
-    paceError: (key: NudgeSettingKey) => pickError(refusal(key)),
+    paceError: (key: NudgeSettingKey | FuelTimeKey) => pickError(refusal(key)),
     hoursError: invalid
       ? `${invalid} — not saved.`
       : pickError(refusal('nudgeStartHour') ?? refusal('nudgeEndHour')),

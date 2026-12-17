@@ -48,6 +48,7 @@ export const qk = {
   fuel: () => ['fuel'] as const,
   fuelDay: (day: string, stats: boolean) => ['fuel', 'day', day, stats] as const,
   fuelUsuals: () => ['fuel', 'usuals'] as const,
+  fuelNeedsAllergens: () => ['fuel', 'needsAllergens'] as const,
   fuelFoods: (query: string) => ['fuel', 'foods', query] as const,
   fuelTargets: () => ['fuel', 'targets'] as const,
   fuelProfile: () => ['fuel', 'profile'] as const,

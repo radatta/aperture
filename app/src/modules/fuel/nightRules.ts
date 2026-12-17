@@ -1,11 +1,13 @@
 import { FUEL_PARTIAL_BELOW_CAL, RITUAL_TIMES, beforeDayStart } from '@aperture/shared';
 import type { FuelStatus } from '@aperture/shared';
 
-// The day's status in words, once: the night card's pill, the Fuel page's label, later the day list.
+// The day's status in words, once: the night card's pill, the Fuel page's label, later the day list. Below minimum is for a
+// finished day only, so Home's card, always today's, never shows it.
 export const STATUS_LABEL: Record<FuelStatus, string> = {
   hit: 'On target',
   close: 'Close',
   under: 'Under',
+  below: 'Below minimum',
   partial: 'Partial day',
 };
 

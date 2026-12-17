@@ -137,7 +137,7 @@ describe('Settings › Notifications: the Nudges card', () => {
     return calls;
   }
 
-  it('the Nudges card: the two day nudges, the hours, then the four nudges they bound, with their labels, the two pace choices, defaults shown', async () => {
+  it('the Nudges card: the two day nudges, the hours, then the five nudges they bound, with their labels, the two pace choices, defaults shown', async () => {
     const api = stub();
     const user = userEvent.setup();
     renderWithProviders(<NotificationsSection />, { api });
@@ -150,8 +150,12 @@ describe('Settings › Notifications: the Nudges card', () => {
       'Close the day at 9:30pm',
       'Nudge hours from',
       'until',
-      'Log food at 7pm',
-      'Protein at 8:30pm',
+      'Weigh in',
+      'Time',
+      'Log food',
+      'Time',
+      'Food left',
+      'Time',
       'Log after a quiet stretch',
       'Log gap',
       'Flux toward a daily target',
@@ -163,6 +167,14 @@ describe('Settings › Notifications: the Nudges card', () => {
     expect((await pick(UNTIL)).selectedOptions[0]!.textContent).toBe('9pm');
     expect((await pick(GAP)).value).toBe('3');
     expect((await pick(TARGET)).value).toBe('2');
+    for (const [name, shown] of [
+      ['Weigh in', '8am'],
+      ['Log food', '7pm'],
+      ['Food left', '8:30pm'],
+    ] as const)
+      expect((await pick(new RegExp(`^${name} time$`))).selectedOptions[0]!.textContent).toBe(
+        shown,
+      );
     expect(screen.getByText(/never more than 6 of each a day.* up to 45 min/)).toBeTruthy();
     expect(screen.queryByText(OUTSIDE)).toBeNull();
     expect(screen.queryByText(/Your day starts at/)).toBeNull();
@@ -418,8 +430,8 @@ describe('Settings › Notifications: the Nudges card', () => {
     await api.updateSettings({ nudgeEndHour: 19 });
     const user = userEvent.setup();
     renderWithProviders(<NotificationsSection />, { api });
-    const food = await toggle(/^Log food at 7pm$/);
-    const protein = await toggle(/^Protein at 8:30pm$/);
+    const food = await toggle(/^Log food$/);
+    const protein = await toggle(/^Food left$/);
     expect(described(food)).toContain(OUTSIDE); // 7pm is the hours' end: not inside them
     expect(described(protein)).toContain(OUTSIDE);
     expect(described(await toggle(/^Log after a quiet stretch$/))).not.toContain(OUTSIDE);
@@ -435,6 +447,42 @@ describe('Settings › Notifications: the Nudges card', () => {
     await waitFor(() => expect(screen.queryByText(OUTSIDE)).toBeNull());
   });
 
+  it('a Fuel time: half hours to pick, saved, its look-back in the hint, and a note once it is outside the hours', async () => {
+    const api = stub();
+    const user = userEvent.setup();
+    renderWithProviders(<NotificationsSection />, { api });
+    const time = await pick(/^Log food time$/);
+    const food = await toggle(/^Log food$/);
+    expect(time.options).toHaveLength(48);
+    expect(described(food)).toBe('When nothing is logged since 2pm.');
+    await user.selectOptions(time, '18:30');
+    await waitFor(async () => expect((await api.getSettings()).nudgeFuelLogTime).toBe('18:30'));
+    expect(described(food)).toBe('When nothing is logged since 1:30pm.');
+    await user.selectOptions(time, '22:00');
+    expect(described(food)).toContain(OUTSIDE);
+    await waitFor(async () =>
+      expect(await api.getSettings()).toMatchObject({
+        nudgeFuelLogTime: '22:00',
+        nudgeFuelProteinTime: '20:30',
+        nudgeFuelLog: true,
+      }),
+    );
+  });
+
+  it('a Fuel time off the half hour is shown as it is; a refused one stays on screen with why', async () => {
+    const api = stub();
+    await api.updateSettings({ nudgeFuelWeighInTime: '07:10' });
+    const user = userEvent.setup();
+    renderWithProviders(<NotificationsSection />, { api });
+    const time = await pick(/^Weigh in time$/);
+    expect(time.selectedOptions[0]!.textContent).toBe('7:10am');
+    vi.spyOn(api, 'updateSettings').mockRejectedValueOnce(new Error('updateSettings failed (503)'));
+    await user.selectOptions(time, '09:00');
+    expect((await screen.findByRole('alert')).textContent).toContain('updateSettings failed (503)');
+    expect(time.value).toBe('09:00');
+    expect((await api.getSettings()).nudgeFuelWeighInTime).toBe('07:10');
+  });
+
   it('a start before the day start says when nudges really begin', async () => {
     const api = stub();
     await api.updateSettings({ dayStartHour: 4, nudgeStartHour: 2 });
@@ -444,7 +492,7 @@ describe('Settings › Notifications: the Nudges card', () => {
     await user.selectOptions(await pick(UNTIL), '4');
     expect(
       await screen.findByText(
-        'Your day starts at 4am, after these hours end, so none of the four will go.',
+        'Your day starts at 4am, after these hours end, so none of the five will go.',
       ),
     ).toBeTruthy();
     await user.selectOptions(await pick(UNTIL), '21');

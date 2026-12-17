@@ -2233,6 +2233,36 @@ export function runApiContract(
       });
     });
 
+    it('the Fuel nudge times: 19:00, 20:30 and 08:00 until set; only a 24-hour clock time, and a refusal writes nothing', async () => {
+      const was = {
+        nudgeFuelWeighIn: true,
+        nudgeFuelLogTime: '19:00',
+        nudgeFuelProteinTime: '20:30',
+        nudgeFuelWeighInTime: '08:00',
+      };
+      expect(await api.getSettings()).toMatchObject(was);
+      for (const [bad, why] of [
+        ['25:00', 'Log food time must be a 24-hour clock time like 19:00'],
+        ['7pm', 'Log food time must be a 24-hour clock time like 19:00'],
+        [19, 'must be'], // the wire check refuses these first, in its own words
+        [null, 'must be'],
+      ] as const)
+        await expect(
+          api.updateSettings({
+            nudgeFuelLogTime: bad,
+            dayStartHour: 6,
+          } as unknown as SettingsPatch),
+        ).rejects.toThrow(why);
+      expect(await api.getSettings()).toMatchObject(was);
+      expect((await api.getSettings()).dayStartHour).not.toBe(6);
+      await api.updateSettings({ nudgeFuelLogTime: '18:15', nudgeFuelWeighIn: false });
+      expect(await api.getSettings()).toMatchObject({
+        ...was,
+        nudgeFuelLogTime: '18:15',
+        nudgeFuelWeighIn: false,
+      });
+    });
+
     it('updateStory and updateSettings refuse a key outside their patch type, writing nothing', async () => {
       const story = await api.createStory({ title: 'mine' });
       const before = await api.listStories();

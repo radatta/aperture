@@ -209,6 +209,16 @@ describe('DynamoFuelStore — body rows beside the food rows', () => {
     expect(f[0]).not.toHaveProperty('PK');
     const qs = doc.queries.slice(before);
     expect(qs.map((x) => x.prefix)).toEqual([sk.fuelDaysPrefix(), sk.fluxAllPrefix()]);
+    expect(qs[1]!.consistent).toBeFalsy();
+    // The habit nudges read it strongly, tombstones included: a deleted set still moves their due time.
+    const strong = await s.fluxSets(days[1]!, days[2]!, true);
+    expect(strong).toEqual(f);
+    expect(doc.queries.at(-1)).toEqual({
+      prefix: 'flux#',
+      from: `flux#${days[1]}#`,
+      to: `flux#${days[2]}#\uffff`,
+      consistent: true,
+    });
     expect((await s.fluxSets(days[3]!, days[3]!)).map((x) => x.id)).toEqual(['F3']);
     expect(await s.fluxSets('2026-02-01', '2026-02-09')).toEqual([]);
   });

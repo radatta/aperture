@@ -275,6 +275,12 @@ export const fuelBody: Scenario = {
       what: 'log_weight takes lb or kg, never both, neither or an lb out of range, and answers the latest, the trend and the rate in lb; list_weights agrees; the API has the same weights in kg; a null clears the day',
     },
     {
+      id: 'mcp-weight-keeps',
+      entry: 'mcp',
+      kind: 'edge',
+      what: 'A second log_weight keeps the context, note and time it leaves out; an empty note clears the note alone, a null time the time; a cleared day’s next weigh-in starts empty',
+    },
+    {
       id: 'mcp-activity',
       entry: 'mcp',
       kind: 'edge',
@@ -326,6 +332,12 @@ export const fuelBody: Scenario = {
       entry: 'ui',
       kind: 'nominal',
       what: 'A weight typed in lb for today reads back the same after a reload, in the API as kg and over MCP as lb, and the chart counts one more; a bad weight, one out of range and a refused save (the server’s 400, injected) keep the text with an inline error and write nothing; Yesterday writes yesterday and leaves today; Clear takes it out',
+    },
+    {
+      id: 'ui-body-weigh-keeps',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'A weigh-in logged over MCP with a context and a note, its number changed on the Body page: over MCP the new number, the context and note still there',
     },
     {
       id: 'ui-body-activity',
@@ -595,6 +607,44 @@ export const fuelBody: Scenario = {
           'latest steps back',
           cleared.weights,
         );
+      },
+    },
+    {
+      id: 'mcp-weight-keeps',
+      title: 'What a second log_weight leaves out stays; empty clears; a cleared day starts empty',
+      entry: 'mcp',
+      proves: ['mcp-weight-keeps'],
+      async run(ctx) {
+        await days(ctx);
+        const measuredAt = Date.parse(`${made.weighDay}T15:00:00Z`);
+        const note = `devcheck ${ctx.nonce}`;
+        const said = { context: 'devcheck morning', note, measuredAt };
+        const blank = { context: '', note: '', measuredAt: null };
+        for (const [what, args, want] of [
+          ['a first weigh-in', { lb: 160.4, ...said }, { lb: 160.4, ...said }],
+          ['a new number alone', { lb: 161.9 }, { lb: 161.9, ...said }],
+          ['an empty note', { lb: 161.9, note: '' }, { lb: 161.9, ...said, note: '' }],
+          [
+            'a null time',
+            { lb: 161.9, measuredAt: null },
+            { lb: 161.9, ...blank, context: said.context },
+          ],
+          ['the day cleared', { lb: null }, null],
+          ['a new one after it', { lb: 158.6 }, { lb: 158.6, ...blank }],
+        ] as const) {
+          const w = (await ctx.mcp.writes.logWeight(made.weighDay, args)).day.body?.weighIn;
+          const got = w && {
+            lb: w.lb,
+            context: w.context,
+            note: w.note,
+            measuredAt: w.measuredAt ?? null,
+          };
+          const same = want
+            ? !!got && Object.entries(want).every(([k, v]) => got[k as keyof typeof got] === v)
+            : !got;
+          expect(same, `${what}: what the day holds`, { got, want });
+        }
+        await ctx.mcp.writes.logWeight(made.weighDay, { lb: null });
       },
     },
     {
@@ -1156,6 +1206,40 @@ export const fuelBody: Scenario = {
         } finally {
           await ctx.api.writes.clearFuelBody(rec);
           await ctx.api.writes.clearFuelBody(recY);
+        }
+      },
+    },
+    {
+      id: 'ui-body-weigh-keeps',
+      title: 'A number changed on the Body page keeps the context and note logged over MCP',
+      entry: 'ui',
+      proves: ['ui-body-weigh-keeps'],
+      async run(ctx) {
+        await days(ctx);
+        const rec = ctx.api.writes.recordFuelBody(made.today); // before the click: cleanup empties the day
+        const said = { context: 'devcheck morning', note: `devcheck ${ctx.nonce}` };
+        try {
+          await ctx.mcp.writes.logWeight(made.today, { lb: 160.4, ...said });
+          await settled(ctx, made.today, (b) => b.weighIn?.kg === 72.76);
+          await ctx.ui.goto('/fuel/body');
+          const weight = card(ctx, 'Weight');
+          await weight.getByText('Today · 160.4 lb').waitFor({ timeout: 15_000 });
+          await weight.getByLabel('lb', { exact: true }).fill('161.9');
+          await weight.getByRole('button', { name: 'Save', exact: true }).click();
+          await weight.getByText('Saved 161.9 lb for today.').waitFor({ timeout: 15_000 });
+          const w = (
+            await poll(
+              () => ctx.mcp.reads.getFuelDay({ day: made.today }),
+              (d) => d.body?.weighIn?.lb === 161.9,
+            )
+          ).body?.weighIn;
+          expect(
+            w?.lb === 161.9 && w.context === said.context && w.note === said.note,
+            'the new number, with the context and note it had',
+            w,
+          );
+        } finally {
+          await ctx.api.writes.clearFuelBody(rec);
         }
       },
     },

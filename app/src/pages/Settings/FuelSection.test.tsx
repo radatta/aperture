@@ -140,6 +140,39 @@ describe('Settings › Fuel: targets', () => {
     expect((await api.getNutritionTargets()).live?.fluxDaysPerWeek).toBe(3);
   });
 
+  it('a calorie minimum: refused above the target with the number kept, saved on its line, 0 turns it off', async () => {
+    const api = stub();
+    await api.setNutritionTargets({
+      effectiveFrom: '2026-01-01',
+      cal: 2000,
+      proteinG: 120,
+      fatG: 60,
+      carbsG: 220,
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<FuelSection />, { api });
+    const line = await screen.findByText(/Today: 2,000 cal/);
+    expect(line.textContent).not.toMatch(/minimum/);
+    const field = screen.getByLabelText<HTMLInputElement>('Minimum cal');
+    const save = async (v: string) => {
+      await user.clear(field);
+      await user.type(field, v);
+      await user.click(screen.getByRole('button', { name: 'Save targets' }));
+    };
+    await save('1500.5');
+    expect(alerts()).toMatch(/Minimum cal must be a whole number/);
+    await save('2100');
+    await waitFor(() =>
+      expect(alerts()).toMatch(/The minimum \(2,100\) is above the calorie target \(2,000\)/),
+    );
+    expect(field.value).toBe('2100');
+    await save('1500');
+    await screen.findByText(/Today: .*220 g carbs.*minimum 1,500 cal/);
+    expect((await api.getNutritionTargets()).live?.calFloor).toBe(1500);
+    await save('0');
+    await waitFor(() => expect(screen.getByText(/Today:/).textContent).not.toMatch(/minimum/));
+  });
+
   it('removes a version after a confirm', async () => {
     const api = stub();
     await api.setNutritionTargets({
@@ -237,6 +270,10 @@ describe('Settings › Fuel: import', () => {
     await user.click(screen.getByRole('button', { name: 'Import' }));
     const done = await screen.findByRole('region', { name: 'Import result' });
     expect(done.textContent).toMatch(/Foods: 2 new/);
+    expect(done.textContent).toMatch(/1 row skipped/);
+    expect(document.activeElement).toBe(done);
+    expect(await closedHeader(user)).toBe('FuelNo targets');
+    await user.click(screen.getByRole('button', { name: /^Fuel/ }));
     expect(await api.searchFoods({ query: 'Sample' })).toHaveLength(2);
 
     await user.click(screen.getByRole('button', { name: 'Check' }));
@@ -245,6 +282,28 @@ describe('Settings › Fuel: import', () => {
         /Foods: 0 new, 0 updated, 2 unchanged/,
       ),
     );
+  });
+
+  it('an import that ends while another field is typed in leaves the focus there', async () => {
+    const api = stub();
+    const user = userEvent.setup();
+    renderWithProviders(<FuelSection />, { api });
+    await user.click(await screen.findByLabelText('Or paste it'));
+    await user.paste(fuelLibraryFixtureMd());
+    await user.click(screen.getByRole('button', { name: 'Check' }));
+    const go = await screen.findByRole('button', { name: 'Import' });
+    const real = api.importFuel.bind(api);
+    let land = () => {};
+    vi.spyOn(api, 'importFuel').mockImplementation(async (c) => {
+      await new Promise<void>((r) => (land = r));
+      return real(c);
+    });
+    await user.click(go);
+    const notes = screen.getByLabelText('Diet notes');
+    await user.click(notes);
+    land();
+    await screen.findByRole('region', { name: 'Import result' });
+    expect(document.activeElement).toBe(notes);
   });
 
   it('a checked food on the allergen list warns in the check and the closed header', async () => {
@@ -260,6 +319,25 @@ describe('Settings › Fuel: import', () => {
     within(check).getByText(/allergens not published/);
     // Those two, the serving-unit note and the skipped rows: each gold line has its own flag.
     expect(await closedHeader(user)).toBe('FuelCheck the import +3');
+  });
+
+  it('an allergen save that fails flags the closed header', async () => {
+    const api = stub();
+    await api.upsertFood({
+      name: 'Sample dip',
+      basis: 'per_serving',
+      cal: 100,
+      proteinG: 1,
+      fatG: 1,
+      carbsG: 1,
+      allergens: null,
+    });
+    vi.spyOn(api, 'setFoodAllergens').mockRejectedValueOnce(new Error('Server said no'));
+    const user = userEvent.setup();
+    renderWithProviders(<FuelSection />, { api });
+    await user.click(await screen.findByRole('button', { name: 'None for Sample dip' }));
+    await screen.findByText('Server said no');
+    expect(await closedHeader(user)).toContain('Not saved');
   });
 
   it('a seed export imports days and entries in chunks', async () => {

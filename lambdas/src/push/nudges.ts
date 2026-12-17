@@ -16,8 +16,8 @@ import { habitDecide } from './habits';
 
 // The one source of every nudge but the two rituals (docs/areas/tasks/reminders.md → §2b; rituals.ts keeps
 // clock times of its own). It owns what the nudges share — never caught up, the toggles, one reading of the
-// settings, the day's hours, the dedup key, and that one family's failure costs only that family — and asks each
-// family what falls due: Fuel at its clock times from the day's food (fuelNudges.ts), Log and Flux a gap after the
+// settings, the day's hours, the dedup key, and that a failure costs only its own nudges — and asks each family
+// what falls due: Fuel at its clock times from the day's food (fuelNudges.ts), Log and Flux a gap after the
 // last one (habits.ts). Dedup, the guard, the send and its retries are the tick's own.
 
 export interface NudgeTick {
@@ -65,7 +65,8 @@ export const nudgeSource: CandidateSource = async (ctx) => {
   const windowOf = (d: string) => nudgeWindow(d, s, userDueEpoch, ctx.settings.dayStartHour ?? 4);
   const tick: NudgeTick = { s, day, win: windowOf(day), windowOf };
 
-  // One family's throw costs only its own nudges this tick, never the other's or the user's task reminders.
+  // A throw costs only its own this tick — one Fuel kind, or Log and Flux, which share a row — never the others or the
+  // user's task reminders.
   const decide = async <K extends FuelNudgeKind | HabitKind>(
     family: string,
     decider: NudgeDecider<K>,
@@ -80,7 +81,7 @@ export const nudgeSource: CandidateSource = async (ctx) => {
     }
   };
   const found = await Promise.all([
-    decide('fuel', fuelDecide, fuel),
+    ...fuel.map((kind) => decide('fuel', fuelDecide, [kind])),
     decide('habit', habitDecide, habits),
   ]);
   return found.flat().map(toCandidate);

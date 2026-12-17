@@ -92,6 +92,9 @@ import {
   slugify,
   REMINDER_SETTINGS_DEFAULTS,
   NUDGE_SETTINGS_DEFAULTS,
+  FUEL_TIME_DEFAULTS,
+  fuelTimeArms,
+  fuelTimeError,
   nudgePatchError,
   nudgeRearmKeys,
   emptyLiveFields,
@@ -730,6 +733,7 @@ export class BackendClient implements ApiClient {
       coachPlanMode: 'auto',
       ...REMINDER_SETTINGS_DEFAULTS,
       ...NUDGE_SETTINGS_DEFAULTS,
+      ...FUEL_TIME_DEFAULTS,
     };
     const row = await this.repo.getSettingsRow(opts);
     // Backfill defaults over an existing row: fields added later (the calendar set) read as their
@@ -3445,7 +3449,7 @@ export class BackendClient implements ApiClient {
     if (patch.coachPlanMode !== undefined && !COACH_PLAN_MODES.includes(patch.coachPlanMode))
       throw new Error(COACH_PLAN_MODE_ERROR);
     const current = await this.ensureSettings({ consistent: true });
-    const nudgeErr = nudgePatchError(current, patch);
+    const nudgeErr = nudgePatchError(current, patch) ?? fuelTimeError(patch);
     if (nudgeErr) throw new Error(nudgeErr);
     const now = this.now();
     // A kind switched back on pings from now on: nothing that fell due while it was off (reminders.md → §3).
@@ -3455,12 +3459,21 @@ export class BackendClient implements ApiClient {
         current[k as ReminderSettingKey] === false,
     );
     // So does a Log or Flux nudge whose hours, gap or target change: its gap counts from the change.
-    const armed = [...new Set([...switchedOn, ...nudgeRearmKeys(current, patch)])];
-    if (armed.length > 0) {
+    const rearm = nudgeRearmKeys(current, patch);
+    // And a Fuel nudge whose time moves, so it goes at most once that day.
+    const moved = fuelTimeArms(current, patch, now, userDueEpoch);
+    if (switchedOn.length || rearm.length || Object.keys(moved).length) {
       const arm = await this.repo.getPushArm();
+      // Only switching one on lowers its stamp: a second move, or wider hours, can't undo "not again today".
+      const stamps: Partial<Record<ReminderSettingKey, number>> = {};
+      const raise = (k: ReminderSettingKey, at: number) =>
+        (stamps[k] = Math.max(stamps[k] ?? arm?.[k] ?? 0, at));
+      for (const k of rearm) raise(k, now);
+      for (const [k, at] of Object.entries(moved)) raise(k as ReminderSettingKey, at);
+      for (const k of switchedOn) stamps[k as ReminderSettingKey] = now;
       await this.repo.putPushArm({
         ...arm,
-        ...Object.fromEntries(armed.map((k) => [k, now])),
+        ...stamps,
         updatedAt: Math.max(now, (arm?.updatedAt ?? 0) + 1),
       });
     }
@@ -3882,6 +3895,9 @@ export class BackendClient implements ApiClient {
   ): Promise<{ food: Food; created: boolean; warnings: FuelWarning[] }> {
     const { food, created, warnings } = await this.fuel.upsertFood(input);
     return { food, created, warnings };
+  }
+  setFoodAllergens(id: string, tags: string[], was: string[] | null) {
+    return this.fuel.setFoodAllergens(id, tags, was);
   }
   deleteFood(id: string): Promise<void> {
     return this.fuel.deleteFood(id);

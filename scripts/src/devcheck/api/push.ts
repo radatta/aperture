@@ -214,21 +214,21 @@ export function pushWrites(c: Core) {
     },
     // Queues a test on the test user's devices — all of them this harness's (the test user has no phone).
     sendTestPush: () => call<null>('sendTestPush', []),
-    // Only the reminder toggles and the habit nudges' numbers, recorded before the write (`reminder-toggles:<run>`) so cleanup
+    // Only the reminder toggles and the nudges' numbers and times, recorded before the write (`reminder-toggles:<run>`) so cleanup
     // switches them back on whatever happens; cleanup's own restore goes through here too.
     async setReminderSettings(patch: DevReminderSettings): Promise<void> {
       for (const k of Object.keys(patch))
         if (!REMINDER_SETTING_KEYS.has(k))
           throw new DevcheckError(
             'LEDGER_GUARD',
-            `refusing to write setting ${k} — reminder toggles and nudge numbers only`,
+            `refusing to write setting ${k} — reminder toggles, nudge numbers and nudge times only`,
           );
       recordToggles();
       await call<unknown>('updateSettings', [patch]);
     },
     // The ledger half alone, for a Settings toggle click: called before it. Writes nothing to dev.
     recordReminderToggles: (): void => recordToggles(),
-    // Cleanup's restore (this run's or a swept older one's): every toggle on and the numbers at their
+    // Cleanup's restore (this run's or a swept older one's): every toggle on, the numbers and times at their
     // defaults, recording nothing new — a sweep
     // must not open a `reminder-toggles:<this run>` it never flipped. Only while some run's flip is pending.
     async restoreReminderToggles(): Promise<void> {

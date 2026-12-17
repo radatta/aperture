@@ -49,6 +49,7 @@ export type ReminderSettingKey =
   | 'nudgeNight'
   | 'nudgeFuelLog'
   | 'nudgeFuelProtein'
+  | 'nudgeFuelWeighIn'
   | 'nudgeJournal'
   | 'nudgeFlux';
 export const REMINDER_SETTINGS_DEFAULTS: Pick<Settings, ReminderSettingKey> = {
@@ -59,18 +60,20 @@ export const REMINDER_SETTINGS_DEFAULTS: Pick<Settings, ReminderSettingKey> = {
   nudgeNight: true,
   nudgeFuelLog: true,
   nudgeFuelProtein: true,
+  nudgeFuelWeighIn: true,
   nudgeJournal: true,
   nudgeFlux: true,
 };
 
 // timed = a deadline with a clock time, dueDay = a day-only deadline, planned = on a day's plan,
 // test = Settings' Send test, ritualMorning / ritualNight = the day's two ritual nudges (RITUAL_TIMES),
-// fuelLog / fuelProtein = Fuel's two evening nudges (FUEL_NUDGE_TIMES, docs/areas/fuel).
+// fuelLog / fuelProtein / fuelWeighIn = Fuel's nudges (FUEL_NUDGE_TIMES, docs/areas/fuel); fuelProtein is the
+// evening one about all the food left, under the name it was first stored with.
 // habitJournal / habitFlux = the gap-based Log and Flux nudges (habitNudges.ts).
 export type ReminderKind =
   'timed' | 'dueDay' | 'planned' | 'test' | RitualKind | FuelNudgeKind | HabitKind;
 export type RitualKind = 'ritualMorning' | 'ritualNight';
-export type FuelNudgeKind = 'fuelLog' | 'fuelProtein';
+export type FuelNudgeKind = 'fuelLog' | 'fuelProtein' | 'fuelWeighIn';
 
 export const SETTING_OF_KIND: Record<Exclude<ReminderKind, 'test'>, ReminderSettingKey> = {
   timed: 'remindTimed',
@@ -80,6 +83,7 @@ export const SETTING_OF_KIND: Record<Exclude<ReminderKind, 'test'>, ReminderSett
   ritualNight: 'nudgeNight',
   fuelLog: 'nudgeFuelLog',
   fuelProtein: 'nudgeFuelProtein',
+  fuelWeighIn: 'nudgeFuelWeighIn',
   habitJournal: 'nudgeJournal',
   habitFlux: 'nudgeFlux',
 };
@@ -95,19 +99,40 @@ export const isRitual = (kind: ReminderKind): kind is RitualKind => kind in RITU
 export const isHabit = (kind: ReminderKind): kind is HabitKind =>
   (HABIT_KINDS as readonly string[]).includes(kind);
 
-// Fuel's nudges (user's zone): "nothing logged since 14:00" at 19:00, "protein short" at 20:30.
+// Fuel's nudges' default times (user's zone), each changeable in Settings: nothing logged lately, food left today,
+// no weigh-in for days. The stored keys of the times are FUEL_TIME_KEY's (fuel/nudgeTimes.ts reads them).
 export const FUEL_NUDGE_TIMES: Record<FuelNudgeKind, string> = {
   fuelLog: '19:00',
   fuelProtein: '20:30',
+  fuelWeighIn: '08:00',
+};
+export type FuelTimeKey = 'nudgeFuelLogTime' | 'nudgeFuelProteinTime' | 'nudgeFuelWeighInTime';
+export const FUEL_TIME_KEY: Record<FuelNudgeKind, FuelTimeKey> = {
+  fuelLog: 'nudgeFuelLogTime',
+  fuelProtein: 'nudgeFuelProteinTime',
+  fuelWeighIn: 'nudgeFuelWeighInTime',
+};
+export const FUEL_TIME_DEFAULTS: Pick<Settings, FuelTimeKey> = {
+  nudgeFuelLogTime: FUEL_NUDGE_TIMES.fuelLog,
+  nudgeFuelProteinTime: FUEL_NUDGE_TIMES.fuelProtein,
+  nudgeFuelWeighInTime: FUEL_NUDGE_TIMES.fuelWeighIn,
 };
 export const isFuelNudge = (kind: ReminderKind): kind is FuelNudgeKind => kind in FUEL_NUDGE_TIMES;
 // A nudge is about the day, not a task: never batched with reminders, never caught up as a miss, and its
-// tap opens its own page — Home for a ritual (its clock mode is the ritual's), /fuel for Fuel's, Log's
-// capture box or Flux for a habit nudge (HABIT_PATH).
+// tap opens its own page — Home for a ritual (its clock mode is the ritual's), /fuel for Fuel's food
+// nudges, the Body page for a weigh-in, Log's capture box or Flux for a habit nudge (HABIT_PATH).
 export const isNudge = (kind: ReminderKind): boolean =>
   isRitual(kind) || isFuelNudge(kind) || isHabit(kind);
 export const nudgePath = (kind: ReminderKind): string | null =>
-  isRitual(kind) ? '/' : isFuelNudge(kind) ? '/fuel' : isHabit(kind) ? HABIT_PATH[kind] : null;
+  isRitual(kind)
+    ? '/'
+    : kind === 'fuelWeighIn'
+      ? '/fuel/body'
+      : isFuelNudge(kind)
+        ? '/fuel'
+        : isHabit(kind)
+          ? HABIT_PATH[kind]
+          : null;
 // Rows written before the toggles existed read back undefined — on, like the defaults.
 export const reminderEnabled = (
   kind: ReminderKind,
@@ -224,6 +249,7 @@ const BODY_OF: Record<ReminderKind, (c: ReminderCandidate) => string> = {
   ritualNight: (c) => c.body ?? '',
   fuelLog: (c) => c.body ?? '',
   fuelProtein: (c) => c.body ?? '',
+  fuelWeighIn: (c) => c.body ?? '',
   habitJournal: (c) => c.body ?? '',
   habitFlux: (c) => c.body ?? '',
 };

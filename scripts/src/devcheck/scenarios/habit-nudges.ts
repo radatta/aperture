@@ -6,7 +6,7 @@
 // land on another scenario's harness device); this scenario turns them on for its own steps, and runs last but for
 // the fire chain. Every settings write goes through the ledgered `reminder-toggles:<run>`, so cleanup restores them
 // whatever happens.
-import type { DevReminderSettings } from '../api';
+import { FUEL_TIME_DEFAULTS, type DevReminderSettings, type FuelTimeKey } from '../api';
 import { noConsoleErrors, type Ctx, type Scenario } from '../scenario';
 
 // NUDGE_HOURS_ERROR, packages/shared/src/nudges.ts (scripts doesn't depend on shared).
@@ -15,7 +15,12 @@ const HOURS_ERROR = 'Nudge hours must start before they end';
 const FUEL_OUTSIDE = 'Outside your nudge hours, so it won’t go.';
 const TOGGLE_LOG = 'Log after a quiet stretch';
 const TOGGLE_FLUX = 'Flux toward a daily target';
-const TOGGLES_FUEL = ['Log food at 7pm', 'Protein at 8:30pm'];
+// Fuel's three, each with its own time select.
+const FUEL = [
+  { name: 'Weigh in', toggle: 'nudgeFuelWeighIn', time: 'nudgeFuelWeighInTime' },
+  { name: 'Log food', toggle: 'nudgeFuelLog', time: 'nudgeFuelLogTime' },
+  { name: 'Food left', toggle: 'nudgeFuelProtein', time: 'nudgeFuelProteinTime' },
+] as const;
 const PICKS = ['Nudge hours from', 'Nudge hours until', 'Log gap', 'Flux sessions a day'] as const;
 const toggle = (ctx: Ctx, name: string) => ctx.page.getByRole('checkbox', { name, exact: true });
 const pick = (ctx: Ctx, name: string) => ctx.page.getByRole('combobox', { name, exact: true });
@@ -41,7 +46,7 @@ async function until<T>(
 // Each select's computed font size, by its name: under 16 px, iOS Safari zooms on focus.
 const pickSizes = (ctx: Ctx) =>
   ctx.page.evaluate<Record<string, number>>(
-    `Object.fromEntries(${JSON.stringify(PICKS)}.map((name) => {
+    `Object.fromEntries(${JSON.stringify([...PICKS, ...FUEL.map((f) => `${f.name} time`)])}.map((name) => {
       const s = [...document.querySelectorAll('label select')].find(
         (x) => (x.getAttribute('aria-label') ?? x.closest('label').firstElementChild?.textContent) === name);
       return [name, s ? parseFloat(getComputedStyle(s).fontSize) : 0];
@@ -79,10 +84,28 @@ export const habitNudges: Scenario = {
       what: 'Hours that don’t start before they end: said inline, the choice kept on screen, nothing saved',
     },
     {
+      id: 'ui-fuel-first-open',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'The Weigh in, Log food and Food left toggles and their times (8am, 7pm, 8:30pm) as they first open, at 440 and 390; Weigh in off survives a reload and moves no other toggle or time',
+    },
+    {
+      id: 'ui-fuel-time',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'Log food moved to 6pm saves, survives a reload, and its line says since 1pm',
+    },
+    {
+      id: 'api-fuel-time',
+      entry: 'api',
+      kind: 'edge',
+      what: 'A Fuel nudge time of 25:00, 7pm or a number is refused, and the stored times stay',
+    },
+    {
       id: 'ui-fuel-outside',
       entry: 'ui',
       kind: 'edge',
-      what: 'Nudge hours ending at 7pm: “Log food at 7pm” and “Protein at 8:30pm” say they’re outside the hours and won’t go; switched off, or back inside, no note',
+      what: 'Nudge hours 9am until 7pm: Weigh in at 8am, Log food at 7pm and Food left at 8:30pm say they’re outside the hours and won’t go; until 10pm only Weigh in does; a time moved inside, or the nudge off, no note',
     },
     {
       id: 'api-invalid',
@@ -170,7 +193,7 @@ export const habitNudges: Scenario = {
       offDev: {
         file: 'lambdas/src/push/nudges.test.ts',
         test: 'a Fuel time outside the nudge hours is decided quiet once: no Fuel read, no send, and widening the hours later changes nothing',
-        why: 'it needs a run at 7pm or 8:30pm; the hours themselves are the ones the chain fires inside on dev',
+        why: 'it needs a run across a nudge’s own minute, twice; the hours themselves are the ones the chain fires inside on dev',
       },
     },
     {
@@ -262,6 +285,7 @@ export const habitNudges: Scenario = {
           'remindPlanned',
           'nudgeMorning',
           'nudgeNight',
+          'nudgeFuelWeighIn',
           'nudgeFuelLog',
           'nudgeFuelProtein',
         ] as const)
@@ -283,6 +307,127 @@ export const habitNudges: Scenario = {
           () => ctx.api.reads.getSettings(),
           (s) => s.nudgeJournal === true,
         );
+      },
+    },
+    {
+      id: 'fuel-first-open',
+      entry: 'ui',
+      proves: ['ui-fuel-first-open'],
+      title: 'Fuel’s three toggles and times untouched; Weigh in off survives a reload, alone',
+      async run(ctx) {
+        // Set here, not assumed: in a full run an earlier scenario leaves two of them off.
+        await ctx.api.writes.setReminderSettings({
+          nudgeFuelWeighIn: true,
+          nudgeFuelLog: true,
+          nudgeFuelProtein: true,
+          ...FUEL_TIME_DEFAULTS,
+        });
+        const before = await ctx.api.reads.getSettings();
+        await ctx.ui.openSettings('notifications');
+        for (const f of FUEL) {
+          await toggle(ctx, f.name).waitFor({ state: 'visible', timeout: 15_000 });
+          if (!(await toggle(ctx, f.name).isChecked())) throw new Error(`${f.name} reads off`);
+          const at = await pick(ctx, `${f.name} time`).inputValue();
+          if (at !== FUEL_TIME_DEFAULTS[f.time]) throw new Error(`${f.name} reads ${at}`);
+        }
+        await ctx.page
+          .getByText('When nothing is logged since 2pm.', { exact: true })
+          .waitFor({ timeout: 10_000 });
+        const shotAt = async (width: number, height: number) => {
+          await ctx.page.setViewportSize({ width, height });
+          const w = await ctx.page.evaluate<[number, number]>(
+            '[document.documentElement.scrollWidth, document.documentElement.clientWidth]',
+          );
+          if (w[0] > w[1]) throw new Error(`sideways scroll at ${width}: ${w.join('/')}`);
+          await ctx.shot(`fuel-first-open-${width}`);
+        };
+        try {
+          await shotAt(390, 844);
+        } finally {
+          await ctx.page.setViewportSize({ width: 440, height: 956 });
+        }
+        await shotAt(440, 956);
+        await toggle(ctx, 'Weigh in').click();
+        const off = await until(
+          'the weigh-in nudge off',
+          () => ctx.api.reads.getSettings(),
+          (s) => s.nudgeFuelWeighIn === false,
+        );
+        for (const [k, v] of Object.entries(before))
+          if (
+            /^(nudge|remind)/.test(k) &&
+            k !== 'nudgeFuelWeighIn' &&
+            (off as unknown as Record<string, unknown>)[k] !== v
+          )
+            throw new Error(`${k} moved with the weigh-in nudge`);
+        await ctx.ui.openSettings('notifications'); // a full load
+        await toggle(ctx, 'Weigh in').waitFor({ state: 'visible', timeout: 15_000 });
+        await until(
+          'the reload',
+          () => toggle(ctx, 'Weigh in').isChecked(),
+          (c) => !c,
+          10_000,
+        );
+        if (!(await toggle(ctx, 'Log food').isChecked()))
+          throw new Error('Log food went off with the weigh-in nudge');
+        await toggle(ctx, 'Weigh in').click();
+        await until(
+          'the weigh-in nudge back on',
+          () => ctx.api.reads.getSettings(),
+          (s) => s.nudgeFuelWeighIn === true,
+        );
+      },
+    },
+    {
+      id: 'fuel-time',
+      entry: 'ui',
+      proves: ['ui-fuel-time'],
+      title: 'Log food at 6pm: saved, there after a reload, its line says since 1pm',
+      async run(ctx) {
+        ctx.api.writes.recordReminderToggles();
+        await ctx.ui.openSettings('notifications');
+        await pick(ctx, 'Log food time').selectOption({ label: '6pm' });
+        await until(
+          'the new time saved',
+          () => ctx.api.reads.getSettings(),
+          (s) => s.nudgeFuelLogTime === '18:00',
+        );
+        await ctx.ui.openSettings('notifications'); // a full load
+        await ctx.page
+          .getByText('When nothing is logged since 1pm.', { exact: true })
+          .waitFor({ timeout: 15_000 });
+        const at = await pick(ctx, 'Log food time').inputValue();
+        if (at !== '18:00') throw new Error(`Log food time reads ${at} after the reload`);
+        await ctx.shot('fuel-time');
+        await pick(ctx, 'Log food time').selectOption({ label: '7pm' });
+        await until(
+          'the default back',
+          () => ctx.api.reads.getSettings(),
+          (s) => s.nudgeFuelLogTime === '19:00',
+        );
+      },
+    },
+    {
+      id: 'fuel-time-api',
+      entry: 'api',
+      proves: ['api-fuel-time'],
+      title: 'Times that aren’t times, refused; the stored ones unchanged',
+      async run(ctx) {
+        const before = await ctx.api.reads.getSettings();
+        for (const bad of ['25:00', '7pm', 1900]) {
+          const err = await ctx.api.writes
+            .setReminderSettings({ nudgeFuelLogTime: bad } as DevReminderSettings)
+            .then(
+              () => null,
+              (e: unknown) => String(e),
+            );
+          // A number is refused by the argument check, a wrong text by the engine: either names the setting.
+          if (!err?.includes('HTTP 400') || !/Log food time|nudgeFuelLogTime/.test(err))
+            throw new Error(`${JSON.stringify(bad)}: ${err ?? 'saved'}`);
+        }
+        const after = await ctx.api.reads.getSettings();
+        for (const k of Object.keys(FUEL_TIME_DEFAULTS) as FuelTimeKey[])
+          if (after[k] !== before[k]) throw new Error(`${k} moved: ${before[k]} → ${after[k]}`);
       },
     },
     {
@@ -349,7 +494,7 @@ export const habitNudges: Scenario = {
       entry: 'ui',
       proves: ['ui-fuel-outside'],
       title:
-        'From 9am until 7pm: both Fuel toggles say they won’t go, and nothing while off; until 10pm, neither does',
+        'From 9am until 7pm all three Fuel nudges say they won’t go, and nothing while off; until 10pm only Weigh in, until its time moves inside',
       async run(ctx) {
         const notes = ctx.page.getByText(FUEL_OUTSIDE, { exact: true });
         const shows = (count: number) =>
@@ -367,29 +512,33 @@ export const habitNudges: Scenario = {
             (s) => s.nudgeStartHour === 9 && s.nudgeEndHour === hour,
           );
         };
-        const bothFuel = async (on: boolean) => {
-          for (const name of TOGGLES_FUEL)
+        const allFuel = async (on: boolean) => {
+          for (const { name } of FUEL)
             if ((await toggle(ctx, name).isChecked()) !== on) await toggle(ctx, name).click();
           await until(
-            `both Fuel nudges ${on ? 'on' : 'off'}`,
+            `the Fuel nudges ${on ? 'on' : 'off'}`,
             () => ctx.api.reads.getSettings(),
-            (s) => (s.nudgeFuelLog !== false) === on && (s.nudgeFuelProtein !== false) === on,
+            (s) => FUEL.every((f) => (s[f.toggle] !== false) === on),
           );
         };
-        // Set here, not assumed: in a full run an earlier scenario leaves both off.
-        const { nudgeFuelLog, nudgeFuelProtein } = await ctx.api.reads.getSettings();
         ctx.api.writes.recordReminderToggles();
         // The step before left 10pm on screen, refused: 9am is the saved start.
         await pick(ctx, PICKS[0]).selectOption({ label: '9am' });
         await savedUntil('7pm', 19);
-        await bothFuel(false);
+        await allFuel(false);
         await shows(0);
-        await bothFuel(true);
-        await shows(2);
+        await allFuel(true);
+        await shows(3);
         await ctx.shot('fuel-outside');
         await savedUntil('10pm', 22);
+        await shows(1); // 8am is before the hours open
+        await pick(ctx, 'Weigh in time').selectOption({ label: '9:30am' });
         await shows(0);
-        await ctx.api.writes.setReminderSettings({ nudgeFuelLog, nudgeFuelProtein });
+        await until(
+          'the weigh-in time saved',
+          () => ctx.api.reads.getSettings(),
+          (s) => s.nudgeFuelWeighInTime === '09:30',
+        );
       },
     },
     {

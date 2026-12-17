@@ -156,7 +156,16 @@ export function fuelWrites(c: Core) {
       recordOnce(fuelBodyId(run, day), `mcp fuel body ${day}`);
       return data<DevMcpFuelWrite>('log_checkin', { day, ...fields });
     },
-    logWeight: (day: string, args: { lb?: number | null; kg?: number | null }) => {
+    logWeight: (
+      day: string,
+      args: {
+        lb?: number | null;
+        kg?: number | null;
+        measuredAt?: number | null;
+        context?: string;
+        note?: string;
+      },
+    ) => {
       recordOnce(fuelBodyId(run, day), `mcp fuel body ${day}`);
       return data<DevMcpFuelWrite & { replaced: DevWeighInLb | null; weights: DevWeightSeriesLb }>(
         'log_weight',

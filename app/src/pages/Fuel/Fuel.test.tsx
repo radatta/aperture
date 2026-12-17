@@ -34,7 +34,7 @@ describe('Fuel page — the label (T30)', () => {
   it('the averages lines wrap only after a dot, and leave out a streak of one', async () => {
     const api = seeded();
     const real = await api.getFuelDay();
-    const span = { from: '2026-01-01', to: '2026-01-07', close: 1, under: 0 };
+    const span = { from: '2026-01-01', to: '2026-01-07', close: 1, under: 0, below: 0 };
     const s = { ...span, daysCounted: 5, avgCal: 2010, avgProteinG: 120, hit: 4 };
     vi.spyOn(api, 'getFuelDay').mockResolvedValue({
       ...real,

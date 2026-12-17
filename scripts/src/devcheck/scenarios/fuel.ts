@@ -95,7 +95,14 @@ const made = {
   foodId: '',
   entries: [] as string[], // ledger ids of the MCP-logged entries
   healthToken: '', // plaintext — never logged
+  // The calorie minimum's finished days, on the seed's 2,000 cal target and a minimum of MINIMUM from `low` on.
+  low: '', // 1,500 cal: under the minimum
+  over: '', // 2,000 cal: on target
+  light: '', // 900 cal: partial until somebody says it was everything
+  minimumIds: [] as string[], // every version mcp-minimum wrote, as ledger ids: ui-minimum takes them all off
+  seeded: false, // the seed's 2,000 cal targets are live
 };
+const MINIMUM = 1800;
 
 async function days(ctx: Ctx) {
   const S = await shared();
@@ -103,17 +110,30 @@ async function days(ctx: Ctx) {
   made.past = S.addDays(made.today, -21);
   made.seed = S.addDays(made.today, -50);
   made.from = S.addDays(made.today, -60);
+  made.low = S.addDays(made.today, -14);
+  made.over = S.addDays(made.today, -13);
+  made.light = S.addDays(made.today, -12);
 }
 // Every step's first line: the days once per run (mcp-log sets them; a run that skips it still has them), and
 // what an earlier step made, named, so a filtered run fails on what it lacks rather than on an empty id.
-async function ready(ctx: Ctx, ...needs: ('food' | 'entries' | 'token')[]) {
+async function ready(ctx: Ctx, ...needs: ('food' | 'entries' | 'token' | 'seed' | 'minimum')[]) {
   if (!made.today) await days(ctx);
-  const have = { food: made.foodId, entries: made.entries.length, token: made.healthToken };
+  const have = {
+    food: made.foodId,
+    entries: made.entries.length,
+    token: made.healthToken,
+    seed: made.seeded,
+    minimum: made.minimumIds.length,
+  };
+  const FROM = {
+    food: 'mcp-log',
+    entries: 'mcp-log',
+    token: 'api-steps',
+    seed: 'api-import',
+    minimum: 'mcp-minimum',
+  };
   const lacking = needs.filter((k) => !have[k]);
-  if (lacking.length)
-    fail(
-      `needs mcp-log${needs.includes('token') ? ' / api-steps' : ''} first (${lacking.join(', ')})`,
-    );
+  if (lacking.length) fail(`needs ${[...new Set(lacking.map((k) => FROM[k]))].join(' / ')} first`);
 }
 // The seed's import, as the API takes it. Every row's id is this run's own: an import skips an id it has seen, a
 // deleted one too, and dev keeps a deleted row's copy for a while. Entry ids hash the name and foods match by it
@@ -130,6 +150,48 @@ export async function seedChunks(seed: string, nonce: string): Promise<Record<st
 // An MCP refusal: the server answered an error, and its text says why.
 const refusedWith = (what: string, r: { isError: boolean; text: string }, why: RegExp) =>
   expect(r.isError && why.test(r.text), `${what} refused (${why})`, r);
+
+// One entry of `cal` calories on a day; answers its ledger id.
+async function eat(ctx: Ctx, day: string, cal: number): Promise<string> {
+  const r = await ctx.api.writes.logFood({
+    day,
+    items: [
+      {
+        name: foodName(ctx, `meal ${cal}`),
+        amountText: '1 meal',
+        cal,
+        proteinG: 30,
+        fatG: 20,
+        carbsG: 60,
+      },
+    ],
+  });
+  return `fuel-entry:${day}:${r.created[0]}`;
+}
+// Nothing wider than the screen: a sideways scroll on the phone is a layout bug a shot can hide.
+async function fits(ctx: Ctx, where: string) {
+  const w = await ctx.page.evaluate<[number, number]>(
+    `[document.documentElement.scrollWidth, document.documentElement.clientWidth]`,
+  );
+  expect(w[0] <= w[1], `no sideways scroll at ${where}`, w);
+}
+// A shot at 440 and 390 wide; ctx.shot takes light and dark itself.
+async function atBothWidths(ctx: Ctx, name: string) {
+  await fits(ctx, `440 ${name}`);
+  await ctx.shot(`${name}-440`);
+  await ctx.page.setViewportSize({ width: 390, height: 844 });
+  try {
+    await fits(ctx, `390 ${name}`);
+    await ctx.shot(`${name}-390`);
+  } finally {
+    await ctx.page.setViewportSize({ width: 440, height: 956 });
+  }
+}
+const refusalOf = (p: Promise<unknown>) =>
+  p.then(
+    () => null,
+    (e: unknown) => String(e),
+  );
 
 // The day's totals as the API reads them, for a UI or MCP read to match.
 const apiDay = (ctx: Ctx, day: string): Promise<DevFuelDay> => ctx.api.reads.getFuelDay(day);
@@ -183,6 +245,24 @@ export const fuel: Scenario = {
       what: 'The synthetic seed imports with its five day kinds and its targets live; a second import writes nothing',
     },
     {
+      id: 'mcp-minimum',
+      entry: 'mcp',
+      kind: 'nominal',
+      what: 'set_targets takes a calorie minimum, get_targets reads it, and a finished day under it reads below; one above the calorie target is refused; null clears it',
+    },
+    {
+      id: 'api-minimum',
+      entry: 'api',
+      kind: 'edge',
+      what: 'A minimum above the target, one a lower target would leave above it, a fraction and a negative are refused and nothing changes; today under it keeps its usual status; a day under 1,000 cal is partial until it’s called a light day, then below',
+    },
+    {
+      id: 'ui-minimum',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'A finished day under the minimum says Below minimum at 440 and 390, light and dark; one over it doesn’t; Home’s night card never says it about today, a light day included',
+    },
+    {
       id: 'api-steps',
       entry: 'api',
       kind: 'edge',
@@ -219,10 +299,28 @@ export const fuel: Scenario = {
       what: 'Home shows Fuel in the mode on screen, and it links to the Fuel page',
     },
     {
+      id: 'ui-minimum-set',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'Settings: a minimum saves and survives a reload, a later version left blank carries it, 0 takes it off; a refused one (the server’s 400, injected) keeps the typed number with why',
+    },
+    {
+      id: 'ui-allergens',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'Settings: the foods missing allergens, usuals first; None saves at once and changes nothing else of the food, typed tags save in the stored form; a fixed row says what it saved and is gone after a reload, and with none left the list says so',
+    },
+    {
+      id: 'ui-import-skip',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'Settings: a pasted file with one over-long field lists that row by number, name and column, and the rest imports',
+    },
+    {
       id: 'ui-settings',
       entry: 'ui',
       kind: 'nominal',
-      what: 'Settings: both nudge toggles survive a reload, a targets version adds and removes with the Fuel header following its calories, its line breaks only after a dot, the allergen tags save, a health token mints and revokes, a pasted library imports once',
+      what: 'Settings: the Log food and Food left toggles survive a reload, a targets version adds and removes with the Fuel header following its calories, its line breaks only after a dot, the allergen tags save, a health token mints and revokes, a pasted library imports once',
     },
   ],
   steps: [
@@ -518,6 +616,147 @@ export const fuel: Scenario = {
           'the seed’s targets are live',
           live,
         );
+        made.seeded = true;
+      },
+    },
+    {
+      id: 'mcp-minimum',
+      title: 'A calorie minimum over MCP: set, read, refused above the target, cleared, set again',
+      entry: 'mcp',
+      proves: ['mcp-minimum'],
+      async run(ctx) {
+        await ready(ctx, 'seed');
+        const read = (ok: (floor: number | null | undefined) => boolean) =>
+          poll(async () => (await ctx.mcp.reads.getTargets({ day: made.low })).live?.calFloor, ok);
+        const set = async (calFloor: number | null) => {
+          const r = await ctx.mcp.writes.setTargets({ effectiveFrom: made.low, calFloor });
+          made.minimumIds.push(fuelTargetsId(r.targets.id));
+          return r;
+        };
+        const t = await set(MINIMUM);
+        expect(
+          t.created && t.targets.calFloor === MINIMUM && t.targets.cal === 2000,
+          'set_targets wrote the minimum and carried the rest',
+          t,
+        );
+        expect((await read((f) => f === MINIMUM)) === MINIMUM, 'get_targets reads it', t);
+        refusedWith(
+          'a minimum above the target',
+          await ctx.mcp.writes.refusal('set_targets', {
+            effectiveFrom: made.low,
+            calFloor: 2100,
+          }),
+          /The minimum \(2,100\) is above the calorie target \(2,000\)/,
+        );
+        await set(null);
+        expect((await read((f) => f === null)) === null, 'null clears it', made.low);
+        await set(MINIMUM);
+        await eat(ctx, made.low, 1500);
+        const day = await poll(
+          () => ctx.mcp.reads.getFuelDay({ day: made.low }),
+          (d) => d.status === 'below',
+        );
+        expect(day.status === 'below', 'get_fuel_day: a finished day under it reads below', day);
+      },
+    },
+    {
+      id: 'api-minimum',
+      title: 'Minimums the API must refuse; today, a light day and a partial day under one',
+      entry: 'api',
+      proves: ['api-minimum'],
+      async run(ctx) {
+        await ready(ctx, 'minimum');
+        const versions = async () =>
+          JSON.stringify((await ctx.api.reads.getNutritionTargets()).versions);
+        const before = await versions();
+        for (const [input, why] of [
+          [{ calFloor: 2100 }, /The minimum \(2,100\) is above the calorie target \(2,000\)/],
+          [{ cal: 1700 }, /The minimum \(1,800\) is above the calorie target \(1,700\)/],
+          [{ calFloor: 1500.5 }, /minimum must be a whole number|calFloor/],
+          [{ calFloor: -1 }, /minimum must be a whole number|calFloor/],
+        ] as const) {
+          const err = await refusalOf(
+            ctx.api.writes.setNutritionTargets({ effectiveFrom: made.low, ...input }),
+          );
+          expect(
+            err !== null && err.includes('HTTP 400') && why.test(err),
+            `${JSON.stringify(input)} refused`,
+            err,
+          );
+        }
+        expect((await versions()) === before, 'no version changed', before);
+
+        // The same 1,500 cal: finished, under the minimum; today, its usual status.
+        const statusOn = (day: string, want: string) =>
+          poll(
+            async () => (await apiDay(ctx, day)).status,
+            (s) => s === want,
+          );
+        expect((await statusOn(made.low, 'below')) === 'below', 'a finished low day', made.low);
+        const listed = await ctx.api.reads.listFuelDays(made.low, made.low);
+        expect(listed[0]?.status === 'below', 'the list of days agrees', listed);
+        const todays = await eat(ctx, made.today, 1500);
+        expect((await statusOn(made.today, 'under')) === 'under', 'today, not over yet', null);
+        await ctx.api.writes.deleteFoodEntry(todays);
+        await eat(ctx, made.over, 2000);
+        expect((await statusOn(made.over, 'hit')) === 'hit', 'a finished day over it', null);
+
+        // Under 1,000 cal: partial comes first, until it's called a light day.
+        await eat(ctx, made.light, 900);
+        expect((await statusOn(made.light, 'partial')) === 'partial', 'no answer: partial', null);
+        await ctx.api.writes.setFoodDay(made.light, { partial: false });
+        expect((await statusOn(made.light, 'below')) === 'below', 'a light day: below', null);
+        await ctx.api.writes.setFoodDay(made.light, { partial: true });
+        expect((await statusOn(made.light, 'partial')) === 'partial', 'flagged: partial', null);
+      },
+    },
+    {
+      id: 'ui-minimum',
+      title: 'Below minimum on a finished day, never on today',
+      entry: 'ui',
+      proves: ['ui-minimum'],
+      async run(ctx) {
+        await ready(ctx, 'minimum');
+        const label = ctx.page.getByRole('region', { name: 'Day totals' });
+        await ctx.ui.goto(`/fuel?day=${made.low}`);
+        await label.getByText('Below minimum', { exact: true }).waitFor({ timeout: 15_000 });
+        await atBothWidths(ctx, 'below-minimum');
+        await ctx.ui.goto(`/fuel?day=${made.over}`);
+        await label.getByText('On target', { exact: true }).waitFor({ timeout: 15_000 });
+
+        // Home at night: today under the minimum, by its size and as a light day. It still has hours to go.
+        const below = ctx.page.getByText('Below minimum', { exact: true });
+        const night = async (what: string) => {
+          await ctx.ui.goto('/');
+          await ctx.page.getByRole('button', { name: 'Night', exact: true }).click();
+          // The card's own pill: strict, so a second "Under" on the page fails here instead of passing for it.
+          await ctx.page.getByText('Under', { exact: true }).waitFor({ timeout: 15_000 });
+          expect((await below.count()) === 0, `${what} isn’t called below the minimum`, null);
+        };
+        const part = await eat(ctx, made.today, 900);
+        await ctx.api.writes.setFoodDay(made.today, { partial: false });
+        await poll(
+          async () => (await apiDay(ctx, made.today)).status,
+          (s) => s === 'under',
+        );
+        await night('a light day today');
+        await ctx.shot('night-low-today');
+        await ctx.api.writes.setFoodDay(made.today, { partial: null });
+        const rest = await eat(ctx, made.today, 600);
+        await poll(
+          async () => (await apiDay(ctx, made.today)).status,
+          (s) => s === 'under',
+        );
+        await night('1,500 cal today');
+        // Today and the live targets as the later steps expect them.
+        for (const id of [part, rest]) await ctx.api.writes.deleteFoodEntry(id);
+        for (const id of new Set(made.minimumIds)) await ctx.api.writes.deleteNutritionTargets(id);
+        made.minimumIds = [];
+        const { live } = await poll(
+          () => ctx.api.reads.getNutritionTargets(),
+          (t) => !t.live?.calFloor,
+        );
+        expect(!live?.calFloor, 'the minimum is gone', live);
       },
     },
     {
@@ -620,23 +859,16 @@ export const fuel: Scenario = {
           `[...document.querySelectorAll('main input:not([type=checkbox]):not([type=file]), main textarea, main select')].filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16).map((el) => el.getAttribute('aria-label') || el.closest('label')?.textContent || el.tagName)`,
         );
         expect(!small.length, 'every Fuel field is 16px or more', small);
-        // Nothing wider than the screen: a sideways scroll on the phone is a layout bug a shot can hide.
-        const fits = async (where: string) => {
-          const w = await ctx.page.evaluate<[number, number]>(
-            `[document.documentElement.scrollWidth, document.documentElement.clientWidth]`,
-          );
-          expect(w[0] <= w[1], `no sideways scroll at ${where}`, w);
-        };
         for (const theme of ['light', 'dark'] as const) {
           await ctx.ui.setTheme(theme);
-          await fits(`440 ${theme}`);
+          await fits(ctx, `440 ${theme}`);
           await ctx.shot(`today-440-${theme}`);
         }
         await ctx.page.setViewportSize({ width: 390, height: 844 });
         try {
           for (const theme of ['light', 'dark'] as const) {
             await ctx.ui.setTheme(theme);
-            await fits(`390 ${theme}`);
+            await fits(ctx, `390 ${theme}`);
             await ctx.shot(`today-390-${theme}`);
           }
         } finally {
@@ -978,6 +1210,235 @@ export const fuel: Scenario = {
       },
     },
     {
+      id: 'ui-minimum-set',
+      title: 'Settings › Fuel: a minimum refused, saved, carried to a later version, taken off',
+      entry: 'ui',
+      proves: ['ui-minimum-set'],
+      async run(ctx) {
+        await ready(ctx, 'seed');
+        const tomorrow = (await shared()).addDays(made.today, 1);
+        await ctx.ui.openSettings('fuel');
+        const section = ctx.page.locator('#fuel');
+        const form = section.getByRole('form', { name: 'New targets' });
+        const field = form.getByLabel('Minimum cal', { exact: true });
+        const save = form.getByRole('button', { name: 'Save targets' });
+        const line = section.getByText(/^Today:/);
+        const versions = section.getByRole('list', { name: 'Target versions' });
+        await line.waitFor({ timeout: 15_000 });
+        await atBothWidths(ctx, 'settings-targets'); // the new field before it is touched
+        // The server's refusal is injected: its real 400 would trip the console guard, and api-minimum proves it.
+        const refuse = await ctx.intercept('setNutritionTargets', {
+          status: 400,
+          times: 1,
+          body: { error: 'devcheck refused this minimum' },
+        });
+        await field.fill('9000');
+        await save.click();
+        await form.getByRole('alert').getByText('devcheck refused this minimum').waitFor();
+        expect((await field.inputValue()) === '9000', 'the typed number stays', null);
+        await refuse.release();
+
+        await field.fill('1500');
+        await save.click();
+        await form.getByRole('status').getByText('Saved').waitFor();
+        const mine = async (day: string, ok: (floor: number | null | undefined) => boolean) => {
+          const t = await poll(
+            () => ctx.api.reads.getNutritionTargets(),
+            (r) => {
+              const v = r.versions.filter((x) => x.effectiveFrom === day).at(-1);
+              return !!v && ok(v.calFloor);
+            },
+          );
+          // Same day: the newest counts, which is the last listed.
+          const v = t.versions.filter((x) => x.effectiveFrom === day).at(-1);
+          expect(!!v && ok(v.calFloor), `the version from ${day}`, t.versions);
+          return fuelTargetsId(v!.id);
+        };
+        const first = await mine(made.today, (f) => f === 1500);
+        await ctx.ui.openSettings('fuel'); // a full load
+        await line.filter({ hasText: /minimum\s1,500\scal/ }).waitFor({ timeout: 15_000 });
+
+        // A later version that doesn't name it carries it.
+        await form.getByLabel('Starting', { exact: true }).fill(tomorrow);
+        await form.getByLabel('Cal', { exact: true }).fill('2200');
+        await save.click();
+        const second = await mine(tomorrow, (f) => f === 1500);
+        await versions
+          .getByRole('listitem')
+          .filter({ hasText: `From ${tomorrow}` })
+          .filter({ hasText: /2,200\scal.*minimum\s1,500\scal/ })
+          .waitFor();
+        await ctx.shot('settings-minimum');
+
+        // 0 takes it off, from the day it says.
+        await form.getByLabel('Starting', { exact: true }).fill(made.today);
+        await field.fill('0');
+        await save.click();
+        const third = await mine(made.today, (f) => !f);
+        const off = await poll(
+          async () => (await line.textContent()) ?? '',
+          (t) => !t.includes('minimum'),
+        );
+        expect(!off.includes('minimum'), 'today’s line drops it', off);
+        const ids = [first, second, third];
+        for (const id of ids) await ctx.api.writes.deleteNutritionTargets(id);
+        const left = async () =>
+          (await ctx.api.reads.getNutritionTargets()).versions.filter((v) =>
+            ids.includes(fuelTargetsId(v.id)),
+          );
+        const rest = await poll(left, (v) => !v.length);
+        expect(!rest.length, 'the three versions are gone', rest);
+      },
+    },
+    {
+      id: 'ui-allergens',
+      title:
+        'Settings › Fuel: foods missing allergens, fixed by a tap and by typing, until none is left',
+      entry: 'ui',
+      proves: ['ui-allergens'],
+      async run(ctx) {
+        await ready(ctx);
+        const make = (what: string, isUsual: boolean) =>
+          ctx.api.writes.upsertFood({
+            name: foodName(ctx, what),
+            brand: 'devcheck',
+            basis: 'per_serving',
+            servingLabel: '1 piece',
+            cal: 321,
+            proteinG: 12,
+            fatG: 9,
+            carbsG: 33,
+            isUsual,
+          });
+        await make('sauce', false);
+        await make('wrap', true);
+        const wrap = foodName(ctx, 'wrap');
+        const sauce = foodName(ctx, 'sauce');
+        // Every field but the two a fix may move.
+        const rest = async (name: string) => {
+          const f = (await ctx.api.reads.searchFoods(name, 50)).find((x) => x.name === name);
+          const { allergens, updatedAt, ...others } = (f ?? {}) as Record<string, unknown>;
+          return { allergens, updatedAt, others: JSON.stringify(others) };
+        };
+        const before = { [wrap]: await rest(wrap), [sauce]: await rest(sauce) };
+        const saved = async (name: string, tags: string[]) => {
+          const now = await poll(
+            () => rest(name),
+            (f) => JSON.stringify(f.allergens) === JSON.stringify(tags),
+          );
+          expect(JSON.stringify(now.allergens) === JSON.stringify(tags), `${name}: its tags`, now);
+          expect(now.others === before[name]!.others, `${name}: nothing else moved`, [
+            before[name],
+            now,
+          ]);
+        };
+        const missing = await poll(
+          () => ctx.api.reads.foodsMissingAllergens(),
+          (l) => [wrap, sauce].every((x) => l.some((f) => f.name === x)),
+        );
+        const strays = missing.filter((f) => !f.name.includes(ctx.nonce));
+        expect(!strays.length, 'a food another run left behind is on the list', strays);
+
+        await ctx.ui.openSettings('fuel');
+        const list = ctx.page.getByRole('list', { name: 'Foods missing allergens' });
+        const row = (name: string) => list.getByRole('listitem').filter({ hasText: name });
+        await row(wrap).waitFor({ timeout: 15_000 });
+        const order = await list.getByRole('listitem').allTextContents();
+        const place = (name: string) => order.findIndex((t) => t.includes(name));
+        expect(place(wrap) < place(sauce), 'a usual comes first', order);
+        await atBothWidths(ctx, 'settings-allergens'); // before any tap
+
+        await list.getByRole('button', { name: `None for ${wrap}`, exact: true }).click();
+        await row(wrap).getByText('Saved: no allergens').waitFor({ timeout: 15_000 });
+        await saved(wrap, []);
+
+        await list.getByRole('button', { name: `Add tags for ${sauce}`, exact: true }).click();
+        const form = list.getByRole('form', { name: `Allergens of ${sauce}` });
+        const field = form.getByLabel('Allergen tags, comma-separated');
+        const small = await ctx.page.evaluate<string[]>(
+          `[...document.querySelectorAll('#fuel input:not([type=checkbox]):not([type=file]), #fuel textarea, #fuel select')].filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16).map((el) => el.getAttribute('aria-label') || el.closest('label')?.textContent || el.tagName)`,
+        );
+        expect(!small.length, 'every Settings › Fuel field is 16px or more', small);
+        await field.fill(`${TAG.toUpperCase()}, devcheck_other`);
+        await form.getByRole('button', { name: 'Save tags' }).click();
+        await row(sauce).getByText(`Saved: ${TAG}, devcheck_other`).waitFor({ timeout: 15_000 });
+        await saved(sauce, [TAG, 'devcheck_other']);
+        await ctx.shot('settings-allergens-fixed');
+
+        // Both are gone once it opens again; then the others, by None, until it says there are none.
+        await poll(
+          () => ctx.api.reads.foodsMissingAllergens(),
+          (l) => !l.some((f) => f.name === wrap || f.name === sauce),
+        );
+        await ctx.ui.openSettings('fuel');
+        const empty = ctx.page.getByText('None. Every food in your library has its allergens set.');
+        await list.or(empty).first().waitFor({ timeout: 15_000 });
+        expect(
+          (await row(wrap).count()) + (await row(sauce).count()) === 0,
+          'the fixed foods are gone after a reload',
+          null,
+        );
+        for (const f of missing.filter((x) => x.name !== wrap && x.name !== sauce)) {
+          await list.getByRole('button', { name: `None for ${f.name}`, exact: true }).click();
+          await row(f.name).getByText('Saved: no allergens').waitFor({ timeout: 15_000 });
+        }
+        const left = await poll(
+          () => ctx.api.reads.foodsMissingAllergens(),
+          (l) => !l.length,
+        );
+        expect(!left.length, 'no food is missing its allergens', left);
+        await ctx.ui.openSettings('fuel');
+        await empty.waitFor({ timeout: 15_000 });
+        await ctx.shot('settings-allergens-none');
+      },
+    },
+    {
+      id: 'ui-import-skip',
+      title: 'Settings › Fuel: an over-long field skips its row by name; the rest imports',
+      entry: 'ui',
+      proves: ['ui-import-skip'],
+      async run(ctx) {
+        await ready(ctx);
+        const row = (what: string, over: object = {}) => ({
+          item: foodName(ctx, what),
+          basis: 'per serving',
+          cal: 200,
+          protein_g: 10,
+          fat_g: 5,
+          carbs_g: 30,
+          allergens: [],
+          ...over,
+        });
+        await ctx.ui.openSettings('fuel');
+        const section = ctx.page.locator('#fuel');
+        await section
+          .getByLabel('Or paste it')
+          .fill(
+            JSON.stringify({ foods: [row('kept'), row('skipped', { as_of: 'x'.repeat(65) })] }),
+          );
+        await section.getByRole('button', { name: 'Check', exact: true }).click();
+        const check = section.getByRole('region', { name: 'Import check' });
+        await check.getByText('Foods: 1 new, 0 updated, 0 unchanged').waitFor();
+        await check.getByText('1 row skipped').click();
+        await check
+          .getByText(`row 2 (${foodName(ctx, 'skipped')}): as_of is over 64 characters`)
+          .waitFor();
+        await ctx.shot('settings-import-skipped');
+        await section.getByRole('button', { name: 'Import', exact: true }).click();
+        await section.getByRole('region', { name: 'Import result' }).waitFor();
+        const foods = await poll(
+          () => ctx.api.reads.searchFoods(ctx.nonce, 50),
+          (l) => l.some((f) => f.name === foodName(ctx, 'kept')),
+        );
+        const names = foods.map((f) => f.name);
+        expect(
+          names.includes(foodName(ctx, 'kept')) && !names.includes(foodName(ctx, 'skipped')),
+          'the good row came in, the other didn’t',
+          names,
+        );
+      },
+    },
+    {
       id: 'ui-settings',
       title: 'Settings › Fuel: toggles, a health token, a pasted library imported once',
       entry: 'ui',
@@ -987,8 +1448,8 @@ export const fuel: Scenario = {
         const S = await shared();
         await ctx.ui.openSettings('notifications');
         ctx.api.writes.recordReminderToggles(); // before the click: cleanup switches every toggle back on
-        const logToggle = ctx.page.getByRole('checkbox', { name: /^Log food at/ });
-        const proteinToggle = ctx.page.getByRole('checkbox', { name: /^Protein at/ });
+        const logToggle = ctx.page.getByRole('checkbox', { name: 'Log food', exact: true });
+        const proteinToggle = ctx.page.getByRole('checkbox', { name: 'Food left', exact: true });
         await logToggle.click();
         await proteinToggle.click();
         const off = await poll(

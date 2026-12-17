@@ -167,4 +167,51 @@ describe('fuel import', () => {
           (c.targets?.length ?? 0),
       ).toBeLessThanOrEqual(5);
   });
+
+  it('an over-long field skips its row and names it, and the rest of the file still comes in (F536)', () => {
+    const row = (over: Record<string, unknown>) => ({
+      item: 'Sample oat bar',
+      basis: 'per serving',
+      cal: 200,
+      protein_g: 10,
+      fat_g: 5,
+      carbs_g: 30,
+      ...over,
+    });
+    const long = (n: number) => 'x'.repeat(n + 1);
+    const p = parseFuelImport(
+      JSON.stringify({
+        foods: [
+          row({ item: 'Sample rice' }),
+          row({ as_of: long(64) }),
+          row({ chain: long(200) }),
+          row({ serving_label: long(200) }),
+          row({ source_url: `https://example.com/${long(20_000)}` }),
+          row({ allergens: [long(40)] }),
+          row({ allergens: Array.from({ length: 31 }, (_, i) => `tag ${i}`) }),
+          row({ cal: 20_001 }),
+        ],
+        profile: {
+          sex: long(64),
+          allergens: [FX_ALLERGEN, ' '],
+          diet_notes: long(500),
+          activity_note: 'Sample activity',
+        },
+      }),
+    );
+    expect(p.foods.map((f) => f.name)).toEqual(['Sample rice']);
+    expect(p.skipped).toEqual([
+      { row: 'row 2 (Sample oat bar)', reason: 'as_of is over 64 characters' },
+      { row: 'row 3 (Sample oat bar)', reason: 'chain is over 200 characters' },
+      { row: 'row 4 (Sample oat bar)', reason: 'serving_label is over 200 characters' },
+      { row: 'row 5 (Sample oat bar)', reason: 'source_url is over 20,000 characters' },
+      { row: 'row 6 (Sample oat bar)', reason: 'allergens has a tag over 40 characters' },
+      { row: 'row 7 (Sample oat bar)', reason: 'allergens has over 30 tags' },
+      { row: 'row 8 (Sample oat bar)', reason: 'a macro is outside 0 to 20,000' },
+      { row: 'profile', reason: 'sex is over 64 characters' },
+      { row: 'profile', reason: 'diet_notes is over 500 characters' },
+    ]);
+    expect(p.profile).toEqual({ allergens: [FX_ALLERGEN], activityNote: 'Sample activity' });
+    expect(p.tags).toEqual([]); // a skipped row's tags aren't the file's
+  });
 });

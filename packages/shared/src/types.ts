@@ -313,8 +313,9 @@ export interface Settings extends BaseEntity {
   remindPlanned: boolean; // default true — a task planned for the day, at 09:00
   nudgeMorning: boolean; // default true — the 08:30 "plan your day" nudge (RITUAL_TIMES)
   nudgeNight: boolean; // default true — the 21:30 "close the day" nudge
-  nudgeFuelLog: boolean; // default true — Fuel's 19:00 "nothing logged since 2 PM" (FUEL_NUDGE_TIMES)
-  nudgeFuelProtein: boolean; // default true — Fuel's 20:30 "protein short"
+  nudgeFuelLog: boolean; // default true — Fuel's "nothing logged lately"
+  nudgeFuelProtein: boolean; // default true — Fuel's evening "food left": calories to the minimum, and protein
+  nudgeFuelWeighIn: boolean; // default true — Fuel's "no weigh-in for 3 days"
   nudgeJournal: boolean; // default true — the Log nudge after a gap with no entry (habitNudges.ts)
   nudgeFlux: boolean; // default true — the Flux nudges toward a daily target of sessions
   // The nudges' hours (whole hours of one day) and the Log and Flux pace (nudges.ts: ranges, defaults). Rows from
@@ -323,6 +324,11 @@ export interface Settings extends BaseEntity {
   nudgeEndHour: number; // default 21 (24 = midnight)
   nudgeJournalGapHours: number; // default 3
   nudgeFluxTarget: number; // default 2
+  // When Fuel's nudges go, "HH:MM" in the user's zone. Rows from before read back undefined: the defaults
+  // (FUEL_NUDGE_TIMES, through fuelTimesOf).
+  nudgeFuelLogTime: string; // default 19:00
+  nudgeFuelProteinTime: string; // default 20:30
+  nudgeFuelWeighInTime: string; // default 08:00
   // LeetCode coach: Opus picks the day's problems from the rules' candidates (coachAi.ts). Rows from before read
   // back undefined and count as on (coachAiPickOn). Off → the rule plan, no call.
   coachAiPick: boolean; // default true

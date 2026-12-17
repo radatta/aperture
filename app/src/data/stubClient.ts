@@ -133,6 +133,8 @@ import {
   parsePushInput,
   REMINDER_SETTINGS_DEFAULTS,
   NUDGE_SETTINGS_DEFAULTS,
+  FUEL_TIME_DEFAULTS,
+  fuelTimeError,
   nudgePatchError,
   placeError,
   placeUnknownError,
@@ -721,6 +723,7 @@ class StubClient implements ApiClient {
           ...LC_SETTINGS_DEFAULTS,
           ...REMINDER_SETTINGS_DEFAULTS,
           ...NUDGE_SETTINGS_DEFAULTS,
+          ...FUEL_TIME_DEFAULTS,
           ...store.settings,
         };
         delete (store.settings as { financeCycleDay?: number }).financeCycleDay; // → financePaymentDay
@@ -949,7 +952,12 @@ class StubClient implements ApiClient {
     // A row from before the reminder toggles reads them on, like the backend's (reminderEnabled), and
     // the habit nudges' numbers as their defaults.
     if (this.store.settings)
-      return { ...REMINDER_SETTINGS_DEFAULTS, ...NUDGE_SETTINGS_DEFAULTS, ...this.store.settings };
+      return {
+        ...REMINDER_SETTINGS_DEFAULTS,
+        ...NUDGE_SETTINGS_DEFAULTS,
+        ...FUEL_TIME_DEFAULTS,
+        ...this.store.settings,
+      };
     const settings: Settings = {
       ...this.base(),
       dayStartHour: 4,
@@ -967,6 +975,7 @@ class StubClient implements ApiClient {
       ...LC_SETTINGS_DEFAULTS,
       ...REMINDER_SETTINGS_DEFAULTS,
       ...NUDGE_SETTINGS_DEFAULTS,
+      ...FUEL_TIME_DEFAULTS,
     };
     this.store.settings = settings;
     this.persist();
@@ -2921,7 +2930,7 @@ class StubClient implements ApiClient {
     if (patch.coachPlanMode !== undefined && !COACH_PLAN_MODES.includes(patch.coachPlanMode))
       throw new Error(COACH_PLAN_MODE_ERROR);
     const current = this.ensureSettings();
-    const nudgeErr = nudgePatchError(current, patch);
+    const nudgeErr = nudgePatchError(current, patch) ?? fuelTimeError(patch);
     if (nudgeErr) throw new Error(nudgeErr);
     const next: Settings = { ...current, ...patch, updatedAt: this.now() };
     this.store.settings = next;
@@ -3282,6 +3291,7 @@ class StubClient implements ApiClient {
       carbsG: 220,
       steps: 8000,
       fluxDaysPerWeek: null,
+      calFloor: null,
       note: '',
     });
   }
@@ -3625,6 +3635,9 @@ class StubClient implements ApiClient {
   async upsertFood(input: FoodInput) {
     const { food, created, warnings } = await this.fuel.upsertFood(input);
     return { food, created, warnings };
+  }
+  setFoodAllergens(id: string, tags: string[], was: string[] | null) {
+    return this.fuel.setFoodAllergens(id, tags, was);
   }
   deleteFood(id: string) {
     return this.fuel.deleteFood(id);

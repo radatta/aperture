@@ -22,6 +22,7 @@ import {
   MCP_SERIES_VIA,
   PUSH_SUB_VIA,
   REMINDER_TOGGLES_VIA,
+  FUEL_TIME_DEFAULTS,
   HABIT_PACE_DEFAULTS,
   remindersFlipped,
   SCOPED_TOKEN_VIA,
@@ -270,6 +271,7 @@ describe('createApiClient', () => {
     expect(Object.keys(api.reads).sort()).toEqual([
       'draftSittingReview',
       'exportLogEntries',
+      'foodsMissingAllergens',
       'getAttachmentDownloadUrl',
       'getBodySummary',
       'getCalibration',
@@ -1598,12 +1600,16 @@ describe('createApiClient', () => {
                 nudgeNight: true,
                 nudgeFuelLog: true,
                 nudgeFuelProtein: true,
+                nudgeFuelWeighIn: true,
                 nudgeJournal: true,
                 nudgeFlux: true,
                 nudgeStartHour: 8,
                 nudgeEndHour: 21,
                 nudgeJournalGapHours: 3,
                 nudgeFluxTarget: 2,
+                nudgeFuelLogTime: '19:00',
+                nudgeFuelProteinTime: '20:30',
+                nudgeFuelWeighInTime: '08:00',
               },
             ],
           }),
@@ -1622,13 +1628,26 @@ describe('createApiClient', () => {
         [...block.matchAll(/(\w+):\s*(\d+)/g)].map(([, k, v]) => [k, Number(v)]),
       );
       expect(shared).toEqual({ ...HABIT_PACE_DEFAULTS });
+      const times = /FUEL_NUDGE_TIMES\b[^=]*=\s*\{([^}]*)\}/.exec(
+        readFileSync(new URL('../../../packages/shared/src/reminders.ts', import.meta.url), 'utf8'),
+      )?.[1];
+      expect(
+        Object.fromEntries(
+          [...(times ?? '').matchAll(/fuel(\w+): '([\d:]+)'/g)].map(([, k, v]) => [
+            `nudgeFuel${k}Time`,
+            v,
+          ]),
+        ),
+      ).toEqual({ ...FUEL_TIME_DEFAULTS });
       expect(remindersFlipped({})).toBe(false);
       expect(remindersFlipped({ ...HABIT_PACE_DEFAULTS, nudgeFlux: true })).toBe(false);
       expect(remindersFlipped({ nudgeFlux: false })).toBe(true);
       expect(remindersFlipped({ nudgeJournalGapHours: 1 })).toBe(true);
+      expect(remindersFlipped({ ...FUEL_TIME_DEFAULTS })).toBe(false);
+      expect(remindersFlipped({ nudgeFuelWeighInTime: '09:15' })).toBe(true);
     });
 
-    it('writes only the reminder toggles and nudge numbers to settings, recording the run before the first', async () => {
+    it('writes only the reminder toggles and the nudges’ numbers and times to settings, recording the run before the first', async () => {
       const fetch = vi.fn<FetchLike>(async () => reply(200, {}));
       const ledger = memLedger();
       const api = createApiClient({ fetch, token: () => 't', ledger, run: 'r1' });
@@ -1657,7 +1676,7 @@ describe('createApiClient', () => {
       );
       await expect(
         api.writes.setReminderSettings({ dayStartHour: 0 } as unknown as { remindTimed: boolean }),
-      ).rejects.toThrow(/reminder toggles and nudge numbers only/);
+      ).rejects.toThrow(/reminder toggles, nudge numbers and nudge times only/);
       expect(fetch).toHaveBeenCalledTimes(1);
     });
   });

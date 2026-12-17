@@ -194,8 +194,8 @@ export interface DevSubscribePushInput {
   keys: { p256dh: string; auth: string };
   label: string;
 }
-// The reminder and nudge toggles, and the habit nudges' four numbers — the only settings the check may
-// write, so a restore can't touch the rest.
+// The reminder and nudge toggles, the habit nudges' four numbers and the Fuel nudges' three times — the only
+// settings the check may write, so a restore can't touch the rest.
 export const REMINDER_KEYS = [
   'remindTimed',
   'remindDueDay',
@@ -204,6 +204,7 @@ export const REMINDER_KEYS = [
   'nudgeNight',
   'nudgeFuelLog',
   'nudgeFuelProtein',
+  'nudgeFuelWeighIn',
   'nudgeJournal',
   'nudgeFlux',
 ] as const;
@@ -216,11 +217,20 @@ export const HABIT_PACE_DEFAULTS = {
   nudgeFluxTarget: 2,
 } as const;
 export type HabitPaceKey = keyof typeof HABIT_PACE_DEFAULTS;
+// packages/shared/src/reminders.ts FUEL_TIME_DEFAULTS, pinned the same way.
+export const FUEL_TIME_DEFAULTS = {
+  nudgeFuelLogTime: '19:00',
+  nudgeFuelProteinTime: '20:30',
+  nudgeFuelWeighInTime: '08:00',
+} as const;
+export type FuelTimeKey = keyof typeof FUEL_TIME_DEFAULTS;
 export type DevReminderSettings = Partial<Record<(typeof REMINDER_KEYS)[number], boolean>> &
-  Partial<Record<HabitPaceKey, number>>;
+  Partial<Record<HabitPaceKey, number>> &
+  Partial<Record<FuelTimeKey, string>>;
 export const REMINDER_SETTING_KEYS = new Set<string>([
   ...REMINDER_KEYS,
   ...Object.keys(HABIT_PACE_DEFAULTS),
+  ...Object.keys(FUEL_TIME_DEFAULTS),
 ]);
 
 export interface DevCalibrationPoint {
@@ -699,7 +709,19 @@ export const UI_PUSH_SUB_VIA = 'ui:subscribePush';
 // id — the BFF's sha256(endpoint) prefix, lambdas/src/backend.ts pushDeviceId — repeats run to run and a
 // live one is known as the harness's own whatever the ledger says.
 // `h` and `j`: the habit nudges' fires (scenarios/habit-nudges-fire.ts), one device per kind.
-export const HARNESS_PUSH_SLOTS = ['e2e', 'b', 'c', 'r', 'dup', 'banner', 'nx', 'h', 'j'] as const;
+export const HARNESS_PUSH_SLOTS = [
+  'e2e',
+  'b',
+  'c',
+  'r',
+  'dup',
+  'banner',
+  'nx',
+  'h',
+  'j',
+  'food',
+  'weigh',
+] as const;
 export type HarnessPushSlot = (typeof HARNESS_PUSH_SLOTS)[number];
 // `nx` is on an allowlisted push host (`*.notify.windows.com`) under a name that was never issued, so it
 // never resolves: every send to it is a network failure — the retry chain's transient fault, with no
@@ -721,15 +743,20 @@ export const REMINDERS_ON = Object.fromEntries(REMINDER_KEYS.map((k) => [k, true
   (typeof REMINDER_KEYS)[number],
   true
 >;
-// What a restore writes: every toggle on, and the habit nudges' numbers at their defaults.
-export const REMINDERS_RESTORED = { ...REMINDERS_ON, ...HABIT_PACE_DEFAULTS };
-// A flip still in force: a toggle off, or a habit number off its default (a row from before either reads
+// What a restore writes: every toggle on, and the nudges' numbers and times at their defaults.
+export const REMINDERS_RESTORED = {
+  ...REMINDERS_ON,
+  ...HABIT_PACE_DEFAULTS,
+  ...FUEL_TIME_DEFAULTS,
+};
+// A flip still in force: a toggle off, or a number or time off its default (a row from before any of them reads
 // undefined: on, the default).
 export const remindersFlipped = (s: DevReminderSettings): boolean =>
   REMINDER_KEYS.some((k) => s[k] === false) ||
-  (Object.keys(HABIT_PACE_DEFAULTS) as HabitPaceKey[]).some(
-    (k) => s[k] !== undefined && s[k] !== HABIT_PACE_DEFAULTS[k],
-  );
+  Object.entries({ ...HABIT_PACE_DEFAULTS, ...FUEL_TIME_DEFAULTS }).some(([k, v]) => {
+    const now = s[k as HabitPaceKey | FuelTimeKey];
+    return now !== undefined && now !== v;
+  });
 
 // A bucket set, a refund link or a period mark on a fixture bank row. None has an id of its own, so, like the
 // token, a run records `finance-bucket:<run>:<row>` / `finance-link:<run>:<row>` / `finance-mark:<run>:<row>`

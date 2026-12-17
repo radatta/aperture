@@ -102,15 +102,21 @@ describe('fuel foods', () => {
     expect(searchFoodList(list, { query: 'yog' }).map((f) => f.id)).toEqual(['2']);
   });
 
-  it('a combo’s allergen facts: a component that is gone counts as not published', () => {
+  it('a combo’s allergen facts: a component that is gone, or is a combo itself, counts as not published', () => {
     const c = (foodId: string) => ({ foodId, amount: 1, unit: 'serving' as const });
-    const known = new Map([['a', { allergens: ['allergen_x'] }]]);
+    const known = new Map([['a', { allergens: ['allergen_x'], components: null }]]);
     expect(allergenFacts({ allergens: [], components: [c('a')] }, known)).toEqual({
       tags: ['allergen_x'],
       unpublished: false,
     });
     expect(allergenFacts({ allergens: [], components: [c('a'), c('gone')] }, known)).toEqual({
       tags: ['allergen_x'],
+      unpublished: true,
+    });
+    // A part that became a combo itself: its own old list doesn't say what is in it now.
+    const nested = new Map([['a', { allergens: [], components: [c('b')] }]]);
+    expect(allergenFacts({ allergens: [], components: [c('a')] }, nested)).toEqual({
+      tags: [],
       unpublished: true,
     });
   });

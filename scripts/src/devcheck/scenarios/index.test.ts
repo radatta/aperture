@@ -542,6 +542,7 @@ describe('the slow tier', () => {
       nudgeNight: true,
       nudgeFuelLog: true,
       nudgeFuelProtein: true,
+      nudgeFuelWeighIn: true,
     });
   });
 

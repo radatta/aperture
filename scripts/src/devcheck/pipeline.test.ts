@@ -170,7 +170,7 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
     steps: { count: null, target: null },
     body: {
       weighIn: fuel.weighed.has(day)
-        ? { day, kg: 74, context: '', deletedAt: null }
+        ? { day, kg: 74, measuredAt: null, context: '', note: '', deletedAt: null }
         : (null as DevWeighIn | null),
       checkin: fuel.checkedIn.has(day) ? ({ day, energy: 3 } as DevCheckin) : null,
       activities: [...fuel.activities]
@@ -481,6 +481,7 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
         [...fuel.foods].map(
           (id) => ({ id, name: id, brand: null, isUsual: false, allergens: null }) as DevFood,
         ),
+      foodsMissingAllergens: async () => [],
       listUsuals: async () => [],
       getNutritionTargets: async () => ({
         live: null,

@@ -28,13 +28,18 @@ point at `get_nutrition_profile`.
     new version carries unset fields from the one live at its date; the first needs all four macros.
     A version may also carry `fluxDaysPerWeek`, the Body page's Flux goal ([body](body.md) §6 for its range; a
     row from before it reads null, §7).
+    It may carry `calFloor`, the **calorie minimum**: the least a day should end on, a whole number no higher than
+    the version's own `cal` (checked on the merged numbers: a lower target with a carried minimum above it is
+    refused, never clamped). Null or 0 is none, and what a row from before it reads.
   - Status is by calories against that day's target: `hit` at ≥ 97%, `close` at ≥ 85%, else `under`. No
-    target: no status.
+    target: no status. A finished day (before the app day) under its minimum is `below` ("Below minimum") instead,
+    whatever its share; today never is, since it isn't over. Partial comes first: a day under 1,000 cal with no
+    answer stays partial, and once answered as a light day it is judged by the minimum (the maintainer, 2026-12-16).
   - A day is **partial** when its flag is true, or the flag is unset and it has under 1,000 cal. An
     explicit false beats the automatic rule.
   - Remaining per macro is negative when over ("+X over"). The split is by 4, 9 and 4 cal a gram.
-  - The 7- and 30-day stats skip partial days: average cal and protein, days hit, close and under, and the
-    streak of hit-or-close days. For today the window ends yesterday.
+  - The 7- and 30-day stats skip partial days: average cal and protein, days hit, close, under and below, and the
+    streak of hit-or-close days (an under or a below day breaks it). For today the window ends yesterday.
 - **Entries snapshot their food.** An entry keeps its own macros (the full portion) and the food's allergen
   tags at log time, so editing or deleting a food never rewrites history. A combo is up to 12 components,
   one level deep; its macros are derived on read.
@@ -95,6 +100,13 @@ The profile holds free lowercase allergen tags, allergen notes and diet notes (S
 - A combo's allergens are its components' plus any tags of its own, derived on read like its macros. One
   unpublished component makes the combo `null`, and its warnings name both the match and the unpublished part.
 - A log item's own tags become the entry's snapshot; they never hide a match its library food has.
+- **Foods missing allergens** (Settings › Fuel): every library food with `allergens: null`, usuals first, 50 at a
+  time (`searchFoods {needsAllergens}`; combos are left out, theirs are their parts'). "None" saves `[]` in one tap,
+  "Add tags" takes typed ones. Both go through `setFoodAllergens(id, tags, was)`, which re-reads the row and changes that
+  one field, so an edit made elsewhere meanwhile survives. It also sends what the row showed: a food whose
+  tags were set elsewhere since is left alone, and the row shows those tags and says so. A fixed row stays where it is with what it saved and a
+  Change button, so the next food's None never moves under the finger; it is gone the next time Settings opens. Not
+  over MCP, where `upsert_food` sets tags.
 - The import check lists the file's distinct tags and which ones match the profile, so a vocabulary mismatch
   shows before anything is written.
 
@@ -161,24 +173,41 @@ is [steps-shortcut.md](steps-shortcut.md).
 
 ## 7. Nudges
 
-Two push kinds of the poller's one nudge source (`lambdas/src/push/nudges.ts`; Fuel's decider is `fuelNudges.ts`, the
-rules `packages/shared/src/fuel/nudges.ts`), each with a Settings › Notifications toggle, on by default:
+Three push kinds of the poller's one nudge source (`lambdas/src/push/nudges.ts`; Fuel's decider is `fuelNudges.ts`,
+the rules `packages/shared/src/fuel/nudges.ts`), each with a toggle (on by default) and a time in Settings ›
+Notifications:
 
-| Kind          | When                                                                                            | Toggle             |
-| ------------- | ----------------------------------------------------------------------------------------------- | ------------------ |
-| `fuelLog`     | 19:00, when nothing was eaten or logged since 14:00                                             | `nudgeFuelLog`     |
-| `fuelProtein` | 20:30, when the day has an entry, the user hasn't flagged it partial, and protein is 30 g short | `nudgeFuelProtein` |
+| Kind          | In Settings | Default time | Goes when                                                                      | Toggle             | Time                   |
+| ------------- | ----------- | ------------ | ------------------------------------------------------------------------------ | ------------------ | ---------------------- |
+| `fuelWeighIn` | Weigh in    | 08:00        | the last weigh-in is 3 days back or more: every day until the next one         | `nudgeFuelWeighIn` | `nudgeFuelWeighInTime` |
+| `fuelLog`     | Log food    | 19:00        | nothing was eaten or logged in the 5 hours before                              | `nudgeFuelLog`     | `nudgeFuelLogTime`     |
+| `fuelProtein` | Food left   | 20:30        | the day is 100 cal or more under its minimum, or 30 g or more short on protein | `nudgeFuelProtein` | `nudgeFuelProteinTime` |
 
-- Both need a live target on the day: without one, Fuel isn't in use.
-- Never caught up, sent once a day, and gated by the toggle and its arm stamp. A tap opens `/fuel`.
+- **Food left** is one notification for both gaps (it replaced the protein nudge and keeps its stored names). It
+  says what is left to the minimum and the protein target, then one to three usuals that would cover it, or come nearest
+  (`suggest.ts`: the first 40 usuals at their usual amounts; least left open, then fewer foods, then the least over).
+  It never names a food whose tags meet the profile's, nor, with any allergen or allergen note in the profile, one whose
+  allergens are unknown. Over 160 characters it picks again from fewer foods. It goes whatever Log food did, and on
+  a day with nothing logged; only a day the user flagged partial keeps it quiet. With no minimum set, only protein counts.
+- **Weigh in** has no last day, unlike Home's line, which stops after two weeks ([body](body.md) §4). Someone who never
+  weighed in is never nudged. The text has no weight in it: a lock screen shows it.
+- **Log food's look-back** follows its time, 5 real hours, and never reaches past the day start. Settings names it.
+- Log food and Food left need a live target on the day: without one, Fuel isn't in use.
+- **The times** are "HH:MM" in the settings; a missing or unreadable one is its default (`nudgeTimes.ts`). Any minute
+  is valid, Settings offers half hours, and the BFF refuses anything else by name. A time moved before today's has
+  passed goes at the new time, or tomorrow if that is past too; one moved after starts tomorrow (`fuelTimeArms` stamps
+  the arm time). So a move never sends a kind twice in a day; switching it off and on again starts it afresh.
+- Never caught up, sent once a day, and gated by the toggle and its arm stamp. Log food and Food left open `/fuel`, Weigh in `/fuel/body`.
 - Only inside the user's nudge hours (8am–9pm by default), the one rule every nudge but the rituals shares:
   [reminders §2b](../tasks/reminders.md#2b-nudges-fuel-log-flux). A time outside them doesn't go that day, never moved or late.
 - The first tick at or after the fire time decides, and records the verdict (sent or skipped) in the dedup
   row, so a change later in the window can't fire it late and a target set mid-window can't either.
-- Reads: a toggle off, a time outside the window or a nudge already decided reads nothing; the deciding tick
-  reads the targets, then the day — at most two reads per nudge per day.
-- A throw in the Fuel decider is logged as `nudge_error` with `family: fuel` (outcome only) and yields nothing; the tick's other
-  kinds still go. That line is log-only: no alarm watches it, so a lasting fault shows as nudges that stop.
+- Reads: a toggle off, a time outside the window or a nudge already decided reads nothing. The deciding tick reads
+  the targets, then the day; Food left then the library and the profile, only when it goes; Weigh in the last 14 days'
+  weigh-ins, then 92 days at a time until it finds one.
+- **Known limit:** a last weigh-in more than two years back reads as never weighed in, so it isn't nudged.
+- Each kind is decided by itself: a throw is logged as `nudge_error` with `family: fuel` (outcome only) and costs that kind
+  alone this tick. That line is log-only: no alarm watches it, so a lasting fault shows as nudges that stop.
 
 ## 8. Importer
 
@@ -189,11 +218,15 @@ sends the chunks to `importFuel`; a chunk that fails says where it stopped, and 
 
 - Inputs: a seed export (`days`, `usuals`, settings, an optional profile; weights are counted and skipped);
   a food library array, bare or under `foods`; or a markdown file whose first `json` fenced block is one.
+- **A field over its limit skips its own row**, never the file: the check lists "row 2 (name): as_of is over 64
+  characters". So do a macro out of range and a bad tag; a bad profile field is left out alone, the rest of the
+  profile comes in. A calorie target under the minimum already set is the one refusal of a whole file, in the check.
 - Library rows: `chain` or `brand_or_chain` becomes the brand, `item` the name. A row missing a macro is
   skipped with its row number. Confidence reads by its leading word. A missing serving unit reads as g and is
   counted in the check.
 - **Leaves the user's edits alone, except the profile's.** A food the user deleted is counted `deletedEarlier`, never recreated. A column
-  the file lacks (allergens, serving, notes, source) is left as it is on a food already there. A
+  the file lacks (allergens, serving, notes, source) is left as it is on a food already there. So are known
+  allergens the file calls unknown (`null`), counted `keptAllergens`; a list it carries replaces them. A
   day's partial flag and note are written only while the day has none. The profile sends only the fields the
   file carries, and those overwrite any later edit to the same field. A usual with a default amount keeps its basis and serving (the default is counted in them) and
   the check says so. The usual flags never move.
@@ -217,8 +250,8 @@ sends the chunks to `importFuel`; a chunk that fails says where it stopped, and 
 - **Home:** a Fuel card in day and night modes (cal and protein against target, steps, days since Flux, a link
   to `/fuel`), and one line in morning mode, which is at its card cap; under it, while a weigh-in is due, a
   second line links to the Body page ([body](body.md) §5).
-- **Settings › Fuel:** targets versions (add, remove; a version may set Flux days a week), food rules, the
-  importer, the health token and the Shortcut recipe. Like every Settings section it starts closed; its header shows
+- **Settings › Fuel:** targets versions (add, remove; a version may set Flux days a week and the calorie minimum,
+  where 0 turns it off), food rules, the foods missing allergens, the importer, the health token and the Shortcut recipe. Like every Settings section it starts closed; its header shows
   today's calorie target, or "No targets" (or what went wrong). Fuel is not a dock tab.
 - Every field is 16px or more. A failed read shows the load error, never an empty day.
 
@@ -226,7 +259,9 @@ sends the chunks to `importFuel`; a chunk that fails says where it stopped, and 
 
 `scripts/src/devcheck/scenarios/fuel.ts`: MCP logging on a past day (totals, remaining, the allergen
 warning, every read agreeing with the API), the synthetic seed imported twice, the steps route's refusals
-and its never-lower rule, and the page, Home and Settings in the browser. Its header says how each Fuel
+and its never-lower rule, the calorie minimum through every entry, and the page, Home and Settings (the allergens
+list and an import with a skipped row included) in the browser. `fuel-nudges-fire.ts` sends Food left and Weigh in from
+dev's real schedule, on branches that touch the food nudges. `fuel.ts`'s header says how each Fuel
 ledger kind is recorded and cleaned.
 
 ## 11. Room for later

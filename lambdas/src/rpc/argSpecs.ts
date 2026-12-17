@@ -137,7 +137,8 @@ const calendarRef = obj<CalendarRef>('calendar', {
 const capOpts = opt(obj<{ capMin?: number }>('options', { capMin: opt(minutes) }));
 
 // Fuel's inputs (fuel/types.ts). Enum-ish strings are KEY_MAX here; the engine refuses an unknown value.
-const tags = nullable(arr(str(FUEL_LIMITS.allergenTag), FUEL_LIMITS.allergens));
+const tagList = arr(str(FUEL_LIMITS.allergenTag), FUEL_LIMITS.allergens);
+const tags = nullable(tagList);
 const logItemFields = {
   id: opt(str(ID_MAX)),
   foodId: opt(str(ID_MAX)),
@@ -203,6 +204,7 @@ const targetsInput = obj<TargetsInput & { id?: string }>('targets', {
   carbsG: opt(num),
   steps: opt(nullable(num)),
   fluxDaysPerWeek: opt(nullable(num)),
+  calFloor: opt(nullable(num)),
   note: opt(str(TEXT_MAX)),
 });
 const profileInput = obj<ProfileInput>('profile', {
@@ -570,12 +572,16 @@ export const RPC_ARGS = {
         nudgeNight: opt(bool),
         nudgeFuelLog: opt(bool),
         nudgeFuelProtein: opt(bool),
+        nudgeFuelWeighIn: opt(bool),
         nudgeJournal: opt(bool),
         nudgeFlux: opt(bool),
         nudgeStartHour: opt(num),
         nudgeEndHour: opt(num),
         nudgeJournalGapHours: opt(num),
         nudgeFluxTarget: opt(num),
+        nudgeFuelLogTime: opt(str(KEY_MAX)),
+        nudgeFuelProteinTime: opt(str(KEY_MAX)),
+        nudgeFuelWeighInTime: opt(str(KEY_MAX)),
         coachAiPick: opt(bool),
         coachPlanMode: opt(lit('auto', 'balanced', 'catch-up')),
       },
@@ -847,10 +853,12 @@ export const RPC_ARGS = {
         place: opt(str(NAME_MAX)),
         kind: opt(strOf(KEY_MAX)),
         limit: opt(int),
+        needsAllergens: opt(bool),
       }),
     ),
   ],
   upsertFood: [foodInput],
+  setFoodAllergens: [id, tagList, tags],
   deleteFood: [id],
   listUsuals: [],
   parseFood: [named('text', str(TEXT_MAX))],

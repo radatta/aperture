@@ -78,6 +78,27 @@ export function normConfidence(v: unknown): FuelConfidence {
   return w === 'high' || w === 'medium' || w === 'low' ? w : 'low';
 }
 
+// What the server refuses, checked here first: one row it won't take would stop the whole file, so the row is
+// skipped and named instead (lambdas/src/rpc/argSpecs.test.ts holds the two together). Names, amounts and notes
+// are trimmed; nothing else is, since a cut date, tag or link would be saved as a wrong fact.
+const MAX = { word: 64, label: 200, url: 20_000 } as const;
+
+// The first of these columns whose text is over `max`, as a skip reason.
+function tooLong(r: Record<string, unknown>, max: number, ...keys: string[]): string | null {
+  const k = keys.find((x) => (str(r[x])?.length ?? 0) > max);
+  return k ? `${k} is over ${max.toLocaleString('en-US')} characters` : null;
+}
+const badTags = (tags: readonly string[], key = 'allergens'): string | null =>
+  tags.length > FUEL_LIMITS.allergens
+    ? `${key} has over ${FUEL_LIMITS.allergens} tags`
+    : tags.some((t) => t.length > FUEL_LIMITS.allergenTag)
+      ? `${key} has a tag over ${FUEL_LIMITS.allergenTag} characters`
+      : null;
+const badMacro = (...xs: number[]): string | null =>
+  xs.some((x) => x < 0 || x > FUEL_LIMITS.macroMax)
+    ? `a macro is outside 0 to ${FUEL_LIMITS.macroMax.toLocaleString('en-US')}`
+    : null;
+
 const BASES: readonly FoodBasis[] = ['per_serving', 'per_100g', 'per_100ml'];
 const SOURCES: readonly FoodSource[] = FOOD_SOURCES;
 
@@ -100,6 +121,8 @@ export function extractJson(text: string): unknown {
   return JSON.parse(m[1]!);
 }
 
+const clipName = (name: string) => name.slice(0, FUEL_LIMITS.name);
+
 function libraryRow(r: Record<string, unknown>, i: number, out: ParsedFuelImport): void {
   const label = `row ${i + 1}`;
   const name = str(r.item) ?? str(r.name);
@@ -109,28 +132,40 @@ function libraryRow(r: Record<string, unknown>, i: number, out: ParsedFuelImport
   const f = num(r.fat_g ?? r.fatG ?? r.f);
   const c = num(r.carbs_g ?? r.carbsG ?? r.c);
   if (cal == null || p == null || f == null || c == null)
-    return void out.skipped.push({ row: `${label} (${name})`, reason: 'a macro is missing' });
+    return void out.skipped.push({
+      row: `${label} (${clipName(name)})`,
+      reason: 'a macro is missing',
+    });
   const basis = basisOf(r.basis ?? r.per);
   if (!basis)
     return void out.skipped.push({
-      row: `${label} (${name})`,
-      reason: `unknown basis "${String(r.basis)}"`,
+      row: `${label} (${clipName(name)})`,
+      reason: `unknown basis "${clipName(String(r.basis))}"`,
     });
   const chain = str(r.chain);
   const brand = chain ?? str(r.brand_or_chain) ?? str(r.brand);
   const servingSize = num(r.serving_g_or_ml ?? r.servingSize);
   let servingUnit: ServingUnit | null = null;
+  let assumed = false;
   const su = str(r.serving_unit ?? r.servingUnit)?.toLowerCase();
   if (su === 'g' || su === 'ml') servingUnit = su;
   else if (servingSize != null) {
     servingUnit = basis === 'per_100ml' ? 'ml' : 'g';
-    out.counts.servingUnitAssumed++;
+    assumed = true;
   }
   const allergens = Array.isArray(r.allergens)
     ? (r.allergens as unknown[]).filter((a): a is string => typeof a === 'string' && !!foldTag(a))
     : r.allergens === undefined
       ? undefined
       : null;
+  const bad =
+    badMacro(cal, p, f, c) ??
+    tooLong(r, MAX.label, 'chain', 'brand_or_chain', 'brand', 'serving_label', 'servingLabel') ??
+    tooLong(r, MAX.word, 'as_of', 'asOf') ??
+    tooLong(r, MAX.url, 'source_url', 'sourceUrl') ??
+    badTags(allergens ?? []);
+  if (bad) return void out.skipped.push({ row: `${label} (${clipName(name)})`, reason: bad });
+  if (assumed) out.counts.servingUnitAssumed++;
   for (const a of allergens ?? []) if (!out.tags.includes(foldTag(a))) out.tags.push(foldTag(a));
   const src = str(r.source);
   // A column the file lacks stays undefined: a new food takes its default, a known one keeps what it has.
@@ -169,23 +204,35 @@ function libraryRow(r: Record<string, unknown>, i: number, out: ParsedFuelImport
   });
 }
 
-function profileOf(v: unknown): ProfileInput | null {
+// A field the server would refuse is left out and named; the rest of the profile still comes in.
+function profileOf(v: unknown, skipped: ParsedFuelImport['skipped']): ProfileInput | null {
   const p = obj(v);
   if (!p) return null;
   const allergens = Array.isArray(p.allergens)
-    ? (p.allergens as unknown[]).filter((a): a is string => typeof a === 'string')
+    ? (p.allergens as unknown[]).filter((a): a is string => typeof a === 'string' && !!foldTag(a))
     : undefined;
+  const ok = (bad: string | null) => {
+    if (bad) skipped.push({ row: 'profile', reason: bad });
+    return !bad;
+  };
   // Only the fields the file carries: an import never blanks what the user set since.
   const out: ProfileInput = {};
   const has = (a: string, b: string) => p[a] !== undefined || p[b] !== undefined;
   if (has('heightCm', 'height_cm')) out.heightCm = num(p.heightCm ?? p.height_cm);
   if (has('birthYear', 'birth_year')) out.birthYear = num(p.birthYear ?? p.birth_year);
-  if (p.sex !== undefined) out.sex = str(p.sex);
-  if (allergens) out.allergens = allergens;
-  if (has('allergenNotes', 'allergen_notes'))
+  if (p.sex !== undefined && ok(tooLong(p, MAX.word, 'sex'))) out.sex = str(p.sex);
+  if (allergens && ok(badTags(allergens))) out.allergens = allergens;
+  if (
+    has('allergenNotes', 'allergen_notes') &&
+    ok(tooLong(p, FUEL_LIMITS.note, 'allergenNotes', 'allergen_notes'))
+  )
     out.allergenNotes = str(p.allergenNotes ?? p.allergen_notes) ?? '';
-  if (has('dietNotes', 'diet_notes')) out.dietNotes = str(p.dietNotes ?? p.diet_notes) ?? '';
-  if (has('activityNote', 'activity_note'))
+  if (has('dietNotes', 'diet_notes') && ok(tooLong(p, FUEL_LIMITS.note, 'dietNotes', 'diet_notes')))
+    out.dietNotes = str(p.dietNotes ?? p.diet_notes) ?? '';
+  if (
+    has('activityNote', 'activity_note') &&
+    ok(tooLong(p, FUEL_LIMITS.note, 'activityNote', 'activity_note'))
+  )
     out.activityNote = str(p.activityNote ?? p.activity_note) ?? '';
   return out;
 }
@@ -211,7 +258,7 @@ export function parseFuelImport(text: string): ParsedFuelImport {
       if (o) libraryRow(o, i, out);
       else out.skipped.push({ row: `row ${i + 1}`, reason: 'not an object' });
     });
-    out.profile = profileOf(root?.profile);
+    out.profile = profileOf(root?.profile, out.skipped);
     return out;
   }
   if (!root || !obj(root.days))
@@ -235,7 +282,11 @@ export function parseFuelImport(text: string): ParsedFuelImport {
   const days = obj(root.days)!;
   const allDays = Object.keys(days).filter(isDayKey).sort();
   for (const day of allDays) {
-    const d = obj(days[day])!;
+    const d = obj(days[day]);
+    if (!d) {
+      out.skipped.push({ row: day, reason: 'not an object' });
+      continue;
+    }
     const seen = new Map<string, number>();
     const entries = Array.isArray(d.entries) ? (d.entries as unknown[]) : [];
     entries.forEach((e, i) => {
@@ -249,6 +300,12 @@ export function parseFuelImport(text: string): ParsedFuelImport {
         return void out.skipped.push({
           row: `${day} entry ${i + 1}`,
           reason: 'a name or macro is missing',
+        });
+      const bad = badMacro(cal, p, f, c);
+      if (bad)
+        return void out.skipped.push({
+          row: `${day} entry ${i + 1} (${clipName(name)})`,
+          reason: bad,
         });
       const amountText = (str(o.amount ?? o.amountText) ?? '').slice(0, FUEL_LIMITS.amountText);
       const tuple = `${day}|${normText(name)}|${normText(amountText)}|${cal}`;
@@ -286,7 +343,8 @@ export function parseFuelImport(text: string): ParsedFuelImport {
       fatG != null &&
       carbsG != null &&
       setOn &&
-      isDayKey(setOn)
+      isDayKey(setOn) &&
+      !badMacro(cal, proteinG, fatG, carbsG)
     ) {
       const m = { cal, proteinG, fatG, carbsG };
       // A backfill version from the first logged day, so earlier days have a target too.
@@ -306,7 +364,7 @@ export function parseFuelImport(text: string): ParsedFuelImport {
     } else
       out.skipped.push({
         row: 'meta.settings',
-        reason: 'targets need four numbers and a setOn day',
+        reason: 'targets need four numbers from 0 to 20,000 and a setOn day',
       });
   }
   const w = root.weights;
@@ -315,7 +373,7 @@ export function parseFuelImport(text: string): ParsedFuelImport {
     : obj(w)
       ? Object.keys(w as object).length
       : 0;
-  out.profile = profileOf(root.profile);
+  out.profile = profileOf(root.profile, out.skipped);
   return out;
 }
 

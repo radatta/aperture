@@ -68,17 +68,27 @@ export function partialOf(flag: boolean | null, totalCal: number): FuelPartial {
   return { flag, auto, effective: flag ?? auto };
 }
 
-// Calories only: protein is shown beside it and never blocks a hit. No target → no status.
+// Calories only: protein is shown beside it and never blocks a hit. No target → no status. `floor` is the day's
+// calorie minimum, given only once the day is over (floorOf): under it a day reads `below` whatever its share.
 export function statusOf(
   totalCal: number,
   targetCal: number | null,
   partial: boolean,
+  floor: number | null = null,
 ): FuelStatus | null {
   if (partial) return 'partial';
   if (targetCal == null || targetCal <= 0) return null;
+  if (floor != null && totalCal < floor) return 'below';
   const r = totalCal / targetCal;
   return r >= FUEL_HIT ? 'hit' : r >= FUEL_CLOSE ? 'close' : 'under';
 }
+
+// The minimum a day is judged by: none while the app day is still open.
+export const floorOf = (
+  t: Pick<NutritionTargets, 'calFloor'> | null,
+  day: string,
+  today: string,
+): number | null => (day < today ? (t?.calFloor ?? null) : null);
 
 export const remainingOf = (target: Macros, totals: Macros): Macros =>
   roundMacros({
@@ -104,12 +114,15 @@ export function macroSplitOf(
   };
 }
 
+// `today` (the app day) turns the calorie minimum on for the days before it. Left out, a day keeps the plain
+// ladder: the body patterns compare days by their share of the target (bodyPatterns.ts).
 export function summarizeDay(
   day: string,
   entries: readonly FoodEntry[],
   meta: Pick<FoodDay, 'partial'> | null,
   targets: readonly NutritionTargets[],
   steps: number | null = null,
+  today: string | null = null,
 ): FuelDaySummary {
   const live = entries.filter((e) => e.deletedAt == null);
   const totals = dayTotals(live);
@@ -119,7 +132,12 @@ export function summarizeDay(
     day,
     totals,
     target: t ? { cal: t.cal, proteinG: t.proteinG, fatG: t.fatG, carbsG: t.carbsG } : null,
-    status: statusOf(totals.cal, t?.cal ?? null, partial.effective),
+    status: statusOf(
+      totals.cal,
+      t?.cal ?? null,
+      partial.effective,
+      today === null ? null : floorOf(t, day, today),
+    ),
     partial,
     entryCount: live.length,
     steps,
@@ -127,8 +145,8 @@ export function summarizeDay(
 }
 
 // Rolling stats over the `window` days ending at `to` (inclusive). Partial days are left out entirely: no
-// average, no count, and they neither extend nor break the streak. Only an `under` day breaks it; a day with
-// no target is skipped like a partial one.
+// average, no count, and they neither extend nor break the streak. An `under` or `below` day breaks it; a day
+// with no target is skipped like a partial one.
 export function rollingStats(
   summaries: readonly FuelDaySummary[],
   window: number,
@@ -139,20 +157,20 @@ export function rollingStats(
   let cal = 0;
   let protein = 0;
   let counted = 0;
-  const tally = { hit: 0, close: 0, under: 0 };
+  const tally = { hit: 0, close: 0, under: 0, below: 0 };
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const s = byDay.get(d);
     if (!s || s.partial.effective) continue;
     counted++;
     cal += s.totals.cal;
     protein += s.totals.proteinG;
-    if (s.status === 'hit' || s.status === 'close' || s.status === 'under') tally[s.status]++;
+    if (s.status && s.status !== 'partial') tally[s.status]++;
   }
   let streak = 0;
   for (let d = to; d >= from; d = addDays(d, -1)) {
     const s = byDay.get(d);
     if (!s || s.partial.effective || s.status == null) continue;
-    if (s.status === 'under') break;
+    if (s.status === 'under' || s.status === 'below') break;
     streak++;
   }
   return {
