@@ -102,7 +102,7 @@ The profile holds free lowercase allergen tags, allergen notes and diet notes (S
 - A log item's own tags become the entry's snapshot; they never hide a match its library food has.
 - **Foods missing allergens** (Settings › Fuel): every library food with `allergens: null`, usuals first, 50 at a
   time (`searchFoods {needsAllergens}`; combos are left out, theirs are their parts'). "None" saves `[]` in one tap,
-  "Add tags" takes typed ones. Both go through `setFoodAllergens(id, tags)`, which re-reads the row and changes that
+  "Add tags" takes typed ones. Both go through `setFoodAllergens(id, tags, was)`, which re-reads the row and changes that
   one field, so an edit made elsewhere meanwhile survives. It also sends what the row showed: a food whose
   tags were set elsewhere since is left alone, and the row shows those tags and says so. A fixed row stays where it is with what it saved and a
   Change button, so the next food's None never moves under the finger; it is gone the next time Settings opens. Not

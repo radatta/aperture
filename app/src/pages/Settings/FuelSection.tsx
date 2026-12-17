@@ -503,11 +503,11 @@ function ImportCard() {
     setState({ step: 'done', parsed, result: total });
   }
 
-  // The Import button is gone by then: the focus goes to what it did.
+  // The Import button is gone by then: the focus goes to what it did, unless it has moved to another field.
   const doneRef = useRef<HTMLElement>(null);
   const done = state.step === 'done';
   useEffect(() => {
-    if (done) doneRef.current?.focus();
+    if (done && document.activeElement === document.body) doneRef.current?.focus();
   }, [done]);
 
   return (

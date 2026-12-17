@@ -95,7 +95,7 @@ and the hours; `habitNudges.ts` Log's and Flux's own rules.
   can land a few minutes after it (a delivery retry, or Log's and Flux's 2-min grace). A Fuel nudge whose time falls outside
   doesn't go that day — not moved, not sent late — and that is decided once, so widening the hours afterwards
   brings back only the times still to come (the maintainer, 2026-12-16). A Log or Flux nudge isn't due outside them.
-- A stored window both writers would refuse sends nothing. That and a family's throw are logged as `nudge_error`
+- A stored window both writers would refuse sends nothing. That and a nudge's throw are logged as `nudge_error`
   (`family`, the error's name).
 - **A change counts from when it is made:** a new Log gap, Flux target or either hour stamps the arm time of the Log
   and Flux nudges it moves (a day start moved earlier too, when it opens the window sooner), and of a Fuel nudge whose time new hours take back in (`nudgeRearmKeys`), like switching one back on, so a shorter gap never makes one overdue at

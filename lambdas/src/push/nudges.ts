@@ -16,8 +16,8 @@ import { habitDecide } from './habits';
 
 // The one source of every nudge but the two rituals (docs/areas/tasks/reminders.md → §2b; rituals.ts keeps
 // clock times of its own). It owns what the nudges share — never caught up, the toggles, one reading of the
-// settings, the day's hours, the dedup key, and that one family's failure costs only that family — and asks each
-// family what falls due: Fuel at its clock times from the day's food (fuelNudges.ts), Log and Flux a gap after the
+// settings, the day's hours, the dedup key, and that a failure costs only its own nudges — and asks each family
+// what falls due: Fuel at its clock times from the day's food (fuelNudges.ts), Log and Flux a gap after the
 // last one (habits.ts). Dedup, the guard, the send and its retries are the tick's own.
 
 export interface NudgeTick {

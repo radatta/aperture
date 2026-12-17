@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import type { FoodInput } from '@aperture/shared';
 import { createStubClient } from '../../data/stubClient';
 import { renderWithProviders } from '../../test/utils';
+import { useFuelTargets } from '../../data/hooks/useFuel';
 import { AllergensCard } from './AllergensCard';
 
 const stub = () => createStubClient({ seed: false, storageKey: `allergens-${Math.random()}` });
@@ -98,6 +99,37 @@ describe('Settings › Fuel: foods missing allergens', () => {
     await user.click(change);
     await user.click(screen.getByRole('button', { name: 'None for Sample dip' }));
     await waitFor(async () => expect(await stored()).toEqual([]));
+  });
+
+  it('the row never leaves while the save’s reads come back in any order: the message and the focus survive', async () => {
+    const api = stub();
+    const { food: dip } = await api.upsertFood(food('Sample dip'));
+    await api.upsertFood(food('Sample zed'));
+    const real = api.getNutritionTargets.bind(api);
+    api.getNutritionTargets = async (...a) => {
+      await new Promise((r) => setTimeout(r, 50)); // later than the list's own read
+      return real(...a);
+    };
+    // Settings › Fuel reads the targets beside the card, and a save waits for every read it sets off.
+    function Both() {
+      const targets = useFuelTargets();
+      return targets.data === undefined ? null : <AllergensCard />;
+    }
+    const user = userEvent.setup();
+    renderWithProviders(<Both />, { api });
+    const none = await screen.findByRole('button', { name: 'None for Sample dip' });
+    await api.setFoodAllergens(dip.id, ['allergen_x'], null);
+    const counts = new Set<number>();
+    const seen = new MutationObserver(() => counts.add(document.querySelectorAll('li').length));
+    seen.observe(document.body, { childList: true, subtree: true });
+    await user.click(none);
+    await screen.findByText('Saved: allergen_x');
+    seen.disconnect();
+    expect([...counts]).toEqual([2]);
+    screen.getByText(/changed somewhere else since: allergen_x/);
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: 'Change tags for Sample dip' }),
+    );
   });
 
   it('the form can’t open while None is saving, so its save never wipes typed tags', async () => {

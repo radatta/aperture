@@ -101,6 +101,7 @@ function FoodRow({
   async function save(next: string[]) {
     if (set.isPending) return;
     setError(null);
+    onKeep(tags); // first: the reads this save sets off can drop the food from the list before it returns
     try {
       const { food: now, stale } = await set.mutateAsync({ id: food.id, tags: next, was: tags });
       onKeep(now.allergens);

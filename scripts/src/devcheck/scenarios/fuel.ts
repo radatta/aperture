@@ -1215,7 +1215,7 @@ export const fuel: Scenario = {
       entry: 'ui',
       proves: ['ui-minimum-set'],
       async run(ctx) {
-        await ready(ctx);
+        await ready(ctx, 'seed');
         const tomorrow = (await shared()).addDays(made.today, 1);
         await ctx.ui.openSettings('fuel');
         const section = ctx.page.locator('#fuel');
