@@ -227,6 +227,10 @@ function CapacityField({ day, stored }: { day: string; stored: number | null }) 
     save: (capacityHours) => setCapacity.mutateAsync({ day, capacityHours }),
     reread: async () => (await reread(day)).capacityHours?.toString() ?? '',
   });
+  // In an empty box, half a number is no change to React ('' to ''), so onChange never ran: hand it over to be refused.
+  const readHalf = () => {
+    if (inputRef.current?.validity.badInput) field.onChange('');
+  };
 
   return (
     <div className="flex flex-col gap-2">
@@ -241,8 +245,15 @@ function CapacityField({ day, stored }: { day: string; stored: number | null }) 
           placeholder="—"
           value={field.text}
           onChange={(e) => field.onChange(e.target.value)}
-          onBlur={field.onBlur}
-          onKeyDown={(e) => e.key === 'Enter' && field.saveNow()}
+          onBlur={() => {
+            readHalf();
+            field.onBlur();
+          }}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter') return;
+            readHalf();
+            field.saveNow();
+          }}
           aria-invalid={field.error !== null}
           aria-describedby={field.error ? 'capacity-error' : undefined}
           className="w-32"

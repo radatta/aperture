@@ -95,6 +95,27 @@ describe('/tasks lenses', () => {
     }
   });
 
+  it.each(['leaving it', 'Enter'])(
+    'half a number typed into empty hours, then %s: it says why',
+    async (how) => {
+      const { api } = await seeded();
+      const write = vi.spyOn(api, 'setDayCapacity');
+      const user = userEvent.setup();
+      renderApp({ api, path: '/tasks' });
+      const box = await screen.findByLabelText<HTMLInputElement>('Hours available today');
+      let bad = true;
+      Object.defineProperty(box, 'validity', { get: () => ({ badInput: bad }) }); // jsdom never says so
+      await user.type(box, '-');
+      await (how === 'Enter' ? user.keyboard('{Enter}') : user.tab());
+      expect((await screen.findByRole('alert')).textContent).toContain('Enter hours');
+      bad = false; // emptied again
+      await user.click(box);
+      await user.tab();
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+      expect(write).not.toHaveBeenCalled();
+    },
+  );
+
   it('a preset tapped over half a number is saved', async () => {
     const { api } = await seeded();
     const user = userEvent.setup();

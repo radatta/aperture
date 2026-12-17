@@ -386,6 +386,12 @@ export const silentBugs: Scenario = {
       what: 'Half a number left in Hours, then another page and back → the stored hours show, and a click in and out keeps them',
     },
     {
+      id: 'half-number-says',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'Half a number in an empty Hours box → leaving it says why; a preset tapped over it saves',
+    },
+    {
       id: 'update-asks-kept',
       entry: 'ui',
       kind: 'edge',
@@ -747,7 +753,13 @@ export const silentBugs: Scenario = {
     {
       id: 'day',
       entry: 'ui',
-      proves: ['capacity-untouched', 'capacity-typed', 'half-number-left', 'intent-fails'],
+      proves: [
+        'capacity-untouched',
+        'capacity-typed',
+        'half-number-left',
+        'half-number-says',
+        'intent-fails',
+      ],
       title: 'Hours set by the API stay; typed, then emptied; a Day intent that fails, then saves',
       async run(ctx) {
         const date = await today(ctx);
@@ -785,6 +797,13 @@ export const silentBugs: Scenario = {
           await box.fill('');
           await box.press('Tab');
           await until('the hours to clear', async () => (await hours()) === null);
+
+          await box.press('-');
+          await box.press('Tab');
+          await alert(ctx, 'Enter hours').waitFor({ timeout: 15_000 });
+          await ctx.page.getByRole('button', { name: '6h', exact: true }).click();
+          await until('6 hours on the server', async () => (await hours()) === 6);
+          await alert(ctx, 'Enter hours').waitFor({ state: 'hidden', timeout: 15_000 });
 
           await ctx.ui.goto('/');
           await ctx.page.getByRole('button', { name: 'Morning', exact: true }).click();
