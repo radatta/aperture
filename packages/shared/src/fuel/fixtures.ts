@@ -1,6 +1,7 @@
 // Synthetic Fuel fixtures — invented foods, invented allergen tags, invented days. Nothing here is anyone's
 // real data (docs/ops/PUBLIC-CONTENT.md). The seed builder takes a tag and a start day so each dev run
-// imports rows no earlier run made (a deleted id stays deleted on re-import).
+// imports foods and entries no earlier run made (a deleted id stays deleted on re-import). A targets id comes from
+// its day alone: the dev check gives those its own (seedChunks, scripts/src/devcheck/scenarios/fuel.ts).
 import { addDays } from '../dates';
 import type { FoodInput } from './types';
 

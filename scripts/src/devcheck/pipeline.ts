@@ -1122,11 +1122,8 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
       if (was) r.appeared.push(...unknownFoods.filter((id) => !was.has(fuelRowOf(id).id)));
     }
     // A targets version can come back under an id the ledger saw deleted (an import names its own ids), so only
-    // one still pending or already reported left is accounted for.
-    const open = new Set([
-      ...pendingIds(after),
-      ...r.created.filter((c) => c.final === 'left').map((c) => c.id),
-    ]);
+    // one still pending, or this run's own (read back above), is accounted for.
+    const open = new Set([...pendingIds(after), ...r.created.map((c) => c.id)]);
     const versions = (await api.reads.getNutritionTargets()).versions
       .map((t) => fuelTargetsId(t.id))
       .filter((id) => !open.has(id));
