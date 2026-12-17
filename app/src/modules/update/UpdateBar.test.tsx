@@ -3,7 +3,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render as rtlRender, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from '../../test/deferred';
+import { SaveError } from '../../components/SaveError';
 import { countCalls, QUIET_CAP_MS, QUIET_MS } from '../../data/calls';
+import { useFieldSave } from '../../lib/useFieldSave';
 import { PomodoroContext, type PomodoroContextValue } from '../pomodoro/pomodoro-context';
 import { page } from './reload';
 import { ARM_MS, UpdateBarView } from './UpdateBar';
@@ -370,4 +372,63 @@ describe('the tap', () => {
       expect(page.reload).toHaveBeenCalledTimes(1);
     },
   );
+
+  // A field whose save fails (lib/useFieldSave), on a page that closes and opens again.
+  describe('over a save that failed', () => {
+    function Hours() {
+      const f = useFieldSave<string>({
+        id: 'test',
+        stored: '5',
+        parse: (text) => ({ value: text, text }),
+        save: () => Promise.reject(new Error('503')),
+        reread: () => Promise.resolve('5'),
+      });
+      return (
+        <>
+          <button onClick={() => f.put('6')}>6h</button>
+          {f.error && <SaveError error={f.error} onRetry={f.canRetry ? f.saveNow : undefined} />}
+        </>
+      );
+    }
+    const pages = (onHours: boolean) => (
+      <>
+        {onHours && <Hours />}
+        <UpdateBar paused={false} />
+      </>
+    );
+    const failed = async () => {
+      const r = render(pages(true));
+      await wait(ARM_MS);
+      press('6h');
+      await wait(0);
+      screen.getByRole('button', { name: 'Try again' });
+      return r;
+    };
+
+    it('asks over a save kept for a closed page, with no Show me; Update anyway reloads', async () => {
+      const { rerender } = await failed();
+      rerender(pages(false));
+      press('Update now');
+      await wait(QUIET_MS);
+      expect(says()).toContain('on another page');
+      expect(screen.queryByRole('button', { name: 'Show me' })).toBeNull();
+      expect(page.reload).not.toHaveBeenCalled();
+      await wait(ARM_MS);
+      press('Update anyway');
+      await wait(QUIET_MS);
+      expect(page.reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks over a kept save put back in its field; Show me goes to its Try again', async () => {
+      const { rerender } = await failed();
+      rerender(pages(false));
+      rerender(pages(true));
+      press('Update now');
+      await wait(QUIET_MS);
+      expect(says()).not.toContain('on another page');
+      press('Show me');
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Try again' }));
+      expect(page.reload).not.toHaveBeenCalled();
+    });
+  });
 });

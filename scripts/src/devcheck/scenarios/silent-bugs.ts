@@ -126,6 +126,7 @@ const backlogButton = (ctx: Ctx, t: DevTask) =>
   nightRow(ctx, t).getByRole('button', { name: 'Backlog', exact: true });
 
 const HOOK = 'app/src/lib/useFieldSave.test.tsx';
+const UPDATE_BAR = 'app/src/modules/update/UpdateBar.test.tsx';
 const FLUX = 'app/src/pages/Flux/ExerciseView.test.tsx';
 const SETTINGS_HOOK = 'app/src/data/hooks/useSettings.test.tsx';
 const SETTINGS = 'app/src/pages/Settings/Settings.test.tsx';
@@ -383,6 +384,28 @@ export const silentBugs: Scenario = {
       entry: 'ui',
       kind: 'edge',
       what: 'Half a number left in Hours, then another page and back → the stored hours show, and a click in and out keeps them',
+    },
+    {
+      id: 'update-asks-kept',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'Update now, with a failed save on a page since closed → it asks first, with no Show me',
+      offDev: {
+        file: UPDATE_BAR,
+        test: 'asks over a save kept for a closed page, with no Show me; Update anyway reloads',
+        why: 'needs a second build and a failed save in one run',
+      },
+    },
+    {
+      id: 'update-asks-back',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'Update now, back on the field whose save failed → it asks first; Show me goes to Try again',
+      offDev: {
+        file: UPDATE_BAR,
+        test: 'asks over a kept save put back in its field; Show me goes to its Try again',
+        why: 'needs a second build and a failed save in one run',
+      },
     },
     {
       id: 'reconnect-next-day',
