@@ -39,6 +39,31 @@ export function matrixToEuler(m: ArrayLike<number>): Euler {
   return { pitch: pitch * RAD2DEG, yaw: yaw * RAD2DEG, roll: roll * RAD2DEG };
 }
 
+// Inverse of matrixToEuler: R = Rz(roll)·Ry(yaw)·Rx(pitch), column-major 4×4.
+export function eulerToMatrix(e: Euler): number[] {
+  const rad = Math.PI / 180;
+  const [cx, sx] = [Math.cos(e.pitch * rad), Math.sin(e.pitch * rad)];
+  const [cy, sy] = [Math.cos(e.yaw * rad), Math.sin(e.yaw * rad)];
+  const [cz, sz] = [Math.cos(e.roll * rad), Math.sin(e.roll * rad)];
+  // prettier-ignore
+  return [
+    cz * cy, sz * cy, -sy, 0,
+    cz * sy * sx - sz * cx, sz * sy * sx + cz * cx, cy * sx, 0,
+    cz * sy * cx + sz * sx, sz * sy * cx - cz * sx, cy * cx, 0,
+    0, 0, 0, 1,
+  ];
+}
+
+// The product a·b of two column-major 4×4 rotations.
+export function times(a: ArrayLike<number>, b: ArrayLike<number>): number[] {
+  const m = new Array<number>(16).fill(0);
+  for (let col = 0; col < 4; col++)
+    for (let row = 0; row < 4; row++)
+      for (let k = 0; k < 4; k++)
+        m[col * 4 + row] = (m[col * 4 + row] ?? 0) + (a[k * 4 + row] ?? 0) * (b[col * 4 + k] ?? 0);
+  return m;
+}
+
 // Angle relative to a calibrated neutral pose (null neutral → raw angle).
 export function relativeTo(current: Euler, neutral: Euler | null): Euler {
   if (!neutral) return current;

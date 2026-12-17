@@ -9,6 +9,7 @@ import {
 } from '@aperture/shared/flux';
 import { FluxCore } from './core';
 import type { EngineDebug, FluxEngine, FluxEngineEvent } from './engine';
+import { eulerToMatrix } from './headPose';
 import type { Delegate, ErrorStage, Sample } from './protocol';
 import { mirrorForSide, type Side } from './side';
 
@@ -237,21 +238,6 @@ export function syntheticPose(def: ExerciseDefinition | null, tLead: number): Eu
         [def.axis]: (def.targetAmplitudeDeg / 2) * Math.sin(2 * Math.PI * def.targetCadenceHz * t),
       };
   }
-}
-
-// Inverse of matrixToEuler: R = Rz(roll)·Ry(yaw)·Rx(pitch), column-major 4×4.
-export function eulerToMatrix(e: Euler): number[] {
-  const rad = Math.PI / 180;
-  const [cx, sx] = [Math.cos(e.pitch * rad), Math.sin(e.pitch * rad)];
-  const [cy, sy] = [Math.cos(e.yaw * rad), Math.sin(e.yaw * rad)];
-  const [cz, sz] = [Math.cos(e.roll * rad), Math.sin(e.roll * rad)];
-  // prettier-ignore
-  return [
-    cz * cy, sz * cy, -sy, 0,
-    cz * sy * sx - sz * cx, sz * sy * sx + cz * cx, cy * sx, 0,
-    cz * sy * cx + sz * sx, sz * sy * cx - cz * sx, cy * cx, 0,
-    0, 0, 0, 1,
-  ];
 }
 
 // A single dot that follows the synthetic head, so screenshots show the overlay layer is live.

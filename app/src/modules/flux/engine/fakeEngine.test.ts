@@ -1,8 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import { EXERCISES, getExercise, type ExerciseEvent } from '@aperture/shared/flux';
+import {
+  EXERCISES,
+  getExercise,
+  type Euler,
+  type ExerciseEvent,
+  type ExerciseId,
+} from '@aperture/shared/flux';
 import { FluxCore } from './core';
-import { createFakeEngine, eulerToMatrix, syntheticPose } from './fakeEngine';
-import { matrixToEuler } from './headPose';
+import { createFakeEngine, syntheticPose } from './fakeEngine';
+import { eulerToMatrix, matrixToEuler, times } from './headPose';
 import type { FluxEngineEvent } from './engine';
 import { mirrorForSide, type Side } from './side';
 import { stubCanvas2d } from '../../../test/canvas';
@@ -46,6 +52,50 @@ describe('syntheticPose', () => {
         events.map((e) => e.type),
         `${id} side ${side}`,
       ).toContain('setCompleted');
+    }
+  });
+});
+
+describe('a tilted camera', () => {
+  // The whole synthetic set of one exercise, seen by a camera tilted by `cam` from the first frame on.
+  function wholeSet(id: ExerciseId, side: Side, cam: Euler) {
+    const def = mirrorForSide(getExercise(id), side);
+    const core = new FluxCore();
+    const see = (pose: Euler) => times(eulerToMatrix(cam), eulerToMatrix(pose));
+    core.frame(see(syntheticPose(null, 0)), 1);
+    core.calibrate();
+    core.selectExercise(id, side);
+    core.control({ type: 'start' });
+    const events: ExerciseEvent[] = [];
+    let rom: Euler | undefined;
+    for (let i = 1; i < 30 * 240 && !events.some((e) => e.type === 'setCompleted'); i++) {
+      const t = i / 30;
+      const r = core.frame(see(syntheticPose(def, t)), 1 + t * 1000);
+      events.push(...(r?.events ?? []));
+      rom = r?.sample.rom;
+    }
+    const done = events.find((e) => e.type === 'setCompleted');
+    if (done?.type !== 'setCompleted' || !rom) throw new Error(`${id} ${side} never completed`);
+    return { types: events.map((e) => e.type), summary: done.summary, rom };
+  }
+
+  it('every exercise reads the same set through a low, rolled camera as through a level one', () => {
+    for (const { id } of EXERCISES) {
+      for (const side of ['a', 'b'] as Side[]) {
+        const at = `${id} side ${side}`;
+        const level = wholeSet(id, side, { pitch: 0, yaw: 0, roll: 0 });
+        const tilted = wholeSet(id, side, { pitch: 25, yaw: 0, roll: 12 });
+        expect(tilted.types, at).toEqual(level.types);
+        expect(tilted.types, at).not.toContain('postureWarning');
+        expect(tilted.summary.count, at).toBe(level.summary.count);
+        for (const key of ['avgPeakDeg', 'avgErrorDeg'] as const) {
+          const want = level.summary[key];
+          if (want === undefined) expect(tilted.summary[key], at).toBeUndefined();
+          else expect(Math.abs((tilted.summary[key] ?? NaN) - want), at).toBeLessThan(0.5);
+        }
+        for (const axis of ['pitch', 'yaw', 'roll'] as const)
+          expect(Math.abs(tilted.rom[axis] - level.rom[axis]), `${at} ${axis}`).toBeLessThan(2);
+      }
     }
   });
 });
