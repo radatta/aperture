@@ -17,7 +17,7 @@ export interface PushRegistryUser {
 }
 
 // The series clock's row. `doneDay`: the last app day whose occurrences were made (null: none yet, or a series was
-// saved since). `nextAt`: nothing to do before it.
+// saved or the day start moved earlier since). `nextAt`: nothing to do before it.
 export interface SeriesClockRow {
   userId: string;
   doneDay: string | null;
@@ -104,8 +104,8 @@ export class PushRegistry {
       if (!(err instanceof ConditionFailedError)) throw err;
     }
   }
-  // A series was saved: due at once, whatever the row said. A pass already running marks on the version it read,
-  // so its mark is refused and the next tick sees the new series.
+  // A series was saved, or the day start moved earlier: due at once, whatever the row said. A pass already running
+  // marks on the version it read, so its mark is refused and the next tick sees the change.
   async armSeries(userId: string, now: number): Promise<void> {
     await this.writes.put(this.dueItem(userId, now));
   }

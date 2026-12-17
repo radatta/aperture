@@ -28,7 +28,7 @@ export interface SeriesTickDeps {
   google: GoogleGateway;
   now: () => number;
   rows: () => Promise<SeriesClockRow[]>;
-  remaining?: () => number; // ms before the Lambda is stopped; none → no limit
+  remaining?: () => number; // ms before the Lambda is stopped; none → no floor, and the calendar gets a load's 3 s
   log?: (line: string) => void;
 }
 
@@ -54,12 +54,14 @@ export async function runSeriesTick(deps: SeriesTickDeps): Promise<void> {
         now: deps.now,
         google: deps.google,
       });
-      // The day as getDay judges it: the user's zone and day start, read now.
-      const { dayStartHour } = await backend.getSettings();
+      // The day as getDay judges it: the user's zone and day start, read now. Consistent: a day start just moved
+      // earlier made this row due (updateSettings), and a mark at the old hour would undo that.
+      const { dayStartHour } = await backend.getSettings({ consistent: true });
       const day = dayKeyInZone(now, USER_TIME_ZONE, dayStartHour);
       // Made already: the day start moved later since the mark. Only the next time is put right.
       const made = row.doneDay !== null && row.doneDay >= day;
-      if (!made) await backend.openDay(day, deps.remaining && deps.remaining() - SYNC_TAIL_MS);
+      if (!made)
+        await backend.openDay(day, deps.remaining && Date.now() + deps.remaining() - SYNC_TAIL_MS);
       const doneDay = made ? row.doneDay! : day;
       const marked = await registry.markSeries(
         row,

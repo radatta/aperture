@@ -3,7 +3,7 @@ import { addDays, occurrenceId, userDueEpoch } from '@aperture/shared';
 import type { UpsertSeriesInput } from '@aperture/shared';
 import { BackendClient } from './backend';
 import { InMemoryDoc } from './ddb/DocClient';
-import { PUSH_PK, pushSk } from './ddb/keys';
+import { pk as userPk, PUSH_PK, pushSk, sk } from './ddb/keys';
 import { PushRegistry } from './ddb/pushRegistry';
 import { Repo } from './ddb/repo';
 import { liveWrites } from './ddb/writes';
@@ -188,6 +188,23 @@ describe('the series clock', () => {
     expect(days.sort()).toEqual([D, addDays(D, 1)]);
   });
 
+  it('a settings read that lags behind an earlier day start does not bring the old hour back', async () => {
+    const { doc, at, client, tick, row, lines } = setup();
+    const b = client();
+    await b.updateSettings({ dayStartHour: 8 });
+    await b.upsertSeries(daily());
+    await tick();
+    const key = [userPk('u1'), sk.settings()] as const;
+    const old = await doc.get(...key, { consistent: true });
+    at(addDays(D, 1), '06:00'); // still D by the old hour
+    await b.updateSettings({ dayStartHour: 4 });
+    lines.length = 0;
+    doc.staleNextGets(...key, old, 5);
+    await tick();
+    expect(lines).toEqual([{ event: 'series_day', day: addDays(D, 1), marked: true }]);
+    expect(await row()).toMatchObject({ nextAt: userDueEpoch(addDays(D, 2), '04:00') });
+  });
+
   it('a settings save that moves no hour earlier, or with no series, leaves the clock alone', async () => {
     const { client, tick, row } = setup();
     await client('none').updateSettings({ dayStartHour: 2 });
@@ -226,6 +243,30 @@ describe('the series clock', () => {
     const [t] = (await b.listTasks()).filter((x) => x.seriesId === s.id);
     expect(Boolean(t!.gcalEventId)).toBe(event);
     expect(Boolean(t!.gcalSyncError)).toBe(!event);
+  });
+
+  it('the calendar’s time runs from the start of the pass: its settings read spends it too', async () => {
+    const { doc, client, tick } = setup();
+    const b = client();
+    await b.completeGoogleConnect('A');
+    const s = await b.upsertSeries(daily({ dueOffsetDays: 0, dueTime: '23:00' }));
+    const t0 = Date.now();
+    let spent = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => t0 + spent);
+    let reads = 0;
+    const get = doc.get.bind(doc);
+    doc.get = async (pk, key, o) => {
+      if (key === sk.settings() && ++reads === 2) spent += 5_000; // openDay's own
+      return get(pk, key, o);
+    };
+    try {
+      await tick({ remaining: () => 14_000 - spent }); // 9 s left after it
+    } finally {
+      clock.mockRestore();
+    }
+    const [t] = (await b.listTasks()).filter((x) => x.seriesId === s.id);
+    expect(t).toMatchObject({ gcalSyncError: expect.stringContaining('not attempted') as string });
+    expect(t!.gcalEventId ?? null).toBeNull();
   });
 
   it('an outage across the day start is caught up the same day; a whole missed day stays missed', async () => {

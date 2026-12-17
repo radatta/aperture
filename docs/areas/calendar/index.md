@@ -142,7 +142,7 @@ on, with no toggle; reverting it is one line in `liveGoogle.ts`.
 | Task change                                          | Event                                                                                                                         |
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | gains a time (create, edit, bulk, MCP) — no event    | created                                                                                                                       |
-| a timed series occurrence spawned (poller, `getDay`) | created, like a timed create — inside the bulk budget, the rest marked for Retry ([recurring](../tasks/recurring.md) D8, D10) |
+| a timed series occurrence spawned (poller, `getDay`) | created, like a timed create — inside its time budget, the rest marked for Retry ([recurring](../tasks/recurring.md) D8, D10) |
 | gains a time — a block already exists                | **moved** to end at the deadline (no duplicate)                                                                               |
 | day / time / estimate / title changes                | patched (`events.patch`) — **only what the event lacks** (the window moves as one)                                            |
 | untimed task with a block, renamed                   | title patched; a day move leaves it (gcal owns that clock)                                                                    |

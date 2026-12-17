@@ -468,7 +468,8 @@ const INACTIVE_TOKEN: PlaceTokenStatus = {
 // Calendar inserts in flight at once for a bulk create (createTasks) or a day's series spawns (syncCreated), and
 // how long — measured from the call's start, so the task writes count — new ones may start for. Worst case: budget (3 s) + one
 // sync's two Google fetches at GOOGLE_TIMEOUT_MS each (token refresh + insert, liveGoogle.ts) = 11 s,
-// plus the uncapped-but-fast SSM token read and a few DynamoDB writes — inside the 15 s Lambda timeout.
+// plus the uncapped-but-fast SSM token read and a few DynamoDB writes — inside the 15 s Lambda timeout. The poller's
+// day pass brings its own deadline instead (seriesTick.ts).
 const SYNC_CONCURRENCY = 4;
 const BULK_SYNC_BUDGET_MS = 3_000;
 // A calendar pull's budget (pullCalendar), from the request's start: unlike a paste, nothing is
@@ -2896,18 +2897,19 @@ export class BackendClient implements ApiClient {
   }
   // What a new day does to the tasks: today's due occurrences, then the stale sweep. No Day row: that one says
   // the app opened the day (peekDay), and the poller's clock pass (seriesTick.ts) runs this too. Not an RPC.
-  // `syncMs`: how long from the spawn's start new calendar calls may start. The default fits a load's 15 s; the
-  // poller passes what its tick has left. Returns whether the user has an active series.
-  async openDay(day: string, syncMs = BULK_SYNC_BUDGET_MS): Promise<boolean> {
+  // `syncBy`: no new calendar call starts after it. The default fits a load's 15 s; the poller passes its own tick's.
+  // Returns whether the user has an active series.
+  async openDay(day: string, syncBy = Date.now() + BULK_SYNC_BUDGET_MS): Promise<boolean> {
     // Refused, never clamped: a day after the user's app day (their zone, their day start) would sweep
     // today's plan. Past days stay allowed — Night at 2am reads yesterday's key by design.
     if (!isDayKey(day)) throw new Error('Invalid day');
-    const { dayStartHour } = await this.ensureSettings();
+    // Consistent: the poller runs this seconds after the day start was changed, and the old hour would refuse the day.
+    const { dayStartHour } = await this.ensureSettings({ consistent: true });
     if (day > dayKeyInZone(this.now(), USER_TIME_ZONE, dayStartHour))
       throw new Error(FUTURE_DAY_ERROR);
     // The sweep judges the list the spawn left: an eventual re-read could miss today's copy and send
     // yesterday's to backlog instead of dropping it.
-    const { active, known } = await this.materializeDueSeries(day, syncMs);
+    const { active, known } = await this.materializeDueSeries(day, syncBy);
     await this.sweepStalePlanned(day, known);
     return active;
   }
@@ -2932,13 +2934,12 @@ export class BackendClient implements ApiClient {
   // `known`: the task list as it left it (the sweep reuses it); none when it read none.
   private async materializeDueSeries(
     day: string,
-    syncMs: number,
+    syncBy: number,
   ): Promise<{ active: boolean; known?: Task[] }> {
     const active = (await this.repo.listSeries()).filter((s) => s.active);
     if (active.length === 0) return { active: false };
     const due = active.filter((s) => seriesDueOn(s, day));
     if (due.length === 0) return { active: true };
-    const deadline = Date.now() + syncMs; // from here: the reads and the spawn writes spend it too
     // The steady state (everything already spawned) reads eventually; a spawn about to happen re-reads
     // consistently first, since a duplicate would now also duplicate a Google event.
     let tasks = await this.repo.listTasks();
@@ -2982,7 +2983,7 @@ export class BackendClient implements ApiClient {
     } finally {
       // Whatever spawned gets its event or its Retry note, even when a later write threw: the next getDay
       // sees these as spawned and never syncs them again.
-      synced = await this.syncCreated(spawned, deadline, []);
+      synced = await this.syncCreated(spawned, syncBy, []);
     }
     return { active: true, known: [...tasks, ...theirs, ...synced] };
   }
@@ -3481,8 +3482,8 @@ export class BackendClient implements ApiClient {
   }
 
   // --- Settings ---
-  async getSettings(): Promise<Settings> {
-    return this.ensureSettings();
+  async getSettings(opts?: { consistent?: boolean }): Promise<Settings> {
+    return this.ensureSettings(opts);
   }
   async updateSettings(patch: SettingsPatch): Promise<Settings> {
     // Allowlist first: googleAccounts, userId, deletedAt… are never the client's to set.

@@ -97,7 +97,8 @@ until}`. The anchor is the user's today (`USER_TIME_ZONE`, the day boundary from
   - **Calendar** (the maintainer, 2026-11-18): each timed occurrence gets its Google Calendar event like
     any timed task — the prep block ending at the deadline — made by whoever spawns it, `getDay` or the poller,
     (`syncCalendar(null, task)`; the Lambda's `syncCreated`, shared with `createTasks`, so several on one
-    `getDay` stay inside the bulk budget: a failure stops the rest, marked for Retry). The task read before
+    `getDay` stay inside the bulk budget, and a pass inside what its tick has left less 10 s: a failure stops the rest,
+    marked for Retry). The task read before
     a spawn is consistent, since a duplicate spawn would now also duplicate an event; D10's fixed id closes
     the race that was left, and only the spawner whose put lands makes the event. A `getDay` for a past day can make a past-dated event, as a
     timed create with a past time does. Cleanup: deleting an occurrence deletes its event first.
@@ -147,7 +148,7 @@ until}`. The anchor is the user's today (`USER_TIME_ZONE`, the day boundary from
     changes nothing. Moving the day start earlier makes the row due again (`updateSettings`), so the next
     day's copies come at the new hour.
   - **On the clock from:** any save of an active series (`upsertSeries`, so `create_series` too; due at the next tick, so
-    today's copy needs no app), or a load that creates a Day row. A user whose series predate this joins at their
+    today's copy needs no app), a day start moved earlier (`updateSettings`), or a load that creates a Day row. A user whose series predate this joins at their
     first load of a new day after the deploy; until then only the app makes theirs. Either write failing is logged
     (`series_clock_failed`), never shown: the series is saved, and the next day's first load repairs it.
   - **Fixed id:** `occurrenceId(seriesId, day)` — the day's midnight as a ULID's time, then the series' own random
