@@ -284,6 +284,28 @@ describe('Settings › Fuel: import', () => {
     );
   });
 
+  it('an import that ends while another field is typed in leaves the focus there', async () => {
+    const api = stub();
+    const user = userEvent.setup();
+    renderWithProviders(<FuelSection />, { api });
+    await user.click(await screen.findByLabelText('Or paste it'));
+    await user.paste(fuelLibraryFixtureMd());
+    await user.click(screen.getByRole('button', { name: 'Check' }));
+    const go = await screen.findByRole('button', { name: 'Import' });
+    const real = api.importFuel.bind(api);
+    let land = () => {};
+    vi.spyOn(api, 'importFuel').mockImplementation(async (c) => {
+      await new Promise<void>((r) => (land = r));
+      return real(c);
+    });
+    await user.click(go);
+    const notes = screen.getByLabelText('Diet notes');
+    await user.click(notes);
+    land();
+    await screen.findByRole('region', { name: 'Import result' });
+    expect(document.activeElement).toBe(notes);
+  });
+
   it('a checked food on the allergen list warns in the check and the closed header', async () => {
     const api = stub();
     await api.setNutritionProfile({ allergens: [FX_ALLERGEN] });

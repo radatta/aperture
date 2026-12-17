@@ -132,6 +132,36 @@ describe('Settings › Fuel: foods missing allergens', () => {
     );
   });
 
+  it.each(['None', 'typed tags'])(
+    'a save by %s that lands while the next food’s tags are typed leaves the typing alone',
+    async (by) => {
+      const api = stub();
+      await api.upsertFood(food('Sample apple'));
+      await api.upsertFood(food('Sample dip'));
+      const real = api.setFoodAllergens.bind(api);
+      let land = () => {};
+      vi.spyOn(api, 'setFoodAllergens').mockImplementation(async (...a) => {
+        await new Promise<void>((r) => (land = r));
+        return real(...a);
+      });
+      const user = userEvent.setup();
+      renderWithProviders(<AllergensCard />, { api });
+      const none = await screen.findByRole('button', { name: 'None for Sample apple' });
+      if (by === 'None') await user.click(none);
+      else {
+        await user.click(screen.getByRole('button', { name: 'Add tags for Sample apple' }));
+        await user.keyboard('allergen_y{Enter}');
+      }
+      await user.click(screen.getByRole('button', { name: 'Add tags for Sample dip' }));
+      await user.keyboard('aller');
+      land();
+      await screen.findByText(by === 'None' ? 'Saved: no allergens' : 'Saved: allergen_y');
+      await user.keyboard('gen_x');
+      const form = within(screen.getByRole('form', { name: 'Allergens of Sample dip' }));
+      expect(form.getByLabelText<HTMLInputElement>(/^Allergen tags/).value).toBe('allergen_x');
+    },
+  );
+
   it('the form can’t open while None is saving, so its save never wipes typed tags', async () => {
     const api = stub();
     await api.upsertFood(food('Sample dip'));

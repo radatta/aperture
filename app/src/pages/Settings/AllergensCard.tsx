@@ -6,7 +6,7 @@ import { Card } from '../../components/Card';
 import { Field } from '../../components/Field';
 import { LoadError } from '../../components/LoadError';
 import { Text } from '../../components/Text';
-import { returnFocus, useDisclosure } from '../../lib/useDisclosure';
+import { returnFocus } from '../../lib/useDisclosure';
 import { useNeedsAllergens, useSetFoodAllergens } from '../../data/hooks/useFuel';
 import { tagsOf } from './allergenTags';
 import { SectionFlag } from './SettingsSection';
@@ -80,7 +80,9 @@ function FoodRow({
   onKeep: (tags: string[] | null) => void;
 }) {
   const set = useSetFoodAllergens();
-  const edit = useDisclosure();
+  const [open, setOpen] = useState(false);
+  const row = useRef<HTMLLIElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const openForm = () => {
@@ -88,15 +90,20 @@ function FoodRow({
     onKeep(tags);
     setText(tags?.join(', ') ?? '');
     setError(null);
-    edit.onOpen();
+    setOpen(true);
   };
-  // None goes away once it has saved; the focus goes to the button that stays.
+  // None goes away once it has saved and the form once it closes; the focus goes to the button that stays. A save
+  // can land while the next food's tags are being typed: then it stays there, or the rest of them is lost.
   const refocus = useRef(false);
   useEffect(() => {
-    if (!refocus.current || edit.open) return;
+    if (!refocus.current || open) return;
     refocus.current = false;
-    if (edit.triggerRef.current) returnFocus(edit.triggerRef.current);
+    if (trigger.current) returnFocus(trigger.current);
   });
+  const focusIsElsewhere = () => {
+    const el = document.activeElement;
+    return !!el && el !== document.body && !row.current?.contains(el);
+  };
 
   async function save(next: string[]) {
     if (set.isPending) return;
@@ -105,13 +112,13 @@ function FoodRow({
     try {
       const { food: now, stale } = await set.mutateAsync({ id: food.id, tags: next, was: tags });
       onKeep(now.allergens);
-      refocus.current = true;
+      refocus.current = !focusIsElsewhere();
       if (stale)
         return setError(
           `Its allergens were changed somewhere else since: ${saidOf(now.allergens)}. Nothing was saved here; choose again to replace that.`,
         );
       setText('');
-      if (edit.open) edit.onClose();
+      setOpen(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Couldn’t save — try again.'); // what was typed stays
     }
@@ -129,7 +136,7 @@ function FoodRow({
     </Button>
   );
   return (
-    <li className="flex flex-col gap-2">
+    <li ref={row} className="flex flex-col gap-2">
       {/* Fixed widths and a kept line: saving one food never moves the next one's buttons. */}
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 flex-1 flex-col">
@@ -142,7 +149,7 @@ function FoodRow({
               </Text>
             )}
           </Text>
-          <span role="status" className="min-h-5">
+          <span role="status" className="min-h-6">
             {tags && (
               <Text size="sm" tone="muted" className="break-words">
                 Saved: {saidOf(tags)}
@@ -150,11 +157,11 @@ function FoodRow({
             )}
           </span>
         </div>
-        {!edit.open && (
+        {!open && (
           <div className="flex w-40 shrink-0 justify-end gap-2">
             {!tags && none}
             <Button
-              ref={edit.triggerRef}
+              ref={trigger}
               variant="quiet"
               size="sm"
               aria-label={`${tags ? 'Change' : 'Add'} tags for ${food.name}`}
@@ -166,7 +173,7 @@ function FoodRow({
           </div>
         )}
       </div>
-      {edit.open && (
+      {open && (
         <form
           aria-label={`Allergens of ${food.name}`}
           className="flex flex-col gap-2"
@@ -201,7 +208,8 @@ function FoodRow({
               size="sm"
               onClick={() => {
                 setError(null);
-                edit.onClose();
+                refocus.current = true;
+                setOpen(false);
               }}
             >
               Cancel
