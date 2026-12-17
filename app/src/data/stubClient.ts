@@ -373,6 +373,7 @@ import {
 import { heuristicParse, takeStubParseFailure } from './stubParse';
 import {
   emptyFuelTables,
+  bowlFixture,
   fuelFoodFixtures,
   newFoodRow,
   FuelEngine,
@@ -3267,12 +3268,17 @@ class StubClient implements ApiClient {
     this.syncItem(item.id);
     return item;
   }
-  // Dev seed: the synthetic Fuel library (three usuals) and one targets version from long ago, so /fuel and
+  // Dev seed: the synthetic Fuel library (three usuals), one dish of its foods and one targets version from long ago, so /fuel and
   // Home's card have something to show. Rows, not engine calls: the constructor is synchronous.
   private seedFuel(): void {
     const now = this.now();
-    for (const input of fuelFoodFixtures())
-      this.store.foods.push(newFoodRow(input, { id: this.ulid(), userId: USER_ID, now }));
+    const add = (input: FoodInput) => {
+      const row = newFoodRow(input, { id: this.ulid(), userId: USER_ID, now });
+      this.store.foods.push(row);
+      return row.id;
+    };
+    const [bar, rice, yogurt] = fuelFoodFixtures().map(add);
+    add(bowlFixture({ bar: bar!, rice: rice!, yogurt: yogurt! }));
     this.store.nutritionTargets.push({
       ...this.base(),
       effectiveFrom: '2020-01-01',
