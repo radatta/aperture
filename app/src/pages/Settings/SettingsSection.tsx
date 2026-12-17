@@ -13,6 +13,8 @@ import type { Location } from 'react-router';
 import { Text } from '../../components/Text';
 import { ChevronRightIcon } from '../../components/icons';
 import { cx } from '../../lib/cx';
+import { FocusHomeContext, holdFocus } from '../../lib/focusHome';
+import type { FocusHome } from '../../lib/focusHome';
 import { returnFocus } from '../../lib/useDisclosure';
 import { useSettings } from '../../data/hooks/useSettings';
 
@@ -108,6 +110,7 @@ export function SettingsSection({
   const sectionRef = useRef<HTMLElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
 
   // A later arrival (a link, or Back to the entry it first came in on: a new location either way) opens it
   // again; the mount's own arrival is the initial state. Arrival never writes storage.
@@ -156,6 +159,18 @@ export function SettingsSection({
     writeOpen(id, next);
   }
 
+  // A Retry leaves with its focus: keep it on the card it was in, or on the content if that went too. Decided once
+  // React is done, and only if nothing else has focus by then.
+  const focusHome = useCallback<FocusHome>((leaving) => {
+    const content = contentRef.current;
+    const card = [...(content?.children ?? [])].find((c) => c.contains(leaving));
+    queueMicrotask(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      const to = card instanceof HTMLElement && card.isConnected ? card : content;
+      if (to?.isConnected) holdFocus(to);
+    });
+  }, []);
+
   const panelId = `settings-panel-${id}`;
   return (
     <section ref={sectionRef} id={id} className="flex flex-col gap-3">
@@ -196,7 +211,11 @@ export function SettingsSection({
       {/* No display or text-size class on the hidden wrapper: `hidden` must win, and fields keep 16px. */}
       <div ref={panelRef} id={panelId} hidden={!open}>
         <FlagContext.Provider value={register}>
-          <div className="flex flex-col gap-3">{children}</div>
+          <FocusHomeContext.Provider value={focusHome}>
+            <div ref={contentRef} className="flex flex-col gap-3">
+              {children}
+            </div>
+          </FocusHomeContext.Provider>
         </FlagContext.Provider>
       </div>
     </section>
