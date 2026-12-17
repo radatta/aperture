@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addDays, placeLensPath, todayKey } from '@aperture/shared';
+import type { ApiClient } from '@aperture/shared';
 import { createStubClient } from '../../data/stubClient';
-import { renderApp } from '../../test/utils';
+import { renderApp, timersAdopted } from '../../test/utils';
 
 beforeEach(() => globalThis.localStorage?.clear());
 afterEach(() => vi.restoreAllMocks());
@@ -136,6 +137,59 @@ describe('Places lens', () => {
     await user.click(await screen.findByRole('button', { name: 'Check off milk' }));
     expect(await screen.findByText('Couldn’t check that off — try again.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Check off milk' })).toBeTruthy();
+  });
+
+  describe('an errand with its focus timer running', () => {
+    // The stub's clock sits 7 minutes back while the timers start; a beat at real time banks the gap.
+    async function timedErrand() {
+      let behindMs = 7 * 60_000;
+      const api = createStubClient({
+        seed: false,
+        now: () => Date.now() - behindMs,
+        storageKey: `places-timer-${Math.random()}`,
+      });
+      await api.upsertPlace({ name: 'Market' });
+      const focus = async (title: string, place?: string) => {
+        const task = await api.createTask({ title, place });
+        await api.transitionTask(task.id, 'in_progress');
+        const input = { taskId: task.id, categoryId: null, kind: 'work' as const, day: DAY };
+        return { task, session: await api.startSession(input) };
+      };
+      const milk = await focus('milk', 'market');
+      const essay = await focus('essay');
+      behindMs = 0;
+      await api.heartbeatSession(milk.session.id);
+      await api.heartbeatSession(essay.session.id);
+      return { api, milk, essay };
+    }
+    const DAY = '2026-08-04';
+    const running = async (api: ApiClient) => (await api.listRunningSessions()).map((s) => s.id);
+
+    it('checking it off stops that timer and keeps its minutes; another task’s runs on', async () => {
+      const { api, milk, essay } = await timedErrand();
+      const user = userEvent.setup();
+      renderApp({ api, path: '/tasks?lens=places' });
+      await timersAdopted();
+      await user.click(await screen.findByRole('button', { name: 'Check off milk' }));
+      expect(await screen.findByText('Checked off “milk”.')).toBeTruthy();
+      expect(await running(api)).toEqual([essay.session.id]);
+      const done = (await api.getTask(milk.task.id))!;
+      expect(done.status).toBe('done');
+      expect(done.actualAccruedMin).toBeCloseTo(7, 0); // stopped before the finish, so they land on it
+    });
+
+    it('a stop that fails says so and leaves the errand and its timer as they were', async () => {
+      const { api, milk, essay } = await timedErrand();
+      vi.spyOn(api, 'stopSession').mockRejectedValue(new Error('stopSession failed (503)'));
+      const user = userEvent.setup();
+      renderApp({ api, path: '/tasks?lens=places' });
+      await timersAdopted();
+      await user.click(await screen.findByRole('button', { name: 'Check off milk' }));
+      expect(await screen.findByText('Couldn’t stop its timer — try again.')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Check off milk' })).toBeTruthy();
+      expect((await running(api)).sort()).toEqual([milk.session.id, essay.session.id].sort());
+      expect((await api.getTask(milk.task.id))!.status).toBe('in_progress');
+    });
   });
 
   it('a failed Add again says so and keeps the offer', async () => {
