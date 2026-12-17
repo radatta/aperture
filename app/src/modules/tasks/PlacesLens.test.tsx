@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { onlineManager } from '@tanstack/react-query';
 import { addDays, placeLensPath, todayKey } from '@aperture/shared';
 import type { ApiClient } from '@aperture/shared';
 import { createStubClient } from '../../data/stubClient';
@@ -202,6 +203,40 @@ describe('Places lens', () => {
       expect((await running(api)).sort()).toEqual([milk.session.id, essay.session.id].sort());
       expect((await api.getTask(milk.task.id))!.status).toBe('in_progress');
     });
+
+    // No signal: every read drops, as fetch does offline. The words name a timer only when the page shows one.
+    it.each([
+      { shown: true, words: 'Couldn’t stop its timer — try again.' },
+      { shown: false, words: 'Couldn’t check that off — try again.' },
+    ])(
+      'with no signal it fails at once (timer on the page: $shown); tapped again once it’s back, it works',
+      async ({ shown, words }) => {
+        const { api, milk, essay } = await timedErrand();
+        if (!shown) await api.stopSession(milk.session.id, 'completed');
+        const user = userEvent.setup();
+        const { client } = renderApp({ api, path: '/tasks?lens=places' });
+        client.setDefaultOptions({ queries: { retry: false, networkMode: 'always' } }); // as the app's own (queryClient.ts)
+        await timersAdopted();
+        const button = await screen.findByRole('button', { name: 'Check off milk' });
+        const read = vi
+          .spyOn(api, 'listRunningSessions')
+          .mockRejectedValue(new TypeError('Load failed'));
+        onlineManager.setOnline(false);
+        try {
+          await user.click(button);
+          expect(await screen.findByText(words)).toBeTruthy();
+          expect((await api.getTask(milk.task.id))!.status).toBe('in_progress');
+        } finally {
+          onlineManager.setOnline(true);
+          read.mockRestore();
+        }
+        await user.click(screen.getByRole('button', { name: 'Check off milk' }));
+        expect(await screen.findByText('Checked off “milk”.')).toBeTruthy();
+        expect(screen.queryByText(words)).toBeNull();
+        expect((await api.getTask(milk.task.id))!.status).toBe('done');
+        expect(await running(api)).toEqual([essay.session.id]);
+      },
+    );
   });
 
   it('a failed Add again says so and keeps the offer', async () => {

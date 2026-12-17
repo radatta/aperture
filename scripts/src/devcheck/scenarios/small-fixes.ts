@@ -66,6 +66,7 @@ type Parent = 'list' | 'editor' | 'shop' | 'open';
 // All set by `timer-tasks`; a step that fails skips the rest, so they are set when read.
 let place: DevPlace;
 let errand: DevTask;
+let untimed: DevTask; // an errand no timer ever ran on
 const parents = {} as Record<Parent, DevTask>;
 const started = {} as Record<Parent, DevTask>; // each parent's one unfinished part: its timer runs in the step
 
@@ -170,6 +171,12 @@ export const smallFixes: Scenario = {
       entry: 'ui',
       kind: 'nominal',
       what: 'Checking off a started errand stops its running timer, which is logged',
+    },
+    {
+      id: 'errand-no-signal',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'No signal: the errand stays and says so, naming a timer only if the page shows one; the next tap works, no reload',
     },
     {
       id: 'parent-timer-editor',
@@ -326,6 +333,7 @@ export const smallFixes: Scenario = {
         place = await writes.upsertPlace({ name: name(ctx, 'shop') });
         errand = await writes.createTask({ title: name(ctx, 'errand'), place: place.slug });
         await writes.transitionTask(errand.id, 'in_progress');
+        untimed = await writes.createTask({ title: name(ctx, 'untimed'), place: place.slug });
         for (const which of ['list', 'editor', 'shop', 'open'] as const) {
           const parent = await writes.createTask({
             title: name(ctx, `${which} parent`),
@@ -379,16 +387,30 @@ export const smallFixes: Scenario = {
     {
       id: 'errand',
       entry: 'ui',
-      proves: ['errand-timer'],
-      title: 'Check off the errand while its timer runs',
+      proves: ['errand-timer', 'errand-no-signal'],
+      title:
+        'No signal, then signal: check off an errand with no timer, then one with its timer running',
       run: (ctx) =>
         withTimer(ctx, errand, async (id) => {
           await ctx.ui.goto(`/tasks?lens=places&place=${place.slug}`);
-          await listOf(ctx)
-            .getByRole('button', { name: `Check off ${errand.title}`, exact: true })
-            .click();
-          await ctx.ui.expectText(`Checked off “${errand.title}”.`, 15_000);
-          await untilDone(ctx, errand);
+          const check = (t: DevTask) =>
+            listOf(ctx).getByRole('button', { name: `Check off ${t.title}`, exact: true });
+          for (const [t, words] of [
+            [untimed, 'Couldn’t check that off — try again.'],
+            [errand, STOP_FAILED],
+          ] as const) {
+            const i = await ctx.intercept('listRunningSessions', { abort: true });
+            try {
+              await check(t).click();
+              await ctx.ui.expectText(words, 15_000);
+            } finally {
+              await i.release();
+            }
+            if ((await statusOf(ctx, t)) === 'done') throw new Error(`${t.title} was checked off`);
+            await check(t).click();
+            await ctx.ui.expectText(`Checked off “${t.title}”.`, 15_000);
+            await untilDone(ctx, t);
+          }
           await expectStopped(ctx, errand, id);
         }),
     },
