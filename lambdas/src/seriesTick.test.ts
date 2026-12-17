@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { addDays, occurrenceId, userDueEpoch } from '@aperture/shared';
 import type { UpsertSeriesInput } from '@aperture/shared';
 import { BackendClient } from './backend';
@@ -141,7 +141,10 @@ describe('the series clock', () => {
       const quiet = doc.snapshot();
       await tick();
       expect(doc.snapshot()).toEqual(quiet);
-      for (const t of [turns, '05:01', '12:00']) {
+      at(day, turns);
+      await tick();
+      expect(lines.map((l) => l.day)).toEqual([day]);
+      for (const t of ['05:01', '12:00']) {
         at(day, t);
         await tick();
       }
@@ -165,6 +168,64 @@ describe('the series clock', () => {
     at(addDays(D, 1), '06:00');
     await tick();
     expect(lines).toEqual([{ event: 'series_day', day: addDays(D, 1), marked: true }]);
+  });
+
+  it('an earlier day start counts from the next day, not at the old hour once more', async () => {
+    const { at, client, tick, row, lines } = setup();
+    const b = client();
+    await b.updateSettings({ dayStartHour: 8 });
+    const s = await b.upsertSeries(daily());
+    await tick();
+    expect(await row()).toMatchObject({ nextAt: userDueEpoch(addDays(D, 1), '08:00') });
+    at(D, '21:00');
+    await b.updateSettings({ dayStartHour: 4 });
+    await tick();
+    lines.length = 0;
+    at(addDays(D, 1), '04:00');
+    await tick();
+    expect(lines).toEqual([{ event: 'series_day', day: addDays(D, 1), marked: true }]);
+    const days = (await b.listTasks()).filter((t) => t.seriesId === s.id).map((t) => t.seriesDay);
+    expect(days.sort()).toEqual([D, addDays(D, 1)]);
+  });
+
+  it('a settings save that moves no hour earlier, or with no series, leaves the clock alone', async () => {
+    const { client, tick, row } = setup();
+    await client('none').updateSettings({ dayStartHour: 2 });
+    expect(await row('none')).toBeNull();
+    const b = client();
+    await b.upsertSeries(daily());
+    await tick();
+    const marked = await row();
+    await b.updateSettings({ dayStartHour: 4 });
+    await b.updateSettings({ dayStartHour: 6 });
+    expect(await row()).toEqual(marked);
+  });
+
+  // The calendar work gets what the tick has left, not a fixed 3 s that slow reads could use up first.
+  it.each([
+    ['19 s left: the event is made', 19_000, true],
+    ['14 s left: no call starts that could not finish', 14_000, false],
+  ])('task reads that take 5 s, %s', async (_n, left, event) => {
+    const { doc, client, tick } = setup();
+    const b = client();
+    await b.completeGoogleConnect('A');
+    const s = await b.upsertSeries(daily({ dueOffsetDays: 0, dueTime: '23:00' }));
+    const t0 = Date.now();
+    let spent = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => t0 + spent);
+    const query = doc.query.bind(doc);
+    doc.query = async (pk, prefix, o) => {
+      if (prefix === 'task#') spent += 2_500;
+      return query(pk, prefix, o);
+    };
+    try {
+      await tick({ remaining: () => left - spent });
+    } finally {
+      clock.mockRestore();
+    }
+    const [t] = (await b.listTasks()).filter((x) => x.seriesId === s.id);
+    expect(Boolean(t!.gcalEventId)).toBe(event);
+    expect(Boolean(t!.gcalSyncError)).toBe(!event);
   });
 
   it('an outage across the day start is caught up the same day; a whole missed day stays missed', async () => {

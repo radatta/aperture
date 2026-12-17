@@ -15,9 +15,12 @@ import { Repo } from './ddb/repo';
 import type { Writes } from './ddb/writes';
 import type { GoogleGateway } from './google/gateway';
 
-// Start no user's pass with less than this left before Lambda's own timeout: the calendar sync's 3 s budget and
-// the call it may already be in (a token and an insert, 4 s each), then the sweep and the mark.
-export const SERIES_PASS_MIN_MS = 14_000;
+// No new calendar call with less than this left before Lambda's own timeout: the one it may be in (a token and an
+// insert, 4 s each), then the sweep and the mark. Until then the pass may make events, however long its reads took:
+// with the app closed, nobody is there to tap Retry.
+const SYNC_TAIL_MS = 10_000;
+// Start no user's pass with less than this left: the tail, and time to read the tasks and begin.
+export const SERIES_PASS_MIN_MS = SYNC_TAIL_MS + 4_000;
 
 export interface SeriesTickDeps {
   doc: DocClient;
@@ -56,7 +59,7 @@ export async function runSeriesTick(deps: SeriesTickDeps): Promise<void> {
       const day = dayKeyInZone(now, USER_TIME_ZONE, dayStartHour);
       // Made already: the day start moved later since the mark. Only the next time is put right.
       const made = row.doneDay !== null && row.doneDay >= day;
-      if (!made) await backend.openDay(day);
+      if (!made) await backend.openDay(day, deps.remaining && deps.remaining() - SYNC_TAIL_MS);
       const doneDay = made ? row.doneDay! : day;
       const marked = await registry.markSeries(
         row,

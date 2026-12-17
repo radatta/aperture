@@ -38,7 +38,7 @@ export interface Task extends BaseEntity {
   categoryId: string | null;
   seriesId: string | null; // set when spawned from a recurring series
   // The day the series spawned this occurrence for — its identity within the series (recurrence.ts
-  // seriesHasOccurrence): getDay never spawns a second occurrence for a (series, day) that has one, whatever
+  // seriesHasOccurrence): neither getDay nor the poller spawns a second occurrence for a (series, day) that has one, whatever
   // happened to its plan row. Occurrences spawned before this field read back undefined (docs/areas/tasks/recurring.md D4).
   seriesDay?: string | null;
   // The Roll this task is a "rep" of, when picked from a Roll (see rolls.ts). Nullable — most tasks

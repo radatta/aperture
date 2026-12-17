@@ -2896,8 +2896,9 @@ export class BackendClient implements ApiClient {
   }
   // What a new day does to the tasks: today's due occurrences, then the stale sweep. No Day row: that one says
   // the app opened the day (peekDay), and the poller's clock pass (seriesTick.ts) runs this too. Not an RPC.
-  // Returns whether the user has an active series.
-  async openDay(day: string): Promise<boolean> {
+  // `syncMs`: how long from the spawn's start new calendar calls may start. The default fits a load's 15 s; the
+  // poller passes what its tick has left. Returns whether the user has an active series.
+  async openDay(day: string, syncMs = BULK_SYNC_BUDGET_MS): Promise<boolean> {
     // Refused, never clamped: a day after the user's app day (their zone, their day start) would sweep
     // today's plan. Past days stay allowed — Night at 2am reads yesterday's key by design.
     if (!isDayKey(day)) throw new Error('Invalid day');
@@ -2906,7 +2907,7 @@ export class BackendClient implements ApiClient {
       throw new Error(FUTURE_DAY_ERROR);
     // The sweep judges the list the spawn left: an eventual re-read could miss today's copy and send
     // yesterday's to backlog instead of dropping it.
-    const { active, known } = await this.materializeDueSeries(day);
+    const { active, known } = await this.materializeDueSeries(day, syncMs);
     await this.sweepStalePlanned(day, known);
     return active;
   }
@@ -2929,12 +2930,15 @@ export class BackendClient implements ApiClient {
   // unless it's a same-day timed one; a timed one makes its calendar event like any timed task, inside
   // the bulk budget so a getDay with several never nears the Lambda timeout (D8).
   // `known`: the task list as it left it (the sweep reuses it); none when it read none.
-  private async materializeDueSeries(day: string): Promise<{ active: boolean; known?: Task[] }> {
+  private async materializeDueSeries(
+    day: string,
+    syncMs: number,
+  ): Promise<{ active: boolean; known?: Task[] }> {
     const active = (await this.repo.listSeries()).filter((s) => s.active);
     if (active.length === 0) return { active: false };
     const due = active.filter((s) => seriesDueOn(s, day));
     if (due.length === 0) return { active: true };
-    const deadline = Date.now() + BULK_SYNC_BUDGET_MS; // from here: the spawn writes spend it too
+    const deadline = Date.now() + syncMs; // from here: the reads and the spawn writes spend it too
     // The steady state (everything already spawned) reads eventually; a spawn about to happen re-reads
     // consistently first, since a duplicate would now also duplicate a Google event.
     let tasks = await this.repo.listTasks();
@@ -3524,7 +3528,16 @@ export class BackendClient implements ApiClient {
         updatedAt: Math.max(now, (arm?.updatedAt ?? 0) + 1),
       });
     }
-    return this.repo.putSettings({ ...current, ...patch, updatedAt: now });
+    const next = { ...current, ...patch, updatedAt: now };
+    // An earlier day start: the poller's next pass was set by the old hour, so it looks again now. A later one
+    // rights itself at the old hour (seriesTick.ts). Read before the save, so a failed read never reports a save
+    // that landed as failed.
+    const rearm =
+      next.dayStartHour < current.dayStartHour &&
+      (await this.repo.listSeries()).some((s) => s.active);
+    const saved = await this.repo.putSettings(next);
+    await this.clockSeries('armSeries', rearm);
+    return saved;
   }
 
   // --- Reminders (push/service.ts) ---

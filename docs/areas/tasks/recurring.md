@@ -144,8 +144,8 @@ until}`. The anchor is the user's today (`USER_TIME_ZONE`, the day boundary from
     [INFRA §11](../../arch/INFRA.md)). The day is the user's, as `getDay` judges it (`USER_TIME_ZONE`,
     `dayStartHour`). The mark is written last and only over the row the pass
     read, so a pass that fails, is killed, or overlaps a series save runs again a minute later, and repeating it
-    changes nothing. After the day start is moved earlier, the next pass still comes at the old hour (a load
-    makes the day's copies sooner); the one after is on time.
+    changes nothing. Moving the day start earlier makes the row due again (`updateSettings`), so the next
+    day's copies come at the new hour.
   - **On the clock from:** any save of an active series (`upsertSeries`, so `create_series` too; due at the next tick, so
     today's copy needs no app), or a load that creates a Day row. A user whose series predate this joins at their
     first load of a new day after the deploy; until then only the app makes theirs. Either write failing is logged

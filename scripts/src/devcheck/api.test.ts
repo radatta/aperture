@@ -797,11 +797,13 @@ describe('createApiClient', () => {
         ['other', 'X'],
       ]);
       const calls: string[] = [];
+      const saved: { id?: string }[] = [];
       let listed = true;
       let late = true;
       const fetch: FetchLike = async (url, init) => {
         const method = url.split('/api/')[1]!;
         const id = (JSON.parse(init.body as string) as { args: string[] }).args[0]!;
+        if (method === 'upsertSeries') saved.push(id as { id?: string });
         if (method === 'listSeries') return reply(200, listed ? [{ id: 'S' }] : []);
         if (method !== 'listTasks') calls.push(`${method} ${id}`);
         if (method === 'listTasks')
@@ -825,7 +827,12 @@ describe('createApiClient', () => {
       };
       const ledger = memLedger();
       ledger.append({ run: 'r', op: 'created', id: 'S', via: SERIES_VIA });
-      return { api: createApiClient({ fetch, token: () => 't', ledger, run: 'r' }), tasks, calls };
+      return {
+        api: createApiClient({ fetch, token: () => 't', ledger, run: 'r' }),
+        tasks,
+        calls,
+        saved,
+      };
     };
 
     it('deleteSeries stops it, deletes every occurrence, a late one too, and deletes it last', async () => {
@@ -859,10 +866,13 @@ describe('createApiClient', () => {
     });
 
     it('editSeries writes only a recorded series, under its own id', async () => {
-      const { api } = seriesBff();
+      const { api, saved } = seriesBff();
       const input = { title: 'x', rule: { kind: 'daily' as const } };
       await expect(api.writes.editSeries('X', input, '2026-11-04')).rejects.toThrow();
       await api.writes.editSeries('S', input, '2026-11-04');
+      expect(saved).toEqual([
+        expect.objectContaining({ id: 'S', title: 'x', anchorDate: '2026-11-04' }),
+      ]);
     });
 
     it('deleteOccurrence deletes only a task of a recorded series', async () => {
