@@ -1,18 +1,16 @@
 import { usePomodoro } from './pomodoro-context';
 
-// Said where the finish was asked for; the timer's own row says it too.
+// Said where the finish was asked for; a timer that didn't stop says it on its own row too.
 export const STOP_FOCUS_ERROR = 'Couldn’t stop its timer — try again.';
 
-// Stops the focus timers on these tasks before a one-tap finish (an errand's check-off, a parent's Mark done), so
-// their minutes land and none runs on against a finished task. Throws, in words to show as they are, when a stop
-// didn't land: the caller then finishes nothing.
-export function useStopFocus(): (taskIds: string[]) => Promise<void> {
-  const { timers, stop } = usePomodoro();
+// stopWork for a one-tap finish (an errand's check-off, a parent's Mark done): no timer runs on against a finished
+// task, and its minutes land first. Throws, in words to show as they are, when the check or a stop didn't land: the
+// caller then finishes nothing.
+export function useStopFocus(): (taskIds: string | string[]) => Promise<void> {
+  const { stopWork } = usePomodoro();
   return async (taskIds) => {
-    for (const { session } of timers)
-      if (session.kind === 'work' && session.taskId && taskIds.includes(session.taskId))
-        await stop(session.id).catch(() => {
-          throw new Error(STOP_FOCUS_ERROR);
-        });
+    await stopWork(taskIds).catch(() => {
+      throw new Error(STOP_FOCUS_ERROR);
+    });
   };
 }

@@ -115,6 +115,32 @@ describe('marking a parent done', () => {
     },
   );
 
+  it.each(PLACES)('from $name stops a part’s timer this page never loaded', async (at) => {
+    const { api, parent, timers } = await settled(at.place);
+    vi.spyOn(api, 'listRunningSessions').mockResolvedValueOnce([]); // the page's own read, before they started
+    const { press } = await open(api, at.path, at.editor);
+    await screen.findAllByRole('button', { name: 'Mark done' });
+    await press();
+    await waitFor(async () => expect((await api.getTask(parent.id))!.status).toBe('done'));
+    expect(await running(api)).toEqual([timers.essay.id]);
+  });
+
+  it('with the running timers unreadable it says so and finishes nothing; the next tap works', async () => {
+    const { api, parent, timers } = await settled();
+    const { press } = await open(api, '/tasks?lens=backlog', false);
+    await screen.findAllByRole('button', { name: 'Mark done' });
+    const read = vi
+      .spyOn(api, 'listRunningSessions')
+      .mockRejectedValue(new Error('listRunningSessions failed (503)'));
+    await press();
+    expect(await screen.findByText(STOP_FAILED)).toBeTruthy();
+    expect((await api.getTask(parent.id))!.status).not.toBe('done');
+    read.mockRestore();
+    await press();
+    await waitFor(async () => expect((await api.getTask(parent.id))!.status).toBe('done'));
+    expect(await running(api)).toEqual([timers.essay.id]);
+  });
+
   it('refused over an open part, it leaves that part’s timer running', async () => {
     const { api, parent, draft, timers } = await family();
     await finish(api, draft.id);
