@@ -158,7 +158,13 @@ export interface DevNutritionProfile {
   activityNote?: string; // absent from an older Lambda
 }
 export interface DevFuelImportResult {
-  foods: { created: number; updated: number; unchanged: number; deletedEarlier: number };
+  foods: {
+    created: number;
+    updated: number;
+    unchanged: number;
+    deletedEarlier: number;
+    keptAllergens: number;
+  };
   entries: { created: number; unchanged: number; deletedEarlier: number };
   days: { written: number; unchanged: number };
   targets: { created: number; unchanged: number };

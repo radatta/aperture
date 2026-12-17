@@ -73,14 +73,18 @@ export interface AllergenFacts {
   unpublished: boolean;
 }
 
-// A combo's facts are its components' (a missing one counts as unpublished) plus any tags of its own, so a
-// combo saved without tags, or with an empty list, never hides what is in it.
+// A combo's facts are its components' plus any tags of its own, so a combo saved without tags, or with an empty
+// list, never hides what is in it. A part that is missing or has become a combo itself counts as unpublished: its
+// own stored tags don't say what is in it.
 export function allergenFacts(
   f: Pick<Food, 'allergens' | 'components'>,
-  byId: ReadonlyMap<string, Pick<Food, 'allergens'>>,
+  byId: ReadonlyMap<string, Pick<Food, 'allergens' | 'components'>>,
 ): AllergenFacts {
   if (!f.components?.length) return { tags: f.allergens ?? [], unpublished: f.allergens === null };
-  const parts = f.components.map((c) => byId.get(c.foodId)?.allergens ?? null);
+  const parts = f.components.map((c) => {
+    const part = byId.get(c.foodId);
+    return part && !part.components?.length ? part.allergens : null;
+  });
   return {
     tags: [...new Set([...(f.allergens ?? []), ...parts.flatMap((p) => p ?? [])])],
     unpublished: parts.includes(null),
@@ -313,8 +317,10 @@ export function checkTags(tags: readonly string[] | null | undefined): void {
   if (tags.length > FUEL_LIMITS.allergens)
     throw new Error(`At most ${FUEL_LIMITS.allergens} allergen tags`);
   for (const t of tags)
-    if (typeof t !== 'string' || !foldTag(t) || t.length > FUEL_LIMITS.allergenTag)
+    if (typeof t !== 'string' || !foldTag(t))
       throw new Error(`Invalid allergen tag "${String(t)}"`);
+    else if (t.length > FUEL_LIMITS.allergenTag)
+      throw new Error(`Allergen tag "${t}" is over ${FUEL_LIMITS.allergenTag} characters`);
 }
 
 export function checkFoodInput(f: FoodInput): void {

@@ -85,7 +85,7 @@ EventBridge Scheduler, once a minute ──▶ aperture-push-dispatch-<stage>
 
 One system for every nudge but the two rituals (which keep their own clock times, §2, outside the hours below).
 `lambdas/src/push/nudges.ts` is the poller's one source: never caught up, the toggles, one reading of the settings,
-the hours, the dedup key, and a throw that costs only its own family. It asks two deciders what falls due —
+the hours, the dedup key, and a throw that costs only its own: one Fuel kind, or Log and Flux. It asks two deciders what falls due —
 `fuelNudges.ts` (clock times the user sets, from the day's food and the last weigh-in: [Fuel §7](../fuel/index.md#7-nudges)) and `habits.ts` (Log and
 Flux, a gap after the last one, below). `packages/shared/src/nudges.ts` holds the settings, their defaults and check,
 and the hours; `habitNudges.ts` Log's and Flux's own rules.
@@ -138,7 +138,7 @@ hours**, so doing the thing resets it.
   reads nothing more. It caches each kind's last activity (Flux: the day's count too), hold and drop, which give the due time; the activity reads (one Log or Flux range query) and the
   Google read run only when that due time has come. Written with a condition on its `updatedAt`.
 - **Settings › Notifications:** the task reminders keep their card; the "Nudges" card holds the two rituals (their own
-  times), the nudge hours, then Fuel, Log and Flux, the four the hours bound. Each Fuel toggle has its time select
+  times), the nudge hours, then Fuel, Log and Flux, the five the hours bound. Each Fuel toggle has its time select
   (half hours) under it, and a muted line when that time is outside the hours, and one under the hours says when a start before the day start really begins.
   Each choice saves at once, in order, as its own key; nothing is disabled meanwhile, and an offline save fails rather
   than waiting unsaid. A choice that isn't saved — hours that end before they start, a refused save — says why under its
@@ -325,7 +325,8 @@ proves the whole chain. The BFF never holds the private key.
     stuck-tick bound below. Users are taken in an order rotated each
     minute, so one whose device keeps timing out can't delay the others every tick. The nudges add a plan read twice a day. The habit nudges add nothing to a quiet tick (their row is in
     the range); a due one adds a Log or Flux range Query and, for a user with Google, at most one busy read of
-    up to 3 s — one per due time, so at most the nudge hours ÷ the gap a kind a day, under a cent a month. A quiet tick writes no log line of its own; Lambda's START/END/REPORT lines come to about 17 MB a month
+    up to 3 s — one per due time, so at most the nudge hours ÷ the gap a kind a day, under a cent a month. Fuel's reads are in
+    [INFRA](../../arch/INFRA.md) → _Fuel_. A quiet tick writes no log line of its own; Lambda's START/END/REPORT lines come to about 17 MB a month
     per stage, against CloudWatch's free 5 GB.
   - Worst case is a tick stuck at the 20 s timeout every minute: 1,440 × 20 s × 0.25 GB = 7,200 GB-s, about
     **$0.12/day of compute**, about $0.15/day with DynamoDB and logs, with pushes capped by the guard.

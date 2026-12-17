@@ -62,7 +62,17 @@ async function world(settings: Partial<Settings> = {}) {
         .filter((l) => l.event === 'nudge_error'),
     notes: () =>
       push.sends.map((s) => (s.payload as { notification: Record<string, string> }).notification),
-    fuelReads: () => doc.queries.filter((q) => q.prefix.startsWith('fuel#')).length,
+    // The weigh-in walk is the one read of fuel#day from 14 days back.
+    failWeighIns: () => {
+      const real = doc.query.bind(doc);
+      doc.query = (pk, prefix, opts) =>
+        opts?.from?.includes(addDays(DAY, -13))
+          ? Promise.reject(new Error('throttled'))
+          : real(pk, prefix, opts);
+    },
+    fuelReads: () =>
+      doc.queries.filter((q) => q.prefix.startsWith('fuel#')).length +
+      doc.gets.filter((g) => g.key.includes(' fuel#')).length,
   };
   await repo.putPushSub({
     id: 'S1',
@@ -247,17 +257,27 @@ describe('Fuel: food left, weigh in, and the times', () => {
     await w.api.setWeighIn(DAY, { kg: 70 });
     const morning = (n: number) => w.sweep('07:58', '08:02', addDays(DAY, n));
     expect([await morning(1), await morning(2)]).toEqual([[], []]);
-    for (const n of [3, 4, 14, 60, 400]) expect(await morning(n)).toEqual(['08:00 fuelWeighIn']);
+    for (const n of [3, 4, 14, 60, 105, 106, 107, 400, 730])
+      expect(await morning(n)).toEqual(['08:00 fuelWeighIn']);
     expect(w.notes().map((n) => n.body)).toEqual(
-      [3, 4, 14, 60, 400].map((n) => `No weigh-in for ${n} days`),
+      [3, 4, 14, 60, 105, 106, 107, 400, 730].map((n) => `No weigh-in for ${n} days`),
     );
     expect(w.notes()[0]).toMatchObject({
       title: 'Weigh in',
       navigate: 'https://app.example/fuel/body',
     });
-    w.at(AT('09:00', addDays(DAY, 400)));
-    await w.api.setWeighIn(addDays(DAY, 400), { kg: 70 });
-    expect(await morning(401)).toEqual([]);
+    expect(await morning(731)).toEqual([]); // the known limit: over two years back reads as never weighed in
+    w.at(AT('09:00', addDays(DAY, 731)));
+    await w.api.setWeighIn(addDays(DAY, 731), { kg: 70 });
+    expect(await morning(732)).toEqual([]);
+    expect(await morning(734)).toEqual(['08:00 fuelWeighIn']);
+  });
+
+  it('a failing weigh-in read costs that nudge alone: Food left at the same minute still goes', async () => {
+    const w = await world({ ...FUEL_ONLY, nudgeFuelLog: false, nudgeFuelWeighInTime: '20:30' });
+    w.failWeighIns();
+    expect(await w.sweep('20:29', '20:31')).toEqual(['20:30 fuelProtein']);
+    expect(w.errors()[0]).toEqual({ event: 'nudge_error', family: 'fuel', error: 'Error' });
   });
 
   it('weigh in: never weighed, only a deleted weigh-in, or switched off: quiet', async () => {
@@ -290,7 +310,7 @@ describe('Fuel: food left, weigh in, and the times', () => {
       items: [{ name: 'Fixture feast', cal: 2000, proteinG: 120, fatG: 50, carbsG: 200 }],
     });
     const enough = await count('20:30', next);
-    expect(short).toBeGreaterThan(enough);
+    expect(short - enough).toBe(2); // the foods, and the profile's own row
     await w.api.setWeighIn(next, { kg: 70 });
     expect(await count('08:00', addDays(next, 1))).toBe(1);
   });

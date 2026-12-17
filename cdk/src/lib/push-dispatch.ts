@@ -13,8 +13,7 @@ const DISPATCH_ENTRY = fileURLToPath(
   new URL('../../../lambdas/src/pushDispatch.ts', import.meta.url),
 );
 
-// 20 s, under the schedule's 60 s rate, so two ticks never overlap — on dev, where no concurrency can be
-// reserved, that is the structural cap. The handler starts no send in its last 12 s (TICK_SAFETY_MS,
+// 20 s, under the schedule's 60 s rate, so two ticks never overlap, whatever concurrency is reserved. The handler starts no send in its last 12 s (TICK_SAFETY_MS,
 // lambdas/src/pushDispatch.ts), and each send is capped at 10 s (livePush.ts).
 export const PUSH_DISPATCH_TIMEOUT = Duration.seconds(20);
 

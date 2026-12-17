@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DevPushDevice, DevReminderSettings } from '../api';
 import { harnessPushId } from '../api';
 import type { Ctx } from '../scenario';
+import { AFTER_FIRE } from '../nudgeFire';
 import { fuelNudgesFire } from './fuel-nudges-fire';
 import { droppedForKeys } from './timed-reminders';
 
@@ -126,5 +127,6 @@ describe('fuel-nudges-fire', () => {
     const d = dev({ time: 'nudgeFuelProteinTime', on: 'nudgeFuelProtein' });
     await expect(run(d.ctx, 'evening-fire')).rejects.toThrow(/min of one day's nudge hours/);
     expect(d.calls).toEqual([]);
+    expect(d.patches).toEqual([AFTER_FIRE]);
   });
 });

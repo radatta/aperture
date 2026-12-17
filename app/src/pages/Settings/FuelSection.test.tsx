@@ -270,6 +270,10 @@ describe('Settings › Fuel: import', () => {
     await user.click(screen.getByRole('button', { name: 'Import' }));
     const done = await screen.findByRole('region', { name: 'Import result' });
     expect(done.textContent).toMatch(/Foods: 2 new/);
+    expect(done.textContent).toMatch(/1 row skipped/);
+    expect(document.activeElement).toBe(done);
+    expect(await closedHeader(user)).toBe('FuelNo targets');
+    await user.click(screen.getByRole('button', { name: /^Fuel/ }));
     expect(await api.searchFoods({ query: 'Sample' })).toHaveLength(2);
 
     await user.click(screen.getByRole('button', { name: 'Check' }));

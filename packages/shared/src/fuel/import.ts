@@ -81,7 +81,7 @@ export function normConfidence(v: unknown): FuelConfidence {
 // What the server refuses, checked here first: one row it won't take would stop the whole file, so the row is
 // skipped and named instead (lambdas/src/rpc/argSpecs.test.ts holds the two together). Names, amounts and notes
 // are trimmed; nothing else is, since a cut date, tag or link would be saved as a wrong fact.
-const MAX = { word: 64, label: 200, url: 2000 } as const;
+const MAX = { word: 64, label: 200, url: 20_000 } as const;
 
 // The first of these columns whose text is over `max`, as a skip reason.
 function tooLong(r: Record<string, unknown>, max: number, ...keys: string[]): string | null {

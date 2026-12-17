@@ -65,7 +65,8 @@ export const nudgeSource: CandidateSource = async (ctx) => {
   const windowOf = (d: string) => nudgeWindow(d, s, userDueEpoch, ctx.settings.dayStartHour ?? 4);
   const tick: NudgeTick = { s, day, win: windowOf(day), windowOf };
 
-  // One family's throw costs only its own nudges this tick, never the other's or the user's task reminders.
+  // A throw costs only its own this tick — one Fuel kind, or Log and Flux, which share a row — never the others or the
+  // user's task reminders.
   const decide = async <K extends FuelNudgeKind | HabitKind>(
     family: string,
     decider: NudgeDecider<K>,
@@ -80,7 +81,7 @@ export const nudgeSource: CandidateSource = async (ctx) => {
     }
   };
   const found = await Promise.all([
-    decide('fuel', fuelDecide, fuel),
+    ...fuel.map((kind) => decide('fuel', fuelDecide, [kind])),
     decide('habit', habitDecide, habits),
   ]);
   return found.flat().map(toCandidate);

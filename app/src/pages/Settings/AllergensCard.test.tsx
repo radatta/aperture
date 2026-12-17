@@ -77,6 +77,49 @@ describe('Settings › Fuel: foods missing allergens', () => {
     );
   });
 
+  it('tags set on another device first: None leaves them, shows them, and replaces them only when chosen again', async () => {
+    const api = stub();
+    const { food: dip } = await api.upsertFood(food('Sample dip'));
+    const user = userEvent.setup();
+    renderWithProviders(<AllergensCard />, { api });
+    const none = await screen.findByRole('button', { name: 'None for Sample dip' });
+    await api.setFoodAllergens(dip.id, ['allergen_x'], null);
+    await user.click(none);
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain(
+        'changed somewhere else since: allergen_x',
+      ),
+    );
+    const stored = async () => (await api.searchFoods({ query: 'dip' }))[0]!.allergens;
+    expect(await stored()).toEqual(['allergen_x']);
+    expect((await rows())[0]!.textContent).toContain('Saved: allergen_x');
+    const change = screen.getByRole('button', { name: 'Change tags for Sample dip' });
+    expect(document.activeElement).toBe(change);
+    await user.click(change);
+    await user.click(screen.getByRole('button', { name: 'None for Sample dip' }));
+    await waitFor(async () => expect(await stored()).toEqual([]));
+  });
+
+  it('the form can’t open while None is saving, so its save never wipes typed tags', async () => {
+    const api = stub();
+    await api.upsertFood(food('Sample dip'));
+    const real = api.setFoodAllergens.bind(api);
+    let land = () => {};
+    vi.spyOn(api, 'setFoodAllergens').mockImplementation(async (...a) => {
+      await new Promise<void>((r) => (land = r));
+      return real(...a);
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<AllergensCard />, { api });
+    await user.click(await screen.findByRole('button', { name: 'None for Sample dip' }));
+    await user.click(screen.getByRole('button', { name: 'Add tags for Sample dip' }));
+    expect(screen.queryByLabelText('Allergen tags, comma-separated')).toBeNull();
+    land();
+    await waitFor(async () =>
+      expect((await rows())[0]!.textContent).toContain('Saved: no allergens'),
+    );
+  });
+
   it('a save that fails keeps the text and says why', async () => {
     const api = stub();
     await api.upsertFood(food('Sample dip'));
@@ -85,6 +128,10 @@ describe('Settings › Fuel: foods missing allergens', () => {
     renderWithProviders(<AllergensCard />, { api });
     await user.click(await screen.findByRole('button', { name: 'Add tags for Sample dip' }));
     const field = screen.getByLabelText<HTMLInputElement>('Allergen tags, comma-separated');
+    await user.type(field, 'x'.repeat(41));
+    await user.click(screen.getByRole('button', { name: 'Save tags' }));
+    expect(screen.getByRole('alert').textContent).toContain('A tag can have up to 40 characters.');
+    await user.clear(field);
     await user.type(field, 'allergen_x');
     await user.click(screen.getByRole('button', { name: 'Save tags' }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Server said no'));

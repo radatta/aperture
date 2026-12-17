@@ -103,8 +103,9 @@ The profile holds free lowercase allergen tags, allergen notes and diet notes (S
 - **Foods missing allergens** (Settings › Fuel): every library food with `allergens: null`, usuals first, 50 at a
   time (`searchFoods {needsAllergens}`; combos are left out, theirs are their parts'). "None" saves `[]` in one tap,
   "Add tags" takes typed ones. Both go through `setFoodAllergens(id, tags)`, which re-reads the row and changes that
-  one field, so an edit made elsewhere meanwhile survives. A fixed row stays where it is with what it saved and a
-  Change button, so the next food's None never moves under the finger; it is gone the next time the list opens. Not
+  one field, so an edit made elsewhere meanwhile survives. It also sends what the row showed: a food whose
+  tags were set elsewhere since is left alone, and the row shows those tags and says so. A fixed row stays where it is with what it saved and a
+  Change button, so the next food's None never moves under the finger; it is gone the next time Settings opens. Not
   over MCP, where `upsert_food` sets tags.
 - The import check lists the file's distinct tags and which ones match the profile, so a vocabulary mismatch
   shows before anything is written.
@@ -194,8 +195,8 @@ Notifications:
 - Log food and Food left need a live target on the day: without one, Fuel isn't in use.
 - **The times** are "HH:MM" in the settings; a missing or unreadable one is its default (`nudgeTimes.ts`). Any minute
   is valid, Settings offers half hours, and the BFF refuses anything else by name. A time moved before today's has
-  passed goes at the new time; one moved after starts tomorrow (`fuelTimeArms` stamps the arm time), so a kind goes at
-  most once a day.
+  passed goes at the new time, or tomorrow if that is past too; one moved after starts tomorrow (`fuelTimeArms` stamps
+  the arm time). So a move never sends a kind twice in a day; switching it off and on again starts it afresh.
 - Never caught up, sent once a day, and gated by the toggle and its arm stamp. Log food and Food left open `/fuel`, Weigh in `/fuel/body`.
 - Only inside the user's nudge hours (8am–9pm by default), the one rule every nudge but the rituals shares:
   [reminders §2b](../tasks/reminders.md#2b-nudges-fuel-log-flux). A time outside them doesn't go that day, never moved or late.
@@ -205,8 +206,8 @@ Notifications:
   the targets, then the day; Food left then the library and the profile, only when it goes; Weigh in the last 14 days'
   weigh-ins, then 92 days at a time until it finds one.
 - **Known limit:** a last weigh-in more than two years back reads as never weighed in, so it isn't nudged.
-- A throw in the Fuel decider is logged as `nudge_error` with `family: fuel` (outcome only) and yields nothing; the tick's other
-  kinds still go. That line is log-only: no alarm watches it, so a lasting fault shows as nudges that stop.
+- Each kind is decided by itself: a throw is logged as `nudge_error` with `family: fuel` (outcome only) and costs that kind
+  alone this tick. That line is log-only: no alarm watches it, so a lasting fault shows as nudges that stop.
 
 ## 8. Importer
 
@@ -219,12 +220,13 @@ sends the chunks to `importFuel`; a chunk that fails says where it stopped, and 
   a food library array, bare or under `foods`; or a markdown file whose first `json` fenced block is one.
 - **A field over its limit skips its own row**, never the file: the check lists "row 2 (name): as_of is over 64
   characters". So do a macro out of range and a bad tag; a bad profile field is left out alone, the rest of the
-  profile comes in.
+  profile comes in. A calorie target under the minimum already set is the one refusal of a whole file, in the check.
 - Library rows: `chain` or `brand_or_chain` becomes the brand, `item` the name. A row missing a macro is
   skipped with its row number. Confidence reads by its leading word. A missing serving unit reads as g and is
   counted in the check.
 - **Leaves the user's edits alone, except the profile's.** A food the user deleted is counted `deletedEarlier`, never recreated. A column
-  the file lacks (allergens, serving, notes, source) is left as it is on a food already there. A
+  the file lacks (allergens, serving, notes, source) is left as it is on a food already there. So are known
+  allergens the file calls unknown (`null`), counted `keptAllergens`; a list it carries replaces them. A
   day's partial flag and note are written only while the day has none. The profile sends only the fields the
   file carries, and those overwrite any later edit to the same field. A usual with a default amount keeps its basis and serving (the default is counted in them) and
   the check says so. The usual flags never move.

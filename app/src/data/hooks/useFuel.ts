@@ -118,7 +118,8 @@ export function useSetFoodAllergens() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, tags }: { id: string; tags: string[] }) => api.setFoodAllergens(id, tags),
+    mutationFn: (v: { id: string; tags: string[]; was: string[] | null }) =>
+      api.setFoodAllergens(v.id, v.tags, v.was),
     onSuccess: () => invalidateFuel(qc),
   });
 }

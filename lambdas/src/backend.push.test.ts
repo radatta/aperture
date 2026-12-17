@@ -698,7 +698,7 @@ describe('reminder settings', () => {
       for (
         let t = userDueEpoch('2026-11-04', '17:00');
         t <= userDueEpoch('2026-11-04', '20:59');
-        t += 60_000
+        t += 5 * 60_000 // every time below is on a five
       ) {
         e.advance(t - e.now());
         while (left[0] && userDueEpoch('2026-11-04', left[0][0]) <= t)

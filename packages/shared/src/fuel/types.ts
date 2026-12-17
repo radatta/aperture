@@ -337,7 +337,14 @@ export interface FuelImportCreated {
 }
 
 export interface FuelImportResult {
-  foods: { created: number; updated: number; unchanged: number; deletedEarlier: number };
+  // keptAllergens: foods (counted above too) whose tags stayed because the file doesn't know them.
+  foods: {
+    created: number;
+    updated: number;
+    unchanged: number;
+    deletedEarlier: number;
+    keptAllergens: number;
+  };
   entries: { created: number; unchanged: number; deletedEarlier: number };
   days: { written: number; unchanged: number };
   targets: { created: number; unchanged: number };

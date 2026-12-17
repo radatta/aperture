@@ -99,7 +99,8 @@ const made = {
   low: '', // 1,500 cal: under the minimum
   over: '', // 2,000 cal: on target
   light: '', // 900 cal: partial until somebody says it was everything
-  minimumId: '', // that version's ledger id
+  minimumIds: [] as string[], // every version mcp-minimum wrote, as ledger ids: ui-minimum takes them all off
+  seeded: false, // the seed's 2,000 cal targets are live
 };
 const MINIMUM = 1800;
 
@@ -115,15 +116,22 @@ async function days(ctx: Ctx) {
 }
 // Every step's first line: the days once per run (mcp-log sets them; a run that skips it still has them), and
 // what an earlier step made, named, so a filtered run fails on what it lacks rather than on an empty id.
-async function ready(ctx: Ctx, ...needs: ('food' | 'entries' | 'token' | 'minimum')[]) {
+async function ready(ctx: Ctx, ...needs: ('food' | 'entries' | 'token' | 'seed' | 'minimum')[]) {
   if (!made.today) await days(ctx);
   const have = {
     food: made.foodId,
     entries: made.entries.length,
     token: made.healthToken,
-    minimum: made.minimumId,
+    seed: made.seeded,
+    minimum: made.minimumIds.length,
   };
-  const FROM = { food: 'mcp-log', entries: 'mcp-log', token: 'api-steps', minimum: 'mcp-minimum' };
+  const FROM = {
+    food: 'mcp-log',
+    entries: 'mcp-log',
+    token: 'api-steps',
+    seed: 'api-import',
+    minimum: 'mcp-minimum',
+  };
   const lacking = needs.filter((k) => !have[k]);
   if (lacking.length) fail(`needs ${[...new Set(lacking.map((k) => FROM[k]))].join(' / ')} first`);
 }
@@ -608,6 +616,7 @@ export const fuel: Scenario = {
           'the seed’s targets are live',
           live,
         );
+        made.seeded = true;
       },
     },
     {
@@ -616,14 +625,15 @@ export const fuel: Scenario = {
       entry: 'mcp',
       proves: ['mcp-minimum'],
       async run(ctx) {
-        await ready(ctx);
+        await ready(ctx, 'seed');
         const read = (ok: (floor: number | null | undefined) => boolean) =>
           poll(async () => (await ctx.mcp.reads.getTargets({ day: made.low })).live?.calFloor, ok);
-        const t = await ctx.mcp.writes.setTargets({
-          effectiveFrom: made.low,
-          calFloor: MINIMUM,
-        });
-        made.minimumId = fuelTargetsId(t.targets.id);
+        const set = async (calFloor: number | null) => {
+          const r = await ctx.mcp.writes.setTargets({ effectiveFrom: made.low, calFloor });
+          made.minimumIds.push(fuelTargetsId(r.targets.id));
+          return r;
+        };
+        const t = await set(MINIMUM);
         expect(
           t.created && t.targets.calFloor === MINIMUM && t.targets.cal === 2000,
           'set_targets wrote the minimum and carried the rest',
@@ -638,9 +648,9 @@ export const fuel: Scenario = {
           }),
           /The minimum \(2,100\) is above the calorie target \(2,000\)/,
         );
-        await ctx.mcp.writes.setTargets({ effectiveFrom: made.low, calFloor: null });
+        await set(null);
         expect((await read((f) => f === null)) === null, 'null clears it', made.low);
-        await ctx.mcp.writes.setTargets({ effectiveFrom: made.low, calFloor: MINIMUM });
+        await set(MINIMUM);
         await eat(ctx, made.low, 1500);
         const day = await poll(
           () => ctx.mcp.reads.getFuelDay({ day: made.low }),
@@ -719,7 +729,8 @@ export const fuel: Scenario = {
         const night = async (what: string) => {
           await ctx.ui.goto('/');
           await ctx.page.getByRole('button', { name: 'Night', exact: true }).click();
-          await ctx.page.getByText('Under', { exact: true }).first().waitFor({ timeout: 15_000 });
+          // The card's own pill: strict, so a second "Under" on the page fails here instead of passing for it.
+          await ctx.page.getByText('Under', { exact: true }).waitFor({ timeout: 15_000 });
           expect((await below.count()) === 0, `${what} isn’t called below the minimum`, null);
         };
         const part = await eat(ctx, made.today, 900);
@@ -739,7 +750,8 @@ export const fuel: Scenario = {
         await night('1,500 cal today');
         // Today and the live targets as the later steps expect them.
         for (const id of [part, rest]) await ctx.api.writes.deleteFoodEntry(id);
-        await ctx.api.writes.deleteNutritionTargets(made.minimumId);
+        for (const id of new Set(made.minimumIds)) await ctx.api.writes.deleteNutritionTargets(id);
+        made.minimumIds = [];
         const { live } = await poll(
           () => ctx.api.reads.getNutritionTargets(),
           (t) => !t.live?.calFloor,
@@ -1232,9 +1244,13 @@ export const fuel: Scenario = {
         const mine = async (day: string, ok: (floor: number | null | undefined) => boolean) => {
           const t = await poll(
             () => ctx.api.reads.getNutritionTargets(),
-            (r) => r.versions.some((v) => v.effectiveFrom === day && ok(v.calFloor)),
+            (r) => {
+              const v = r.versions.filter((x) => x.effectiveFrom === day).at(-1);
+              return !!v && ok(v.calFloor);
+            },
           );
-          const v = t.versions.find((x) => x.effectiveFrom === day);
+          // Same day: the newest counts, which is the last listed.
+          const v = t.versions.filter((x) => x.effectiveFrom === day).at(-1);
           expect(!!v && ok(v.calFloor), `the version from ${day}`, t.versions);
           return fuelTargetsId(v!.id);
         };
@@ -1258,17 +1274,20 @@ export const fuel: Scenario = {
         await form.getByLabel('Starting', { exact: true }).fill(made.today);
         await field.fill('0');
         await save.click();
-        await mine(made.today, (f) => !f);
+        const third = await mine(made.today, (f) => !f);
         const off = await poll(
           async () => (await line.textContent()) ?? '',
           (t) => !t.includes('minimum'),
         );
         expect(!off.includes('minimum'), 'today’s line drops it', off);
-        for (const id of [first, second]) await ctx.api.writes.deleteNutritionTargets(id);
-        await poll(
-          () => ctx.api.reads.getNutritionTargets(),
-          (t) => !t.versions.some((v) => v.effectiveFrom >= made.today),
-        );
+        const ids = [first, second, third];
+        for (const id of ids) await ctx.api.writes.deleteNutritionTargets(id);
+        const left = async () =>
+          (await ctx.api.reads.getNutritionTargets()).versions.filter((v) =>
+            ids.includes(fuelTargetsId(v.id)),
+          );
+        const rest = await poll(left, (v) => !v.length);
+        expect(!rest.length, 'the three versions are gone', rest);
       },
     },
     {

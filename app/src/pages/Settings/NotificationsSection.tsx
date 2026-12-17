@@ -336,7 +336,8 @@ function NudgesCard({ settings }: { settings: Settings }) {
         </div>
       ))}
       <Text size="xs" tone="muted">
-        These three go at most once a day. A time changed after today’s has passed starts tomorrow.
+        These three go once a day. A new time starts tomorrow if it, or the old one, has already
+        passed today.
       </Text>
       <KindToggle kind={LOG} choices={choices} />
       {pace('nudgeJournalGapHours')}

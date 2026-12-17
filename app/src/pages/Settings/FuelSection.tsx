@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AUTH_HEADER,
   chunkFuelImport,
@@ -382,7 +382,7 @@ function ProfileCard() {
 // --- Import -----------------------------------------------------------------
 
 const EMPTY_RESULT: FuelImportResult = {
-  foods: { created: 0, updated: 0, unchanged: 0, deletedEarlier: 0 },
+  foods: { created: 0, updated: 0, unchanged: 0, deletedEarlier: 0, keptAllergens: 0 },
   entries: { created: 0, unchanged: 0, deletedEarlier: 0 },
   days: { written: 0, unchanged: 0 },
   targets: { created: 0, unchanged: 0 },
@@ -397,6 +397,7 @@ function addResult(a: FuelImportResult, b: FuelImportResult): FuelImportResult {
       updated: a.foods.updated + b.foods.updated,
       unchanged: a.foods.unchanged + b.foods.unchanged,
       deletedEarlier: a.foods.deletedEarlier + b.foods.deletedEarlier,
+      keptAllergens: a.foods.keptAllergens + b.foods.keptAllergens,
     },
     entries: {
       created: a.entries.created + b.entries.created,
@@ -425,6 +426,11 @@ function resultLines(r: FuelImportResult, dry: boolean): string[] {
   const verb = dry ? 'would be' : 'were';
   return [
     `Foods: ${r.foods.created} new, ${r.foods.updated} updated, ${r.foods.unchanged} unchanged${r.foods.deletedEarlier ? `, ${r.foods.deletedEarlier} deleted earlier (left deleted)` : ''}`,
+    ...(r.foods.keptAllergens
+      ? [
+          `Allergens: ${count(r.foods.keptAllergens, 'food keeps its tags', 'foods keep their tags')}, since the file doesn’t know them`,
+        ]
+      : []),
     `Entries: ${r.entries.created} new, ${r.entries.unchanged} already there${r.entries.deletedEarlier ? `, ${r.entries.deletedEarlier} deleted earlier (left deleted)` : ''}`,
     `Days: ${r.days.written} ${verb} written, ${r.days.unchanged} unchanged`,
     `Targets: ${r.targets.created} new, ${r.targets.unchanged} unchanged`,
@@ -442,7 +448,7 @@ type ImportState =
   | { step: 'idle' }
   | { step: 'checked'; parsed: ParsedFuelImport; dry: FuelImportResult }
   | { step: 'importing'; done: number; of: number }
-  | { step: 'done'; result: FuelImportResult };
+  | { step: 'done'; parsed: ParsedFuelImport; result: FuelImportResult };
 
 // Paste or pick a file; Check parses it here and asks the server for a dry run (nothing written); Import sends
 // it in chunks. Every chunk is idempotent, so a stopped import is safe to run again: what landed is skipped.
@@ -488,14 +494,21 @@ function ImportCard() {
       try {
         total = addResult(total, await imp.mutateAsync(chunks[i]!));
       } catch (e) {
-        setState({ step: 'done', result: total });
+        setState({ step: 'done', parsed, result: total });
         return setError(
           `Stopped at part ${i + 1} of ${chunks.length}: ${errText(e)}. What landed stays; Import again is safe — it skips what’s there.`,
         );
       }
     }
-    setState({ step: 'done', result: total });
+    setState({ step: 'done', parsed, result: total });
   }
+
+  // The Import button is gone by then: the focus goes to what it did.
+  const doneRef = useRef<HTMLElement>(null);
+  const done = state.step === 'done';
+  useEffect(() => {
+    if (done) doneRef.current?.focus();
+  }, [done]);
 
   return (
     <Card className="flex flex-col gap-3">
@@ -543,7 +556,12 @@ function ImportCard() {
       </div>
       {state.step === 'checked' && <DryRun parsed={state.parsed} dry={state.dry} />}
       {state.step === 'done' && (
-        <section aria-label="Import result" className="flex flex-col gap-1">
+        <section
+          ref={doneRef}
+          tabIndex={-1}
+          aria-label="Import result"
+          className="flex flex-col gap-1 outline-none"
+        >
           <Text size="sm" weight="medium">
             Imported
           </Text>
@@ -552,6 +570,7 @@ function ImportCard() {
               {l}
             </Text>
           ))}
+          <SkippedRows parsed={state.parsed} />
         </section>
       )}
       <div role="alert" className="empty:hidden">
@@ -601,24 +620,30 @@ function DryRun({ parsed, dry }: { parsed: ParsedFuelImport; dry: FuelImportResu
           {w}
         </Text>
       ))}
-      {parsed.skipped.length > 0 && (
-        <details>
-          <summary className="cursor-pointer text-sm text-gold">
-            <SectionFlag tone="gold" label="Check the import" />
-            {count(parsed.skipped.length, 'row', 'rows')} skipped
-          </summary>
-          <ul className="mt-1 flex flex-col gap-0.5">
-            {parsed.skipped.map((s, i) => (
-              <li key={i}>
-                <Text size="xs" tone="muted">
-                  {s.row}: {s.reason}
-                </Text>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+      <SkippedRows parsed={parsed} flagged />
     </section>
+  );
+}
+
+// flagged: in the check, where they can still be fixed first. Once imported, they are only told.
+function SkippedRows({ parsed, flagged }: { parsed: ParsedFuelImport; flagged?: boolean }) {
+  if (!parsed.skipped.length) return null;
+  return (
+    <details>
+      <summary className={`cursor-pointer text-sm ${flagged ? 'text-gold' : 'text-ink-muted'}`}>
+        {flagged && <SectionFlag tone="gold" label="Check the import" />}
+        {count(parsed.skipped.length, 'row', 'rows')} skipped
+      </summary>
+      <ul className="mt-1 flex flex-col gap-0.5">
+        {parsed.skipped.map((s, i) => (
+          <li key={i}>
+            <Text size="xs" tone="muted" className="break-words">
+              {s.row}: {s.reason}
+            </Text>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

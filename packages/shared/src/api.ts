@@ -873,7 +873,12 @@ export interface ApiClient {
   setFoodDay(day: string, patch: FoodDayPatch): Promise<FuelWriteResult>; // steps: a number sets, null clears
   searchFoods(q?: FoodSearch): Promise<Food[]>; // usuals first
   upsertFood(input: FoodInput): Promise<{ food: Food; created: boolean; warnings: FuelWarning[] }>;
-  setFoodAllergens(id: string, tags: string[]): Promise<Food>; // that field alone; [] = it has none
+  // That field alone; [] = it has none. was: what the caller showed, so tags set elsewhere since stay (stale).
+  setFoodAllergens(
+    id: string,
+    tags: string[],
+    was: string[] | null,
+  ): Promise<{ food: Food; stale: boolean }>;
   deleteFood(id: string): Promise<void>; // soft
   listUsuals(): Promise<Food[]>;
   parseFood(text: string): Promise<ParseFoodResult>; // deterministic, never writes

@@ -166,17 +166,52 @@ describe('a food’s allergens alone (setFoodAllergens)', () => {
     const { e, tables, tick } = engine();
     const { food: f } = await e.upsertFood({ ...food, allergens: null, notes: 'Sample note' });
     tick(1000);
-    const saved = await e.setFoodAllergens(f.id, ['Allergen X', 'allergen_x', 'Allergen Y']);
+    const tags = ['allergen_x', 'allergen_y'];
+    const saved = await e.setFoodAllergens(f.id, ['Allergen X', 'allergen_x', 'Allergen Y'], null);
     expect(saved).toEqual({
-      ...f,
-      allergens: ['allergen_x', 'allergen_y'],
-      updatedAt: T0 + 1000,
+      food: { ...f, allergens: tags, updatedAt: T0 + 1000 },
+      stale: false,
     });
-    expect((await e.setFoodAllergens(f.id, [])).allergens).toEqual([]);
+    expect((await e.setFoodAllergens(f.id, [], tags)).food.allergens).toEqual([]);
     const row = tables.foods[0]!;
     tick(1000);
-    await e.setFoodAllergens(f.id, []);
+    expect(await e.setFoodAllergens(f.id, [], null)).toEqual({ food: row, stale: false });
     expect(tables.foods[0]).toEqual(row);
+  });
+
+  it('tags set on another device since the caller’s list are left as they are and come back as stale', async () => {
+    const tables = emptyFuelTables();
+    const store = new MemoryFuelStore(() => tables);
+    const { e, tick } = engine(tables, store);
+    const { food: f } = await e.upsertFood({ ...food, allergens: null });
+    tick(1000);
+    await e.setFoodAllergens(f.id, ['allergen_x'], null); // the other device
+    const row = structuredClone(tables.foods[0]!);
+    tick(1000);
+    expect(await e.setFoodAllergens(f.id, [], null)).toEqual({ food: row, stale: true });
+    expect(tables.foods[0]).toEqual(row);
+    // Seen, then replaced.
+    expect((await e.setFoodAllergens(f.id, [], ['allergen_x'])).food.allergens).toEqual([]);
+
+    // Also when they land between the read and the write.
+    const replace = store.replaceFood.bind(store);
+    let raced = false;
+    store.replaceFood = async (next, expected) => {
+      if (!raced) {
+        raced = true;
+        const cur = (await store.foods()).find((x) => x.id === f.id)!;
+        await replace(
+          { ...cur, allergens: ['allergen_y'], updatedAt: cur.updatedAt + 5 },
+          cur.updatedAt,
+        );
+      }
+      return replace(next, expected);
+    };
+    expect(await e.setFoodAllergens(f.id, ['allergen_x'], [])).toMatchObject({
+      food: { allergens: ['allergen_y'] },
+      stale: true,
+    });
+    expect(tables.foods[0]!.allergens).toEqual(['allergen_y']);
   });
 
   it('a newer edit to the same food survives it, also one that lands between its read and its write', async () => {
@@ -199,7 +234,7 @@ describe('a food’s allergens alone (setFoodAllergens)', () => {
       }
       return replace(next, expected);
     };
-    const saved = await e.setFoodAllergens(f.id, ['allergen_x']);
+    const { food: saved } = await e.setFoodAllergens(f.id, ['allergen_x'], null);
     expect(saved).toMatchObject({ name: 'Sample renamed', cal: 150, allergens: ['allergen_x'] });
     expect((await e.searchFoods({ query: 'renamed' }))[0]).toEqual(saved);
   });
@@ -211,14 +246,18 @@ describe('a food’s allergens alone (setFoodAllergens)', () => {
     const { food: gone } = await e.upsertFood({ ...food, name: 'Sample gone' });
     await e.deleteFood(gone.id);
     const before = structuredClone(tables.foods);
-    await expect(e.setFoodAllergens(c.id, [])).rejects.toThrow(/is a combo/);
-    await expect(e.setFoodAllergens(gone.id, [])).rejects.toThrow(/^No food/);
-    await expect(e.setFoodAllergens('nope', [])).rejects.toThrow('No food nope in the library');
+    await expect(e.setFoodAllergens(c.id, [], null)).rejects.toThrow(/is a combo/);
+    await expect(e.setFoodAllergens(gone.id, [], null)).rejects.toThrow(/^No food/);
+    await expect(e.setFoodAllergens('nope', [], null)).rejects.toThrow(
+      'No food nope in the library',
+    );
     const many = Array.from({ length: FUEL_LIMITS.allergens + 1 }, (_, i) => `tag${i}`);
-    await expect(e.setFoodAllergens(f.id, many)).rejects.toThrow(/At most/);
+    await expect(e.setFoodAllergens(f.id, many, null)).rejects.toThrow(/At most/);
     const long = 'x'.repeat(FUEL_LIMITS.allergenTag + 1);
-    await expect(e.setFoodAllergens(f.id, [long])).rejects.toThrow(/Invalid allergen tag/);
-    await expect(e.setFoodAllergens(f.id, null as unknown as string[])).rejects.toThrow(/a list/);
+    await expect(e.setFoodAllergens(f.id, [long], null)).rejects.toThrow(/is over 40 characters/);
+    await expect(e.setFoodAllergens(f.id, null as unknown as string[], null)).rejects.toThrow(
+      /a list/,
+    );
     expect(tables.foods).toEqual(before);
   });
 
@@ -231,7 +270,7 @@ describe('a food’s allergens alone (setFoodAllergens)', () => {
     const left = async () =>
       (await e.searchFoods({ needsAllergens: true, limit: 50 })).map((f) => f.name);
     expect(await left()).toEqual(['Sample z']);
-    await e.setFoodAllergens(last.id, []);
+    await e.setFoodAllergens(last.id, [], null);
     expect(await left()).toEqual([]);
   });
 });

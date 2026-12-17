@@ -858,7 +858,7 @@ export const RPC_ARGS = {
     ),
   ],
   upsertFood: [foodInput],
-  setFoodAllergens: [id, tagList],
+  setFoodAllergens: [id, tagList, tags],
   deleteFood: [id],
   listUsuals: [],
   parseFood: [named('text', str(TEXT_MAX))],

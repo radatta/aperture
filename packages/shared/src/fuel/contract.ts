@@ -263,11 +263,17 @@ export function fuelContract(h: FuelHarness) {
       'The minimum (2,100) is above the calorie target (2,000)',
     );
     await expect(api.setNutritionTargets({ effectiveFrom: DAY, cal: 1400 })).rejects.toThrow(
-      'The minimum (1,500) is above the calorie target (1,400): lower it or clear it',
+      'The minimum (1,500) is above the calorie target (1,400): lower it or turn it off',
     );
     for (const f of [1500.5, -1])
       await expect(api.setNutritionTargets({ effectiveFrom: DAY, calFloor: f })).rejects.toThrow(
         'The minimum must be a whole number',
+      );
+    // An imported version carries it too; the check says why one under it can't come in.
+    const file = { targets: [{ ...base, cal: 1400, id: 'tgt_import', effectiveFrom: DAY }] };
+    for (const dryRun of [true, false])
+      await expect(api.importFuel({ ...file, dryRun })).rejects.toThrow(
+        'The minimum (1,500) is above the calorie target (1,400)',
       );
     expect((await api.getNutritionTargets()).versions).toHaveLength(3);
 
@@ -473,7 +479,17 @@ export function fuelContract(h: FuelHarness) {
     });
     await api.upsertFood({ ...foodInputOf(first), allergens: [FX_ALLERGEN] });
     expect((await load({ ...row, cal: 95 })).allergens).toEqual([FX_ALLERGEN]);
-    expect((await load({ ...row, allergens: null })).allergens).toBeNull();
+    // A file that doesn't know them never erases them, and says how many it left; a list it carries replaces them.
+    expect((await load({ ...row, allergens: null })).allergens).toEqual([FX_ALLERGEN]);
+    const unknown = chunkFuelImport(
+      parseFuelImport(JSON.stringify({ foods: [{ ...row, cal: 95, allergens: null }] })),
+    )[0]!;
+    for (const dryRun of [true, false])
+      expect((await api.importFuel({ ...unknown, dryRun })).foods).toMatchObject({
+        keptAllergens: 1,
+      });
+    expect((await load({ ...row, allergens: [] })).allergens).toEqual([]);
+    expect((await load({ ...row, allergens: null })).allergens).toEqual([]);
     // Any other column the file lacks is left alone too; one it carries is written, an empty one included.
     const serving = { servingLabel: '1 tub', servingSize: 30, servingUnit: 'g' as const };
     const rest = {
@@ -495,11 +511,13 @@ export function fuelContract(h: FuelHarness) {
     await api.upsertFood(RICE!); // []
     const list = async () => (await api.searchFoods({ needsAllergens: true })).map((f) => f.id);
     expect(await list()).toEqual([shake.id]);
-    const saved = await api.setFoodAllergens(shake.id, [FX_ALLERGEN]);
+    const { food: saved, stale } = await api.setFoodAllergens(shake.id, [FX_ALLERGEN], null);
+    expect(stale).toBe(false);
     expect(saved).toEqual({ ...shake, allergens: [FX_ALLERGEN], updatedAt: saved.updatedAt });
     expect(await list()).toEqual([]);
+    expect(await api.setFoodAllergens(shake.id, [], null)).toEqual({ food: saved, stale: true });
     expect((await api.searchFoods({ query: shake.name }))[0]).toEqual(saved);
-    await expect(api.setFoodAllergens('missing', [])).rejects.toThrow('No food missing');
+    await expect(api.setFoodAllergens('missing', [], null)).rejects.toThrow('No food missing');
   });
 
   it('fuel: a log item’s own tags never hide its library food’s match', async () => {

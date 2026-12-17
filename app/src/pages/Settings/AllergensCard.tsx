@@ -13,7 +13,7 @@ import { SectionFlag } from './SettingsSection';
 
 // The foods whose allergens nobody has said (docs/areas/fuel → Needs allergens). A row that was fixed here stays
 // where it is, with what it was saved as and a way to change it: if it left, the next food's None would move under
-// the finger. It is gone the next time this opens.
+// the finger. It is gone the next time Settings opens.
 export function AllergensCard() {
   const q = useNeedsAllergens();
   // Foods opened or fixed here, kept on screen when the list no longer has them. tags null: not fixed.
@@ -67,6 +67,9 @@ export function AllergensCard() {
   );
 }
 
+const saidOf = (tags: string[] | null) =>
+  tags === null ? 'not known' : tags.length ? tags.join(', ') : 'no allergens';
+
 function FoodRow({
   food,
   tags,
@@ -80,6 +83,13 @@ function FoodRow({
   const edit = useDisclosure();
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const openForm = () => {
+    if (set.isPending) return; // a save that lands closes the form and clears it: never over new typing
+    onKeep(tags);
+    setText(tags?.join(', ') ?? '');
+    setError(null);
+    edit.onOpen();
+  };
   // None goes away once it has saved; the focus goes to the button that stays.
   const refocus = useRef(false);
   useEffect(() => {
@@ -92,9 +102,13 @@ function FoodRow({
     if (set.isPending) return;
     setError(null);
     try {
-      const saved = await set.mutateAsync({ id: food.id, tags: next });
+      const { food: now, stale } = await set.mutateAsync({ id: food.id, tags: next, was: tags });
+      onKeep(now.allergens);
       refocus.current = true;
-      onKeep(saved.allergens ?? []);
+      if (stale)
+        return setError(
+          `Its allergens were changed somewhere else since: ${saidOf(now.allergens)}. Nothing was saved here; choose again to replace that.`,
+        );
       setText('');
       if (edit.open) edit.onClose();
     } catch (e) {
@@ -115,8 +129,9 @@ function FoodRow({
   );
   return (
     <li className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-col">
+      {/* Fixed widths and a kept line: saving one food never moves the next one's buttons. */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-1 flex-col">
           <Text size="sm" className="break-words">
             {food.name}
             {food.brand && (
@@ -126,28 +141,24 @@ function FoodRow({
               </Text>
             )}
           </Text>
-          <span role="status" className="empty:hidden">
+          <span role="status" className="min-h-5">
             {tags && (
               <Text size="sm" tone="muted" className="break-words">
-                Saved: {tags.length ? tags.join(', ') : 'no allergens'}
+                Saved: {saidOf(tags)}
               </Text>
             )}
           </span>
         </div>
         {!edit.open && (
-          <div className="flex gap-2">
+          <div className="flex w-40 shrink-0 justify-end gap-2">
             {!tags && none}
             <Button
               ref={edit.triggerRef}
               variant="quiet"
               size="sm"
               aria-label={`${tags ? 'Change' : 'Add'} tags for ${food.name}`}
-              onClick={() => {
-                onKeep(tags);
-                setText(tags?.join(', ') ?? '');
-                setError(null);
-                edit.onOpen();
-              }}
+              aria-disabled={set.isPending}
+              onClick={openForm}
             >
               {tags ? 'Change' : 'Add tags'}
             </Button>
@@ -161,14 +172,17 @@ function FoodRow({
           onSubmit={(e) => {
             e.preventDefault();
             const next = tagsOf(text);
-            if (next.length) void save(next);
-            else setError('Type at least one tag, or tap None.');
+            if (!next.length) setError('Type at least one tag, or tap None.');
+            else if (next.some((t) => t.length > FUEL_LIMITS.allergenTag))
+              setError(`A tag can have up to ${FUEL_LIMITS.allergenTag} characters.`);
+            else void save(next);
           }}
         >
           <Field
             label="Allergen tags, comma-separated"
             value={text}
             autoFocus
+            readOnly={set.isPending}
             autoComplete="off"
             autoCapitalize="none"
             onChange={(e) => {

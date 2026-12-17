@@ -3636,8 +3636,8 @@ class StubClient implements ApiClient {
     const { food, created, warnings } = await this.fuel.upsertFood(input);
     return { food, created, warnings };
   }
-  setFoodAllergens(id: string, tags: string[]) {
-    return this.fuel.setFoodAllergens(id, tags);
+  setFoodAllergens(id: string, tags: string[], was: string[] | null) {
+    return this.fuel.setFoodAllergens(id, tags, was);
   }
   deleteFood(id: string) {
     return this.fuel.deleteFood(id);

@@ -257,6 +257,7 @@ type WriteFoodOut = {
   created: boolean;
   changed: boolean;
   deletedEarlier: boolean;
+  keptAllergens?: boolean; // an import's unknown left the tags the food had
   warnings: FuelWarning[];
 };
 
@@ -271,7 +272,7 @@ function planTargets(all: NutritionTargets[], input: TargetsInput) {
   const floor = input.calFloor !== undefined ? input.calFloor : (cur?.calFloor ?? null);
   if (floor !== null && floor > m.cal)
     throw new Error(
-      `The minimum (${floor.toLocaleString('en-US')}) is above the calorie target (${m.cal.toLocaleString('en-US')}): lower it or clear it`,
+      `The minimum (${floor.toLocaleString('en-US')}) is above the calorie target (${m.cal.toLocaleString('en-US')}): lower it or turn it off`,
     );
   const same =
     !!cur &&
@@ -910,6 +911,9 @@ export class FuelEngine {
       for (const k of FOOD_INPUT_KEYS)
         if (input[k] !== undefined && !(fromImport && PROTECTED.has(k)))
           (carried as Record<string, unknown>)[k] = input[k];
+      // A file that doesn't know a food's allergens never erases what somebody said since.
+      const keptAllergens = fromImport && carried.allergens === null && cur.allergens != null;
+      if (keptAllergens) delete carried.allergens;
       const warnings: FuelWarning[] = [];
       // A usual's default amount is counted in its basis's unit: an import that would change what that number
       // means keeps the old basis and serving, and says so.
@@ -943,6 +947,7 @@ export class FuelEngine {
         created: false,
         changed,
         deletedEarlier: false,
+        keptAllergens,
         warnings: [
           ...warnings,
           ...allergenWarnings(next.name, allergenFacts(next, byId), profile.allergens, next.id),
@@ -956,22 +961,31 @@ export class FuelEngine {
   }
 
   // One food's allergens and nothing else of it ([] = it has none): read fresh, so a newer edit to the same food
-  // stays, where an upsert would send back whatever copy the caller holds.
-  async setFoodAllergens(id: string, tags: string[]): Promise<Food> {
+  // stays, where an upsert would send back whatever copy the caller holds. `was` is what the caller showed: tags
+  // set elsewhere since are left as they are, and come back with stale: true.
+  async setFoodAllergens(
+    id: string,
+    tags: string[],
+    was: string[] | null,
+  ): Promise<{ food: Food; stale: boolean }> {
     this.strong = true;
     if (!Array.isArray(tags)) throw new Error('Allergen tags must be a list');
     checkTags(tags);
     const allergens = [...new Set(tags.map(foldTag))];
-    let out!: Food;
+    const same = (a: string[] | null, b: string[] | null) =>
+      JSON.stringify(a) === JSON.stringify(b);
+    let out!: { food: Food; stale: boolean };
     await cas(async () => {
       const cur = live(await this.store.foods(this.strong)).find((f) => f.id === id);
       if (!cur) throw new Error(`No food ${id} in the library`);
       if (cur.components?.length)
         throw new Error(`${cur.name} is a combo: its allergens come from its foods`);
-      out = cur;
-      if (JSON.stringify(cur.allergens) === JSON.stringify(allergens)) return true;
-      out = { ...cur, allergens, updatedAt: Math.max(this.ctx.now(), cur.updatedAt + 1) };
-      return this.store.replaceFood(out, cur.updatedAt);
+      out = { food: cur, stale: false };
+      if (same(cur.allergens, allergens)) return true;
+      out = { food: cur, stale: !same(cur.allergens, was) };
+      if (out.stale) return true;
+      out.food = { ...cur, allergens, updatedAt: Math.max(this.ctx.now(), cur.updatedAt + 1) };
+      return this.store.replaceFood(out.food, cur.updatedAt);
     }, 'The food');
     return out;
   }
@@ -1068,7 +1082,7 @@ export class FuelEngine {
       throw new Error(`At most ${FUEL_LIMITS.importRows} rows per import call`);
     const dry = !!chunk.dryRun;
     const res: FuelImportResult = {
-      foods: { created: 0, updated: 0, unchanged: 0, deletedEarlier: 0 },
+      foods: { created: 0, updated: 0, unchanged: 0, deletedEarlier: 0, keptAllergens: 0 },
       entries: { created: 0, unchanged: 0, deletedEarlier: 0 },
       days: { written: 0, unchanged: 0 },
       targets: { created: 0, unchanged: 0 },
@@ -1105,6 +1119,7 @@ export class FuelEngine {
     }
     for (const f of chunk.foods ?? []) {
       const r = await this.writeFood({ ...f, id: undefined }, true, dry, cache);
+      if (r.keptAllergens) res.foods.keptAllergens++;
       if (r.deletedEarlier) res.foods.deletedEarlier++;
       else if (r.created) {
         res.foods.created++;
