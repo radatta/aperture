@@ -41,6 +41,7 @@ export function useCalendarBusy(input: GetCalendarBusyInput, enabled: boolean) {
 export function useConnectGoogle() {
   const api = useApi();
   return useMutation({
+    networkMode: 'always', // offline it fails and says so
     mutationFn: async () => {
       const { url } = await api.googleConnectUrl();
       window.location.assign(url);
@@ -52,6 +53,7 @@ export function useDisconnectGoogleAccount() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    networkMode: 'always',
     mutationFn: (accountSub: string) => api.disconnectGoogleAccount(accountSub),
     onSettled: () => {
       for (const key of ['googleStatus', 'googleCalendars', 'calendarBusy', 'settings']) {

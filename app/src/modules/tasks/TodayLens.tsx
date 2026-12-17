@@ -1,18 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef } from 'react';
 import { timeDecidesDay } from '@aperture/shared';
-import type { Task } from '@aperture/shared';
+import type { Day, Task } from '@aperture/shared';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { EmptyState } from '../../components/EmptyState';
 import { Field } from '../../components/Field';
 import { MiniBar } from '../../components/MiniBar';
 import { LoadError } from '../../components/LoadError';
+import { SaveError } from '../../components/SaveError';
 import { Text } from '../../components/Text';
 import { PlusIcon } from '../../components/icons';
 import { fmtDuration } from '../../lib/format';
+import { useFieldSave } from '../../lib/useFieldSave';
 import { useRowAction } from '../../lib/useRowAction';
 import { useAddToDay } from '../../data/hooks/useAddToDay';
 import { useDay, useSetCapacity } from '../../data/hooks/useDay';
+import { useReread } from '../../data/hooks/useReread';
+import { qk } from '../../data/queryKeys';
 import { doneToday } from './doneToday';
 import { GroupHeader } from './GroupHeader';
 import { TaskCard } from './TaskCard';
@@ -29,7 +33,6 @@ export function TodayLens({ tasks, onOpenWeek }: { tasks: Task[]; onOpenWeek: ()
   const { day, dayStartHour, rows, plannedMin, pva, isPending, isError, dayError, retry } =
     useTodayPlan();
   const { data: dayRec } = useDay(day);
-  const setCapacity = useSetCapacity(day);
   const { addToDay, unplan } = useAddToDay();
   const listRef = useRef<HTMLDivElement>(null);
   const action = useRowAction(listRef);
@@ -52,11 +55,7 @@ export function TodayLens({ tasks, onOpenWeek }: { tasks: Task[]; onOpenWeek: ()
           {dayError ? (
             <LoadError onRetry={retry}>Couldn’t load today’s capacity.</LoadError>
           ) : !dayRec ? null : (
-            <CapacityField
-              key={dayRec?.id ?? day}
-              initial={dayRec?.capacityHours ?? null}
-              onSave={(h) => setCapacity.mutate(h)}
-            />
+            <CapacityField day={day} stored={dayRec.capacityHours ?? null} />
           )}
           {dayError || !dayRec ? null : pva.availableMin === null ? (
             <Text size="sm" tone="muted">
@@ -209,55 +208,69 @@ const DONE_KEY = 'today:done';
 // you to the number that makes the whole morning pass work.
 const CAPACITY_PRESETS = [2, 4, 6, 8];
 
-// Manual hours-available (v1 capacity is a number, not calendar-derived). Saves on blur/Enter.
-function CapacityField({
-  initial,
-  onSave,
-}: {
-  initial: number | null;
-  onSave: (h: number | null) => void;
-}) {
-  const [value, setValue] = useState(initial?.toString() ?? '');
-  useEffect(() => setValue(initial?.toString() ?? ''), [initial]);
-  const commit = () => onSave(value === '' ? null : Number(value));
-
-  function pick(h: number) {
-    setValue(String(h));
-    onSave(h);
-  }
+// Manual hours-available (v1 capacity is a number, not calendar-derived). Saves on blur/Enter, and only what was
+// typed (useFieldSave).
+function CapacityField({ day, stored }: { day: string; stored: number | null }) {
+  const setCapacity = useSetCapacity();
+  const reread = useReread();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const field = useFieldSave<number | null>({
+    scope: day,
+    stored: stored?.toString() ?? '',
+    parse: (text) => {
+      // Half a number ("-", "1e") reads as '' from a number box: refused, or it would clear the hours.
+      const n = Number(text);
+      if (inputRef.current?.validity.badInput || !(n >= 0))
+        return { error: 'Enter hours, like 4 or 4.5.' };
+      return text.trim() === '' ? { value: null, text: '' } : { value: n, text: String(n) };
+    },
+    save: (capacityHours) => setCapacity.mutateAsync({ day, capacityHours }),
+    reread: async () => (await reread<Day>(qk.day(day))).capacityHours?.toString() ?? '',
+  });
 
   return (
-    <div className="flex flex-wrap items-end gap-3">
-      <Field
-        label="Hours available today"
-        type="number"
-        min={0}
-        step={0.5}
-        inputMode="decimal"
-        placeholder="—"
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => e.key === 'Enter' && commit()}
-        className="w-32"
-      />
-      <div className="flex gap-1.5 pb-0.5">
-        {CAPACITY_PRESETS.map((h) => (
-          <Button
-            key={h}
-            variant={Number(value) === h ? 'primary' : 'ghost'}
-            size="sm"
-            aria-pressed={Number(value) === h}
-            // Keep focus in the input: otherwise clicking a preset blurs it, firing commit() with
-            // the old typed value on top of pick()'s write — two racing capacity mutations for one
-            // tap, and over HTTP the stale one can land last.
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => pick(h)}
-          >
-            {h}h
-          </Button>
-        ))}
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-end gap-3">
+        <Field
+          ref={inputRef}
+          label="Hours available today"
+          type="number"
+          min={0}
+          step={0.5}
+          inputMode="decimal"
+          placeholder="—"
+          value={field.text}
+          onChange={(e) => field.onChange(e.target.value)}
+          onBlur={field.onBlur}
+          onKeyDown={(e) => e.key === 'Enter' && field.saveNow()}
+          aria-invalid={field.error !== null}
+          aria-describedby={field.error ? 'capacity-error' : undefined}
+          className="w-32"
+        />
+        <div className="flex gap-1.5 pb-0.5">
+          {CAPACITY_PRESETS.map((h) => (
+            <Button
+              key={h}
+              variant={Number(field.text) === h ? 'primary' : 'ghost'}
+              size="sm"
+              aria-pressed={Number(field.text) === h}
+              // Keep focus in the input: otherwise clicking a preset blurs it and saves the old typed
+              // value on the way to this one.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => field.put(String(h))}
+            >
+              {h}h
+            </Button>
+          ))}
+        </div>
       </div>
+      {field.error && (
+        <SaveError
+          id="capacity-error"
+          error={field.error}
+          onRetry={field.canRetry ? field.saveNow : undefined}
+        />
+      )}
     </div>
   );
 }

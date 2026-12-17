@@ -35,6 +35,38 @@ describe('/tasks lenses', () => {
     expect(screen.getByText('Nothing planned yet.')).toBeTruthy();
   });
 
+  it('blurring the hours field untouched keeps a capacity set elsewhere', async () => {
+    const { api } = await seeded();
+    const user = userEvent.setup();
+    renderApp({ api, path: '/tasks' });
+    const hours = await screen.findByLabelText<HTMLInputElement>('Hours available today');
+    await api.setDayCapacity(today(), 6);
+    const write = vi.spyOn(api, 'setDayCapacity');
+    await user.click(hours);
+    await user.tab();
+    expect(write).not.toHaveBeenCalled();
+    expect((await api.getDay(today())).capacityHours).toBe(6);
+
+    // Typed: Enter saves once, the blur after it adds nothing, and emptying it clears the number.
+    await user.type(hours, '4.5{Enter}');
+    await user.tab();
+    await waitFor(async () => expect((await api.getDay(today())).capacityHours).toBe(4.5));
+    expect(write).toHaveBeenCalledTimes(1);
+    await user.clear(hours);
+    await user.tab();
+    await waitFor(async () => expect((await api.getDay(today())).capacityHours).toBeNull());
+  });
+
+  it('a failed hours save says so and keeps the number', async () => {
+    const { api } = await seeded();
+    vi.spyOn(api, 'setDayCapacity').mockRejectedValue(new Error('503'));
+    const user = userEvent.setup();
+    renderApp({ api, path: '/tasks' });
+    await user.type(await screen.findByLabelText('Hours available today'), '5{Enter}');
+    expect((await screen.findByRole('alert')).textContent).toContain('Not saved');
+    expect(screen.getByLabelText<HTMLInputElement>('Hours available today').value).toBe('5');
+  });
+
   it('Week is flat and soonest-first; adding to today moves the task to the Today lens', async () => {
     const { api, math, phys } = await seeded();
     await api.createTask({ title: 'pset 2', categoryId: math.id, dueDay: addDays(today(), 1) });

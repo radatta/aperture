@@ -44,7 +44,8 @@ describe('retry policy', () => {
     expect(d.queries?.retry).toBe(retryQuery);
     expect(d.queries?.networkMode).toBe('always'); // offline fails visibly, never pauses on "Loading…"
     expect(d.mutations?.retry).toBeUndefined();
-    // Writes keep TanStack's 'online': offline, a write is held and sent on reconnect, not failed.
+    // The client default stays TanStack's 'online' (offline, a write is held and sent on reconnect); the settings,
+    // category, capacity and intent writes set 'always' themselves and fail instead.
     expect(d.mutations?.networkMode).toBeUndefined();
   });
 });

@@ -27,21 +27,26 @@ export function useDay(day: string) {
 }
 
 // The three day setters return the day row: it goes into the cache as is, like any other write-through.
-export function useSetCapacity(day: string) {
+// Capacity and intent carry their day: a save still waiting when the day rolls over must not land on the new one.
+// Offline they fail and the field says so.
+export function useSetCapacity() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (capacityHours: number | null) => api.setDayCapacity(day, capacityHours),
-    onSuccess: (next) => qc.setQueryData(qk.day(day), next),
+    networkMode: 'always',
+    mutationFn: (v: { day: string; capacityHours: number | null }) =>
+      api.setDayCapacity(v.day, v.capacityHours),
+    onSuccess: (next, { day }) => qc.setQueryData(qk.day(day), next),
   });
 }
 
-export function useSetIntent(day: string) {
+export function useSetIntent() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (intent: string) => api.setDayIntent(day, intent),
-    onSuccess: (next) => qc.setQueryData(qk.day(day), next),
+    networkMode: 'always',
+    mutationFn: (v: { day: string; intent: string }) => api.setDayIntent(v.day, v.intent),
+    onSuccess: (next, { day }) => qc.setQueryData(qk.day(day), next),
   });
 }
 

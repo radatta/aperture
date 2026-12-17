@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
+import { useLocation } from 'react-router';
 import { AREA_LABEL, AREAS, areaOf, COACH_PARAMS } from '@aperture/shared';
 import type {
   Area,
@@ -7,6 +8,7 @@ import type {
   CoachPlanMode,
   GoogleCalendar,
   Settings,
+  SettingsPatch,
 } from '@aperture/shared';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
@@ -14,11 +16,15 @@ import { Field } from '../../components/Field';
 import { Menu } from '../../components/Menu';
 import { Select } from '../../components/Select';
 import { LoadError } from '../../components/LoadError';
+import { SaveError } from '../../components/SaveError';
 import { Text } from '../../components/Text';
 import { cx } from '../../lib/cx';
 import { fmtDateTime } from '../../lib/format';
+import { useFieldSave } from '../../lib/useFieldSave';
 import { ArrowDownIcon, ArrowUpIcon } from '../../components/icons';
 import { useApi } from '../../data/api-context';
+import { qk } from '../../data/queryKeys';
+import { useReread } from '../../data/hooks/useReread';
 import { BUILD_SHA, LC_EXTENSION_VERSION } from '../../shared/env';
 import {
   useCategories,
@@ -37,6 +43,8 @@ import { NotificationsSection } from './NotificationsSection';
 import { CaptureTokensSection } from './CaptureTokensSection';
 import { PlacesSection } from './PlacesSection';
 import { FuelSection } from './FuelSection';
+import { SettingField } from './SettingField';
+import type { ParseNumber } from './SettingField';
 import { countOf, SectionFlag, SettingsSection } from './SettingsSection';
 import { extensionRow } from './extensionRow';
 import {
@@ -82,6 +90,34 @@ export function SettingsPage() {
   );
 }
 
+// One failure line for a group of writes. A mutation speaks only for its newest call, so with two on their way the
+// first one's failure would never show.
+function useWrites() {
+  const [failed, setFailed] = useState(false);
+  async function run<T>(write: () => Promise<T>, then?: (result: T) => void) {
+    setFailed(false);
+    try {
+      const result = await write();
+      then?.(result);
+    } catch {
+      setFailed(true);
+    }
+  }
+  return { failed, run };
+}
+
+function WriteError({ children }: { children: string }) {
+  return (
+    <>
+      <SectionFlag tone="danger" label="Not saved" />
+      <p role="alert" className="text-xs text-danger">
+        {children}
+      </p>
+    </>
+  );
+}
+const NOT_SAVED = 'Couldn’t save that — try again.';
+
 function CategoriesSection() {
   const catsQ = useCategories();
   const { data: cats = [] } = catsQ;
@@ -91,6 +127,7 @@ function CategoriesSection() {
   const active = cats.filter((c) => c.active);
   const retired = cats.filter((c) => !c.active);
   const upsert = useUpsertCategory();
+  const writes = useWrites();
   const [label, setLabel] = useState('');
   const [isWork, setIsWork] = useState(true);
   const [area, setArea] = useState<Area>('personal');
@@ -152,13 +189,20 @@ function CategoriesSection() {
           <Button
             size="sm"
             disabled={!label.trim() || upsert.isPending}
-            onClick={async () => {
-              await upsert.mutateAsync({ label: label.trim(), isWork, area });
-              setLabel('');
-            }}
+            onClick={() =>
+              void writes.run(
+                () => upsert.mutateAsync({ label: label.trim(), isWork, area }),
+                () => setLabel(''),
+              )
+            }
           >
             Add
           </Button>
+          {writes.failed && (
+            <div className="basis-full">
+              <WriteError>Couldn’t add that category — try again.</WriteError>
+            </div>
+          )}
         </div>
       </Card>
     </SettingsSection>
@@ -182,6 +226,9 @@ function CategoryRow({
   const setWork = useSetCategoryWork();
   const setAreaWrite = useSetCategoryArea();
   const del = useDeleteCategory();
+  const reread = useReread();
+  const writes = useWrites();
+  const errorId = useId();
   const [panel, setPanel] = useState<RowPanel>(null);
   const rowRef = useRef<HTMLDivElement>(null);
 
@@ -192,7 +239,17 @@ function CategoryRow({
       rowRef.current?.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')?.focus(),
     );
   }
-  const [label, setLabel] = useState(cat.label);
+  // The label only: a flip tapped straight after must not be reverted by this write landing last.
+  const rename = useFieldSave<string>({
+    stored: cat.label,
+    parse: (text) => {
+      const label = text.trim();
+      return label ? { value: label, text: label } : { error: 'A category needs a name.' };
+    },
+    save: (label) => upsert.mutateAsync({ id: cat.id, label }),
+    reread: async () =>
+      (await reread<Category[]>(qk.categories())).find((c) => c.id === cat.id)?.label ?? '',
+  });
   const others = cats.filter((c) => c.id !== cat.id);
   const [reassignTo, setReassignTo] = useState(
     (others.find((c) => c.active) ?? others[0])?.id ?? '',
@@ -204,20 +261,29 @@ function CategoryRow({
     if (!swap) return;
     // Each write names only the field it changes (api.ts: update is patch-style), so a stale snapshot can't
     // revert a rename or a work flip that landed first.
-    upsert.mutate({ id: cat.id, order: swap.order });
-    upsert.mutate({ id: swap.id, order: cat.order });
+    void writes.run(() =>
+      Promise.all([
+        upsert.mutateAsync({ id: cat.id, order: swap.order }),
+        upsert.mutateAsync({ id: swap.id, order: cat.order }),
+      ]),
+    );
   }
 
   // Retire hides it from every picker; tasks keep the label. Restore brings it back. The row moves
   // between groups once the list refetches, and a moved DOM node drops focus — so refocus after that.
   function setActive(active: boolean) {
-    upsert.mutate({ id: cat.id, active }, { onSuccess: closePanel });
+    void writes.run(() => upsert.mutateAsync({ id: cat.id, active }), closePanel);
   }
 
-  async function flip(backfillPast: boolean) {
-    const res = await setWork.mutateAsync({ id: cat.id, isWork: !cat.isWork, backfillPast });
-    setBackfilled(backfillPast ? res.backfilled : null);
-    closePanel();
+  function flip(backfillPast: boolean) {
+    if (setWork.isPending) return;
+    void writes.run(
+      () => setWork.mutateAsync({ id: cat.id, isWork: !cat.isWork, backfillPast }),
+      (res) => {
+        setBackfilled(backfillPast ? res.backfilled : null);
+        closePanel();
+      },
+    );
   }
 
   // One write, no backfill ask (nothing is snapshotted). A failure keeps the panel open with the error
@@ -226,7 +292,7 @@ function CategoryRow({
   function pickArea(area: Area) {
     if (setAreaWrite.isPending) return;
     if (area === areaOf(cat)) return closePanel();
-    setAreaWrite.mutate({ id: cat.id, area }, { onSuccess: closePanel });
+    void writes.run(() => setAreaWrite.mutateAsync({ id: cat.id, area }), closePanel);
   }
 
   return (
@@ -241,15 +307,13 @@ function CategoryRow({
               form to fill in, but hover-only would leave the field unmarked on touch — and this is
               an installable phone app. */}
           <input
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
+            value={rename.text}
+            onChange={(e) => rename.onChange(e.target.value)}
+            onBlur={rename.onBlur}
+            onKeyDown={(e) => e.key === 'Enter' && rename.saveNow()}
             aria-label={`Rename ${cat.label}`}
-            onBlur={() =>
-              label.trim() &&
-              label !== cat.label &&
-              // The label only: a flip tapped straight after must not be reverted by this write landing last.
-              upsert.mutate({ id: cat.id, label: label.trim() })
-            }
+            aria-invalid={rename.error !== null}
+            aria-describedby={rename.error ? errorId : undefined}
             className={cx(
               // Inside a column now: the column shrinks (flex-1 min-w-0), the box fills it; sm keeps w-40.
               'w-full min-w-0 rounded-lg border border-line/60 sm:w-40 bg-transparent px-2 py-1.5 outline-none transition hover:border-line-strong focus:border-teal focus:bg-surface',
@@ -317,6 +381,18 @@ function CategoryRow({
           />
         </div>
       </div>
+
+      {rename.error && (
+        <>
+          <SectionFlag tone="danger" label="Not saved" />
+          <SaveError
+            id={errorId}
+            error={rename.error}
+            onRetry={rename.canRetry ? rename.saveNow : undefined}
+            className="mt-2"
+          />
+        </>
+      )}
 
       {panel === 'work' && (
         <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface p-3">
@@ -401,8 +477,11 @@ function CategoryRow({
             size="sm"
             disabled={!reassignTo}
             onClick={() => {
-              del.mutate({ id: cat.id, reassignToId: reassignTo });
-              setPanel(null);
+              if (del.isPending) return;
+              void writes.run(
+                () => del.mutateAsync({ id: cat.id, reassignToId: reassignTo }),
+                () => setPanel(null),
+              );
             }}
           >
             Delete
@@ -413,13 +492,10 @@ function CategoryRow({
         </div>
       )}
 
-      {(upsert.isError || setAreaWrite.isError) && (
-        <>
-          <SectionFlag tone="danger" label="Not saved" />
-          <Text size="xs" tone="danger" className="mt-2">
-            Couldn't save that change — try again.
-          </Text>
-        </>
+      {writes.failed && (
+        <div className="mt-2">
+          <WriteError>Couldn't save that change — try again.</WriteError>
+        </div>
       )}
 
       {backfilled !== null && (
@@ -462,8 +538,23 @@ function SettingsLoading() {
   );
 }
 
+// A whole number within its field's bounds. Empty is refused: it used to be saved as 0.
+const whole =
+  (min: number, max: number, error: string): ParseNumber =>
+  (text) => {
+    const n = Number(text);
+    return text.trim() !== '' && Number.isInteger(n) && n >= min && n <= max
+      ? { value: n, text: String(n) }
+      : { error };
+  };
+const WAKING_HOUR = whole(0, 23, 'Enter an hour from 0 to 23.');
+
 function CalendarBody({ settings }: { settings: Settings }) {
   const update = useUpdateSettings();
+  const writes = useWrites();
+  const save = (patch: SettingsPatch) => void writes.run(() => update.mutateAsync(patch));
+  // The callback sends the browser back here when Google refuses or the consent is cancelled.
+  const googleFailed = new URLSearchParams(useLocation().search).get('google') === 'error';
   const statusQ = useGoogleStatus();
   const { data: status } = statusQ;
   const connect = useConnectGoogle();
@@ -478,7 +569,7 @@ function CalendarBody({ settings }: { settings: Settings }) {
   const shapeRefs = settings.calendarShapeRefs;
   const inShape = (ref: CalendarRef) => shapeRefs.some((r) => sameRef(r, ref));
   const toggleShape = (ref: CalendarRef) =>
-    update.mutate({
+    save({
       calendarShapeRefs: inShape(ref)
         ? shapeRefs.filter((r) => !sameRef(r, ref))
         : [...shapeRefs, ref],
@@ -551,6 +642,14 @@ function CalendarBody({ settings }: { settings: Settings }) {
               {accounts.length === 0 ? 'Connect Google Calendar' : 'Add another account'}
             </Button>
           </div>
+          {connect.isError ? (
+            <WriteError>Couldn’t reach Google — try again.</WriteError>
+          ) : (
+            googleFailed && <WriteError>Google didn’t connect — try again.</WriteError>
+          )}
+          {disconnect.isError && (
+            <WriteError>Couldn’t disconnect that account — try again.</WriteError>
+          )}
         </div>
       </Card>
 
@@ -599,7 +698,7 @@ function CalendarBody({ settings }: { settings: Settings }) {
             <WriteDefaultPicker
               settings={settings}
               calendars={calendars}
-              onChange={(ref) => update.mutate({ calendarWriteDefault: ref })}
+              onChange={(ref) => save({ calendarWriteDefault: ref })}
             />
 
             {/* Auto-sync (docs/areas/calendar → Auto-sync). Needs a default calendar to write to; off
@@ -610,7 +709,7 @@ function CalendarBody({ settings }: { settings: Settings }) {
                 className="mt-1"
                 checked={!!settings.calendarWriteDefault && settings.autoCalendar !== false}
                 disabled={!settings.calendarWriteDefault}
-                onChange={(e) => update.mutate({ autoCalendar: e.target.checked })}
+                onChange={(e) => save({ autoCalendar: e.target.checked })}
               />
               <span className="flex flex-col">
                 <Text size="sm">Add tasks with a due time to this calendar automatically</Text>
@@ -623,23 +722,29 @@ function CalendarBody({ settings }: { settings: Settings }) {
               </span>
             </label>
 
-            <div className="flex flex-wrap items-end gap-4">
-              <Field
+            {writes.failed && <WriteError>{NOT_SAVED}</WriteError>}
+
+            <div className="flex flex-wrap items-start gap-4">
+              <SettingField
                 label="Waking hours start"
                 type="number"
                 min={0}
                 max={23}
-                defaultValue={settings.dayFocusStart}
-                onBlur={(e) => update.mutate({ dayFocusStart: Number(e.target.value) })}
+                settings={settings}
+                show={(s) => String(s.dayFocusStart)}
+                parse={WAKING_HOUR}
+                patch={(dayFocusStart) => ({ dayFocusStart })}
                 className="w-36"
               />
-              <Field
+              <SettingField
                 label="Waking hours end"
                 type="number"
                 min={0}
                 max={23}
-                defaultValue={settings.dayEndHour}
-                onBlur={(e) => update.mutate({ dayEndHour: Number(e.target.value) })}
+                settings={settings}
+                show={(s) => String(s.dayEndHour)}
+                parse={WAKING_HOUR}
+                patch={(dayEndHour) => ({ dayEndHour })}
                 className="w-36"
               />
             </div>
@@ -692,41 +797,54 @@ function PreferencesSection() {
   );
 }
 
+const DAY_START = whole(0, 12, 'Enter an hour from 0 to 12.');
+const MINUTES = whole(1, Infinity, 'Enter whole minutes, 1 or more.');
+
 function PreferencesBody({ settings }: { settings: Settings }) {
   const update = useUpdateSettings();
+  const writes = useWrites();
   return (
     <>
-      <Card>
-        <div className="flex flex-wrap items-end gap-4">
-          <Field
+      <Card className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-start gap-4">
+          <SettingField
             label="Day starts at (hour)"
             type="number"
             min={0}
             max={12}
-            defaultValue={settings.dayStartHour}
-            onBlur={(e) => update.mutate({ dayStartHour: Number(e.target.value) })}
+            settings={settings}
+            show={(s) => String(s.dayStartHour)}
+            parse={DAY_START}
+            patch={(dayStartHour) => ({ dayStartHour })}
             className="w-36"
           />
-          <Field
+          <SettingField
             label="Pomodoro work (min)"
             type="number"
             min={1}
-            defaultValue={settings.pomodoroWorkMin}
-            onBlur={(e) => update.mutate({ pomodoroWorkMin: Number(e.target.value) })}
+            settings={settings}
+            show={(s) => String(s.pomodoroWorkMin)}
+            parse={MINUTES}
+            patch={(pomodoroWorkMin) => ({ pomodoroWorkMin })}
             className="w-36"
           />
-          <Field
+          <SettingField
             label="Break (min)"
             type="number"
             min={1}
-            defaultValue={settings.pomodoroBreakMin}
-            onBlur={(e) => update.mutate({ pomodoroBreakMin: Number(e.target.value) })}
+            settings={settings}
+            show={(s) => String(s.pomodoroBreakMin)}
+            parse={MINUTES}
+            patch={(pomodoroBreakMin) => ({ pomodoroBreakMin })}
             className="w-28"
           />
           <Select
             label="Theme"
             value={settings.theme}
-            onChange={(e) => update.mutate({ theme: e.target.value as 'auto' | 'light' | 'dark' })}
+            onChange={(e) => {
+              const theme = e.target.value as Settings['theme'];
+              void writes.run(() => update.mutateAsync({ theme }));
+            }}
             options={[
               { value: 'auto', label: 'Auto (follows the mode)' },
               { value: 'light', label: 'Light' },
@@ -735,6 +853,7 @@ function PreferencesBody({ settings }: { settings: Settings }) {
             className="w-60"
           />
         </div>
+        {writes.failed && <WriteError>{NOT_SAVED}</WriteError>}
       </Card>
     </>
   );
@@ -753,63 +872,40 @@ function FinancesSection() {
   );
 }
 
+const PAYMENT_DAY = whole(1, 31, 'Enter a day from 1 to 31.');
+const showDollars = (cents: number) => (cents / 100).toFixed(2);
+
 function FinancesBody({ settings }: { settings: Settings }) {
-  const update = useUpdateSettings();
-  const [budgetError, setBudgetError] = useState(false);
-  const [dayError, setDayError] = useState(false);
   return (
     <>
       <Card>
-        <div className="flex flex-wrap items-end gap-4">
-          <Field
+        <div className="flex flex-wrap items-start gap-4">
+          <SettingField
             label="Budget per period ($)"
             inputMode="decimal"
-            defaultValue={(settings.financeBudgetCents / 100).toFixed(2)}
-            onBlur={(e) => {
-              const cents = parseDollars(e.target.value);
-              setBudgetError(cents === null);
-              if (cents !== null && cents !== settings.financeBudgetCents)
-                update.mutate({ financeBudgetCents: cents });
+            settings={settings}
+            show={(s) => showDollars(s.financeBudgetCents)}
+            parse={(text) => {
+              const cents = parseDollars(text);
+              return cents === null
+                ? { error: 'Enter a dollar amount, like 500 or 500.00.' }
+                : { value: cents, text: showDollars(cents) };
             }}
-            aria-invalid={budgetError}
-            aria-describedby={budgetError ? 'fin-budget-error' : undefined}
+            patch={(financeBudgetCents) => ({ financeBudgetCents })}
             className="w-36"
           />
-          <Field
+          <SettingField
             label="Card payment day"
             type="number"
             min={1}
             max={31}
-            defaultValue={settings.financePaymentDay}
-            onBlur={(e) => {
-              const raw = e.target.value.trim();
-              const day = Number(raw);
-              const ok = raw !== '' && Number.isInteger(day) && day >= 1 && day <= 31;
-              setDayError(!ok);
-              if (ok && day !== settings.financePaymentDay)
-                update.mutate({ financePaymentDay: day });
-            }}
-            aria-invalid={dayError}
-            aria-describedby={dayError ? 'fin-day-error' : undefined}
+            settings={settings}
+            show={(s) => String(s.financePaymentDay)}
+            parse={PAYMENT_DAY}
+            patch={(financePaymentDay) => ({ financePaymentDay })}
             className="w-36"
           />
         </div>
-        {budgetError && <SectionFlag tone="danger" label="Not saved" />}
-        {budgetError && (
-          <div role="alert" className="mt-2">
-            <Text id="fin-budget-error" size="xs" tone="danger">
-              Enter a dollar amount, like 500 or 500.00.
-            </Text>
-          </div>
-        )}
-        {dayError && <SectionFlag tone="danger" label="Not saved" />}
-        {dayError && (
-          <div role="alert" className="mt-2">
-            <Text id="fin-day-error" size="xs" tone="danger">
-              Enter a day from 1 to 31.
-            </Text>
-          </div>
-        )}
         <Text size="xs" tone="muted" className="mt-2 block">
           Now {fmtMoney(settings.financeBudgetCents)}, payment day {settings.financePaymentDay}. The
           payment day is used until you mark a payment — the period starts the day after it.
@@ -837,6 +933,8 @@ function FluxBody({ settings }: { settings: Settings }) {
   const { data: rolls = [] } = rollsQ;
   const rollsFailed = rollsQ.isError && rollsQ.data === undefined;
   const update = useUpdateSettings();
+  const writes = useWrites();
+  const save = (patch: SettingsPatch) => void writes.run(() => update.mutateAsync(patch));
   const active = rolls.filter((r) => r.active);
   return (
     <>
@@ -846,7 +944,7 @@ function FluxBody({ settings }: { settings: Settings }) {
           value={
             active.some((r) => r.id === settings.fluxRollId) ? (settings.fluxRollId ?? '') : ''
           }
-          onChange={(e) => update.mutate({ fluxRollId: e.target.value || null })}
+          onChange={(e) => save({ fluxRollId: e.target.value || null })}
           placeholder="No Roll"
           options={active.map((r) => ({ value: r.id, label: r.name }))}
           disabled={rollsFailed} // "No Roll" alone would read as the setting
@@ -867,23 +965,12 @@ function FluxBody({ settings }: { settings: Settings }) {
         </Text>
         {settings.fluxDisclaimerAckAt !== null && (
           <div>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => update.mutate({ fluxDisclaimerAckAt: null })}
-            >
+            <Button variant="ghost" size="sm" onClick={() => save({ fluxDisclaimerAckAt: null })}>
               Show the Flux disclaimer again
             </Button>
           </div>
         )}
-        {update.isError && (
-          <>
-            <SectionFlag tone="danger" label="Not saved" />
-            <p role="alert" className="text-xs text-danger">
-              Couldn&apos;t save that — try again.
-            </p>
-          </>
-        )}
+        {writes.failed && <WriteError>{NOT_SAVED}</WriteError>}
       </Card>
       <FluxVoiceCard />
     </>
@@ -907,6 +994,8 @@ function LeetcodeBody({ settings }: { settings: Settings }) {
   const { data: rolls = [] } = rollsQ;
   const rollsFailed = rollsQ.isError && rollsQ.data === undefined;
   const update = useUpdateSettings();
+  const writes = useWrites();
+  const save = (patch: SettingsPatch) => void writes.run(() => update.mutateAsync(patch));
   const active = rolls.filter((r) => r.active);
   const linked = settings.leetcodeRollId ?? null;
   return (
@@ -915,7 +1004,7 @@ function LeetcodeBody({ settings }: { settings: Settings }) {
         <Select
           label="Sittings are reps of"
           value={active.some((r) => r.id === linked) ? (linked ?? '') : ''}
-          onChange={(e) => update.mutate({ leetcodeRollId: e.target.value || null })}
+          onChange={(e) => save({ leetcodeRollId: e.target.value || null })}
           placeholder="No Roll"
           options={active.map((r) => ({ value: r.id, label: r.name }))}
           disabled={rollsFailed || rollsQ.isPending} // "No Roll" alone would read as the setting
@@ -946,7 +1035,7 @@ function LeetcodeBody({ settings }: { settings: Settings }) {
             type="checkbox"
             className="mt-1"
             checked={settings.coachAiPick !== false}
-            onChange={(e) => update.mutate({ coachAiPick: e.target.checked })}
+            onChange={(e) => save({ coachAiPick: e.target.checked })}
           />
           <span className="flex flex-col">
             <Text size="sm">AI pick: Opus chooses today’s problems</Text>
@@ -962,7 +1051,7 @@ function LeetcodeBody({ settings }: { settings: Settings }) {
             type="checkbox"
             className="mt-1"
             checked={settings.leetcodePremium !== false}
-            onChange={(e) => update.mutate({ leetcodePremium: e.target.checked })}
+            onChange={(e) => save({ leetcodePremium: e.target.checked })}
           />
           <span className="flex flex-col">
             <Text size="sm">I have LeetCode Premium</Text>
@@ -985,7 +1074,7 @@ function LeetcodeBody({ settings }: { settings: Settings }) {
                 className="mt-1 accent-teal"
                 value={o.value}
                 checked={(settings.coachPlanMode ?? 'auto') === o.value}
-                onChange={() => update.mutate({ coachPlanMode: o.value })}
+                onChange={() => save({ coachPlanMode: o.value })}
               />
               <span className="flex flex-col">
                 <Text size="sm">{o.label}</Text>
@@ -997,14 +1086,7 @@ function LeetcodeBody({ settings }: { settings: Settings }) {
           ))}
         </fieldset>
         <ExtensionVersionLine />
-        {update.isError && (
-          <>
-            <SectionFlag tone="danger" label="Not saved" />
-            <p role="alert" className="text-xs text-danger">
-              Couldn&apos;t save that — try again.
-            </p>
-          </>
-        )}
+        {writes.failed && <WriteError>{NOT_SAVED}</WriteError>}
       </Card>
     </>
   );

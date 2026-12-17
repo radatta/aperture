@@ -146,6 +146,18 @@ describe('Settings sections: a collapse never loses work', () => {
     );
   });
 
+  it('collapsing with focus in an untouched field writes nothing', async () => {
+    localStorage.setItem(sectionOpenKey('preferences'), '1');
+    const api = stub();
+    const update = vi.spyOn(api, 'updateSettings');
+    await page('/settings', api);
+    const field = await screen.findByLabelText('Break (min)');
+    act(() => field.focus());
+    fireEvent.click(header('preferences')!);
+    expect(document.activeElement).toBe(header('preferences'));
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it('typed text is still there after collapse and expand', async () => {
     localStorage.setItem(sectionOpenKey('places'), '1');
     const user = userEvent.setup();
@@ -379,6 +391,14 @@ describe('Settings sections: links open their section', () => {
   it('coming back from Google (?google=) opens Calendar', async () => {
     await page('/settings?google=connected');
     expect(expanded('calendar')).toBe('true');
+    expect(within(panel('calendar')).queryByRole('alert')).toBeNull();
+  });
+
+  it('coming back with ?google=error says Google did not connect', async () => {
+    await page('/settings?google=error');
+    expect(expanded('calendar')).toBe('true');
+    const alert = await within(panel('calendar')).findByRole('alert');
+    expect(alert.textContent).toContain('Google didn’t connect');
   });
 });
 

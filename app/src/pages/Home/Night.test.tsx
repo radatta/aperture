@@ -152,6 +152,42 @@ describe('night: still open — when?', () => {
     expect(screen.queryByText("Couldn't save that — try again.")).toBeNull();
   });
 
+  it('Backlog pressed before the running-sessions read lands still stops the timer', async () => {
+    const api = createStubClient({ seed: false, storageKey: `night-early-${Math.random()}` });
+    const lab = await onToday(api, 'lab report', 'in_progress', 0);
+    const timer = await api.startSession({
+      taskId: lab.id,
+      categoryId: null,
+      kind: 'work',
+      label: null,
+      day: today(),
+    });
+    // The page's own read never answers: the dock shows no timer, and only the server knows of one.
+    const read = api.listRunningSessions.bind(api);
+    let first = true;
+    api.listRunningSessions = () => {
+      if (!first) return read();
+      first = false;
+      return new Promise(() => {});
+    };
+    const user = userEvent.setup();
+    renderApp({ api });
+    await user.click(screen.getByRole('button', { name: 'Night' }));
+    await screen.findByText('Still open — when?');
+
+    await user.click(row('lab report').getByRole('button', { name: 'Backlog' }));
+    await waitFor(async () => expect((await api.getTask(lab.id))?.status).toBe('backlog'));
+    expect((await read()).map((s) => s.id)).not.toContain(timer.id);
+  });
+
+  it('Backlog says so and changes nothing when it can’t check for a timer', async () => {
+    const { api, user, lab } = await night();
+    api.listRunningSessions = () => Promise.reject(new Error('503'));
+    await user.click(row('lab report').getByRole('button', { name: 'Backlog' }));
+    await screen.findByText("Couldn't save that — try again.");
+    expect((await api.getTask(lab.id))?.status).toBe('in_progress');
+  });
+
   it('Leave hides it for the session without writing anything', async () => {
     const { api, user, essay } = await night();
 

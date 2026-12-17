@@ -47,7 +47,7 @@ export function StillOpenSection({ today, dayStartHour }: { today: string; daySt
   const { unplan } = useAddToDay();
   const setDue = useSetDue();
   const { data: tasks = [] } = useAllTasks();
-  const { timers, stop, startFocus } = usePomodoro();
+  const { stopWork, startFocus } = usePomodoro();
   const [left, setLeft] = useState(() => readLeft(today));
   // Once something's been answered, the section closes on a line instead of vanishing — focus needs
   // somewhere to land when the last row goes.
@@ -77,15 +77,10 @@ export function StillOpenSection({ today, dayStartHour }: { today: string; daySt
   // Backlog on a started task: stop its running focus first, so the session's minutes land now
   // instead of accruing onto a task that's no longer in play. If the unplan then fails, its minutes
   // are already on the task; a fresh focus block (from zero — the day's sessions sum the same) puts
-  // the row back as it was, and the row says the save failed. A stop that fails stops here: the timer
-  // stays, its own row says so, and the task stays on the plan.
+  // the row back as it was, and the row says the save failed. A stop that fails, or a check for a timer
+  // that does, stops here: the timer and the task stay as they are, and the row says so.
   async function toBacklog(r: TodayRow) {
-    let stopped = false;
-    for (const t of timers)
-      if (t.session.kind === 'work' && t.session.taskId === r.task.id) {
-        await stop(t.session.id);
-        stopped = true;
-      }
+    const stopped = await stopWork(r.task.id);
     try {
       if (r.plan) await unplan(r.plan, r.task, { fromInProgress: true });
     } catch (err) {

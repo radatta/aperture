@@ -134,6 +134,11 @@ function Stage({ id }: { id: ExerciseId }) {
         onStop={stop}
         startAccessory={<SetsStepper value={sets} onChange={setSets} />}
       />
+      {updateSettings.isError && (
+        <p role="alert" className="text-xs text-danger">
+          Your number of sets wasn&apos;t saved for next time. This session still uses {sets}.
+        </p>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">

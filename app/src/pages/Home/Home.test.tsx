@@ -5,7 +5,7 @@ import { createStubClient } from '../../data/stubClient';
 import { renderApp, renderWithProviders, timersAdopted } from '../../test/utils';
 import { FuelCard } from './FuelCard';
 import { qk } from '../../data/queryKeys';
-import { addDays } from '@aperture/shared';
+import { addDays, todayKey } from '@aperture/shared';
 import type { FuelDayView } from '@aperture/shared';
 import { realWait } from '../../test/realWait';
 
@@ -45,6 +45,29 @@ describe('home mode switch', () => {
     expect(screen.getByText('Right now')).toBeTruthy();
     expect(screen.getByText('Coming up')).toBeTruthy();
     expect(screen.getByText('Time budget')).toBeTruthy();
+  });
+});
+
+describe('the day’s intent', () => {
+  it('a failed save says so and keeps the line; Try again saves it', async () => {
+    const api = createStubClient({ seed: false, storageKey: `intent-${Math.random()}` });
+    const real = api.setDayIntent.bind(api);
+    api.setDayIntent = () => Promise.reject(new Error('503'));
+    const user = userEvent.setup();
+    renderApp({ api });
+    await user.click(screen.getByRole('button', { name: 'Morning' }));
+    const line = await screen.findByLabelText<HTMLInputElement>('Day intent');
+    await waitFor(() => expect(line.disabled).toBe(false));
+    await user.type(line, 'ship the fix{Enter}');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Not saved');
+    expect(line.value).toBe('ship the fix');
+
+    api.setDayIntent = real;
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect((await api.getDay(todayKey(4))).intent).toBe('ship the fix');
+    expect(line.value).toBe('ship the fix');
   });
 });
 

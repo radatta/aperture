@@ -16,8 +16,6 @@ import { useSettings, useUpdateSettings } from '../../data/hooks/useSettings';
 type Choices = Pick<Settings, ReminderSettingKey> & NudgeSettings;
 type ChoiceKey = keyof Choices;
 
-// The cards of Settings › Notifications save through one scope, so their saves go in the order they were tapped.
-const SAVE_SCOPE = 'notifications';
 const TOGGLE_KEYS = Object.keys(REMINDER_SETTINGS_DEFAULTS) as ReminderSettingKey[];
 const HOUR_KEYS: readonly ChoiceKey[] = ['nudgeStartHour', 'nudgeEndHour'];
 const isToggle = (k: ChoiceKey) => !(NUDGE_SETTING_KEYS as ChoiceKey[]).includes(k);
@@ -40,7 +38,7 @@ const errText = (e: unknown) =>
 // speaks for its newest save. Nothing is disabled while a save is on its way: that would drop the focus. A choice
 // that didn't save stays on screen in a select; a toggle goes back, so one more tap tries again.
 export function useSettingChoices(settings: Settings) {
-  const update = useUpdateSettings(SAVE_SCOPE);
+  const update = useUpdateSettings();
   // Read here too: the render that drops a saved choice then already has the value it saved as.
   const saved = choicesOf(useSettings().data ?? settings);
   const [{ picked, refused }, setState] = useState<{
