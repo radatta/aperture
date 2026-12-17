@@ -2,14 +2,8 @@ import type { FuelDayView, Macros } from '@aperture/shared';
 import { toGoText } from '@aperture/shared';
 import { Text } from '../../components/Text';
 import { cx } from '../../lib/cx';
+import { STATUS_LABEL } from '../../modules/fuel/nightRules';
 import { fmtCal, fmtG } from './fmt';
-
-const STATUS: Record<NonNullable<FuelDayView['status']>, string> = {
-  hit: 'On target',
-  close: 'Close',
-  under: 'Under',
-  partial: 'Partial day',
-};
 
 // A thin meter: the share of the target eaten, capped at the bar's end. Only cal turns danger past its
 // target; a macro over target (protein most of all) isn't a miss, so its bar just stays full.
@@ -66,7 +60,7 @@ export function IntakeLabel({ view }: { view: FuelDayView }) {
           )}
           {status && (
             <Text size="xs" tone={status === 'hit' ? 'teal' : 'muted'}>
-              {STATUS[status]}
+              {STATUS_LABEL[status]}
             </Text>
           )}
         </div>

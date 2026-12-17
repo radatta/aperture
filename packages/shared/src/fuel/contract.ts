@@ -243,6 +243,62 @@ export function fuelContract(h: FuelHarness) {
     await expect(api.setFoodDay(DAY, { steps: -1 })).rejects.toThrow('steps');
   });
 
+  it('fuel: the calorie minimum — carried, refused above the target, null clears, and a finished day under it reads below', async () => {
+    h.at(DAY);
+    const api = h.api();
+    const floorOn = async (d?: string) => (await api.getNutritionTargets(d)).live?.calFloor;
+    const base = { cal: 2000, proteinG: 120, fatG: 60, carbsG: 220 };
+    await api.setNutritionTargets({ effectiveFrom: addDays(DAY, -30), ...base });
+    expect(await floorOn()).toBeNull();
+    const set = await api.setNutritionTargets({ effectiveFrom: addDays(DAY, -10), calFloor: 1500 });
+    expect(set).toMatchObject({ created: true, targets: { cal: 2000, calFloor: 1500 } });
+    const again = { effectiveFrom: addDays(DAY, -10), calFloor: 1500 };
+    expect((await api.setNutritionTargets(again)).created).toBe(false);
+    await api.setNutritionTargets({ effectiveFrom: addDays(DAY, -5), proteinG: 130 });
+    expect(await floorOn()).toBe(1500); // carried
+    expect(await floorOn(addDays(DAY, -11))).toBeNull(); // earlier days keep theirs
+
+    // Checked against the version's own calories, typed or carried; a refusal writes nothing.
+    await expect(api.setNutritionTargets({ effectiveFrom: DAY, calFloor: 2100 })).rejects.toThrow(
+      'The minimum (2,100) is above the calorie target (2,000)',
+    );
+    await expect(api.setNutritionTargets({ effectiveFrom: DAY, cal: 1400 })).rejects.toThrow(
+      'The minimum (1,500) is above the calorie target (1,400): lower it or clear it',
+    );
+    for (const f of [1500.5, -1])
+      await expect(api.setNutritionTargets({ effectiveFrom: DAY, calFloor: f })).rejects.toThrow(
+        'The minimum must be a whole number',
+      );
+    expect((await api.getNutritionTargets()).versions).toHaveLength(3);
+
+    // The same low day: below once it is over, its usual status while it is today.
+    const low = { name: 'Sample bowl', cal: 1200, proteinG: 60, fatG: 30, carbsG: 120 };
+    const past = addDays(DAY, -1);
+    await api.logFood({ day: past, items: [low] });
+    await api.logFood({ day: DAY, items: [low] });
+    expect((await api.getFuelDay({ day: past })).status).toBe('below');
+    expect((await api.getFuelDay({ day: DAY })).status).toBe('under');
+    expect((await api.listFuelDays({ from: past, to: DAY })).map((s) => s.status)).toEqual([
+      'below',
+      'under',
+    ]);
+    expect((await api.getFuelDay({ day: DAY, stats: true })).stats?.d7).toMatchObject({
+      below: 1,
+      under: 0,
+      streak: 0,
+    });
+    // Under 1,000 cal it stays partial until answered as a light day.
+    const light = addDays(DAY, -2);
+    await api.logFood({ day: light, items: [{ ...low, cal: 700 }] });
+    expect((await api.getFuelDay({ day: light })).status).toBe('partial');
+    await api.setFoodDay(light, { partial: false });
+    expect((await api.getFuelDay({ day: light })).status).toBe('below');
+
+    await api.setNutritionTargets({ effectiveFrom: DAY, calFloor: null });
+    expect(await floorOn()).toBeNull();
+    expect((await api.getFuelDay({ day: past })).status).toBe('below');
+  });
+
   it('fuel: the Flux goal (T42) — set, carried by a later version, a goal-only set is a version, null clears, 8 refused', async () => {
     h.at(DAY);
     const api = h.api();
@@ -430,6 +486,20 @@ export function fuelContract(h: FuelHarness) {
     const kept = await load({ ...row, cal: 92 });
     expect(kept).toMatchObject({ ...serving, ...rest, kind: 'packaged', cal: 92 });
     expect(await load({ ...row, note: null })).toMatchObject({ notes: '', sodiumMg: 120 });
+  });
+
+  it('fuel: a food missing its allergens is listed until they are set, and nothing else of it changes', async () => {
+    h.at(DAY);
+    const api = h.api();
+    const shake = (await api.upsertFood(SHAKE!)).food; // allergens: null
+    await api.upsertFood(RICE!); // []
+    const list = async () => (await api.searchFoods({ needsAllergens: true })).map((f) => f.id);
+    expect(await list()).toEqual([shake.id]);
+    const saved = await api.setFoodAllergens(shake.id, [FX_ALLERGEN]);
+    expect(saved).toEqual({ ...shake, allergens: [FX_ALLERGEN], updatedAt: saved.updatedAt });
+    expect(await list()).toEqual([]);
+    expect((await api.searchFoods({ query: shake.name }))[0]).toEqual(saved);
+    await expect(api.setFoodAllergens('missing', [])).rejects.toThrow('No food missing');
   });
 
   it('fuel: a log item’s own tags never hide its library food’s match', async () => {

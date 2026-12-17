@@ -18,7 +18,8 @@ export const FUEL_MEALS = ['morning', 'midday', 'evening', 'night'] as const;
 export type FuelMeal = (typeof FUEL_MEALS)[number];
 export const FUEL_LOGGED_BY = ['app', 'mcp', 'import'] as const;
 export type FuelLoggedBy = (typeof FUEL_LOGGED_BY)[number];
-export type FuelStatus = 'hit' | 'close' | 'under' | 'partial';
+// `below`: a finished day under its version's calorie minimum.
+export type FuelStatus = 'hit' | 'close' | 'under' | 'below' | 'partial';
 
 // The four macros, per basis on a food, per portion on an entry.
 export interface Macros {
@@ -103,6 +104,9 @@ export interface NutritionTargets extends BaseEntity, Macros {
   // Flux sessions a week the user aims for (0–7), versioned like steps; null = no goal. A row written before
   // the field existed reads null.
   fluxDaysPerWeek: number | null;
+  // The least calories a day should end on, versioned like the rest; null (or 0) = none. Never above `cal`. A row
+  // written before the field existed reads null.
+  calFloor: number | null;
   note: string;
 }
 
@@ -142,6 +146,7 @@ export interface FuelStats {
   hit: number;
   close: number;
   under: number;
+  below: number; // under the day's calorie minimum, counted apart from `under`
   streak: number;
 }
 
@@ -269,6 +274,7 @@ export interface FoodSearch {
   place?: string;
   kind?: FoodKind;
   limit?: number;
+  needsAllergens?: boolean; // only foods whose allergens aren't known; a combo's are its parts', so never a combo
 }
 
 export interface TargetsInput {
@@ -279,6 +285,7 @@ export interface TargetsInput {
   carbsG?: number;
   steps?: number | null;
   fluxDaysPerWeek?: number | null; // a number sets it, null clears it
+  calFloor?: number | null; // the same
   note?: string;
 }
 

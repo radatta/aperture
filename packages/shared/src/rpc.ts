@@ -162,6 +162,7 @@ export const API_METHODS = [
   'setFoodDay',
   'searchFoods',
   'upsertFood',
+  'setFoodAllergens',
   'deleteFood',
   'listUsuals',
   'parseFood',

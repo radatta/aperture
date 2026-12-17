@@ -143,7 +143,7 @@ export const BODY_TOOLS: Tool[] = [
   {
     name: 'log_weight',
     description: [
-      "Sets the day's weigh-in: one a day, so a second replaces the first and the answer says what it replaced (replaced). null clears the day's weigh-in.",
+      "Sets the day's weigh-in: one a day, so a second replaces the first and the answer says what it replaced (replaced). null clears the day's weigh-in. On a day that has one, a context, note or measuredAt you leave out is kept; an empty string (null for measuredAt) clears it.",
       'Send the weight in lb as the user said it, or in kg, never both. Answers are in lb, one decimal: talk to the user in pounds. context is short free text such as "morning, before food".',
       'The answer also carries the weight series to today: latest, trendLb (a smoothed average that damps day-to-day water swings) and ratePerWeekLb (lb a week; null under 4 weigh-ins in 21 days). Talk about the trend, not one day.',
       WRITE,
@@ -166,7 +166,7 @@ export const BODY_TOOLS: Tool[] = [
           maximum: BODY_LIMITS.kgMax,
           description: 'instead of lb, when the weight was given in kg; null clears',
         }),
-        measuredAt: { type: 'number', description: 'epoch ms, when known' },
+        measuredAt: nullable({ type: 'number', description: 'epoch ms, when known; null clears' }),
         context: { type: 'string', description: `at most ${BODY_LIMITS.context} characters` },
         note: { type: 'string', description: `at most ${BODY_LIMITS.note} characters` },
       },

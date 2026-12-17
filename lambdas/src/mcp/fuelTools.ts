@@ -178,7 +178,7 @@ export const FUEL_TOOLS: Tool[] = [
   {
     name: 'get_fuel_day',
     description: [
-      'One food day: totals against the live target, what remains (negative = over), status (hit, close, under, partial), each entry (its numbers are the portion; eaten = × fractionEaten), the note, steps, days since the last Flux session (today only), and body: the night check-in, the weigh-in (lb) and activities (with their ids).',
+      'One food day: totals against the live target, what remains (negative = over), status (hit, close, under, partial, or below: a finished day under the calorie minimum), each entry (its numbers are the portion; eaten = × fractionEaten), the note, steps, days since the last Flux session (today only), and body: the night check-in, the weigh-in (lb) and activities (with their ids).',
       'stats: true adds 7- and 30-day averages, hit counts and the streak, ending yesterday for today.',
       RULES,
     ].join(' '),
@@ -428,7 +428,7 @@ export const FUEL_TOOLS: Tool[] = [
   {
     name: 'get_targets',
     description:
-      'The daily targets: the version live on a day (default today) and every version (each starts on its effectiveFrom day and runs until the next). cal, proteinG, fatG, carbsG, steps, fluxDaysPerWeek (the Flux days-a-week goal; null = none).',
+      'The daily targets: the version live on a day (default today) and every version (each starts on its effectiveFrom day and runs until the next). cal, proteinG, fatG, carbsG, steps, fluxDaysPerWeek (the Flux days-a-week goal; null = none), calFloor (the least calories a day should end on; null or 0 = none).',
     annotations: READ,
     inputSchema: {
       type: 'object',
@@ -442,7 +442,7 @@ export const FUEL_TOOLS: Tool[] = [
   },
   {
     name: 'set_targets',
-    description: `Adds a targets version starting on effectiveFrom (earlier days keep theirs). Omitted numbers carry over from the version live then; null clears steps or fluxDaysPerWeek (Flux days a week, 0 to ${FUEL_LIMITS.fluxGoalMax}). Writes to their targets: only on their explicit ask, and say the numbers back first.`,
+    description: `Adds a targets version starting on effectiveFrom (earlier days keep theirs). Omitted numbers carry over from the version live then; null clears steps, fluxDaysPerWeek (Flux days a week, 0 to ${FUEL_LIMITS.fluxGoalMax}) or calFloor (the calorie minimum, never above cal: a finished day under it reads "below"). Writes to their targets: only on their explicit ask, and say the numbers back first.`,
     annotations: WRITES,
     inputSchema: {
       type: 'object',
@@ -455,6 +455,7 @@ export const FUEL_TOOLS: Tool[] = [
           minimum: 0,
           maximum: FUEL_LIMITS.fluxGoalMax,
         },
+        calFloor: { type: ['integer', 'null'], minimum: 0 },
         note: { type: 'string' },
       },
       required: ['effectiveFrom'],
@@ -463,7 +464,17 @@ export const FUEL_TOOLS: Tool[] = [
     async run(args, ctx) {
       const input = pick(
         args,
-        ['effectiveFrom', 'cal', 'proteinG', 'fatG', 'carbsG', 'steps', 'fluxDaysPerWeek', 'note'],
+        [
+          'effectiveFrom',
+          'cal',
+          'proteinG',
+          'fatG',
+          'carbsG',
+          'steps',
+          'fluxDaysPerWeek',
+          'calFloor',
+          'note',
+        ],
         'set_targets',
       );
       reqString(input, 'effectiveFrom');

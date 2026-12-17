@@ -12,6 +12,7 @@ import {
   remainingOf,
   rollingStats,
   statusOf,
+  floorOf,
   summarizeDay,
   targetsOn,
 } from './calc';
@@ -26,6 +27,7 @@ import {
   checkLogItem,
   checkSteps,
   checkTags,
+  foldTag,
   checkTargetsInput,
   fmtAmount,
   foodKey,
@@ -265,6 +267,12 @@ function planTargets(all: NutritionTargets[], input: TargetsInput) {
   const steps = input.steps !== undefined ? input.steps : (cur?.steps ?? null);
   const goal =
     input.fluxDaysPerWeek !== undefined ? input.fluxDaysPerWeek : (cur?.fluxDaysPerWeek ?? null);
+  // Checked on the merged numbers: a carried minimum above a lowered target is refused, never clamped.
+  const floor = input.calFloor !== undefined ? input.calFloor : (cur?.calFloor ?? null);
+  if (floor !== null && floor > m.cal)
+    throw new Error(
+      `The minimum (${floor.toLocaleString('en-US')}) is above the calorie target (${m.cal.toLocaleString('en-US')}): lower it or clear it`,
+    );
   const same =
     !!cur &&
     cur.effectiveFrom === input.effectiveFrom &&
@@ -273,25 +281,32 @@ function planTargets(all: NutritionTargets[], input: TargetsInput) {
     cur.fatG === m.fatG &&
     cur.carbsG === m.carbsG &&
     cur.steps === steps &&
-    cur.fluxDaysPerWeek === goal;
-  return { cur, m, steps, goal, same };
+    cur.fluxDaysPerWeek === goal &&
+    cur.calFloor === floor;
+  return { cur, m, steps, goal, floor, same };
 }
 
-// A targets row written before the goal existed reads it as null.
-const withGoal = (t: NutritionTargets): NutritionTargets => ({
+// A targets row written before the Flux goal or the minimum existed reads it as null.
+const normTargets = (t: NutritionTargets): NutritionTargets => ({
   ...t,
   fluxDaysPerWeek: t.fluxDaysPerWeek ?? null,
+  calFloor: t.calFloor ?? null,
 });
 
 // A meta row with something in it; a cleared one (all empty) reads as none.
 const metaSet = (m: FoodDay | null): boolean =>
   !!m && (m.partial !== null || !!m.note || m.hunger !== null);
 
-// The days with food, a meta or steps, summarised against the targets (listFuelDays and the body summary).
-const summarizeRows = (rows: FuelDayRows[], targets: NutritionTargets[]): FuelDaySummary[] =>
+// The days with food, a meta or steps, summarised against the targets: listFuelDays with `today`, the body
+// summary without (summarizeDay).
+const summarizeRows = (
+  rows: FuelDayRows[],
+  targets: NutritionTargets[],
+  today: string | null = null,
+): FuelDaySummary[] =>
   rows
     .filter((r) => live(r.entries).length || metaSet(r.meta) || r.steps?.steps != null)
-    .map((r) => summarizeDay(r.day, r.entries, r.meta, targets, r.steps?.steps ?? null))
+    .map((r) => summarizeDay(r.day, r.entries, r.meta, targets, r.steps?.steps ?? null, today))
     .sort((a, b) => a.day.localeCompare(b.day));
 
 export class FuelEngine {
@@ -333,7 +348,7 @@ export class FuelEngine {
   }
 
   private async targets(): Promise<NutritionTargets[]> {
-    return (await this.store.targets(this.strong)).map(withGoal);
+    return (await this.store.targets(this.strong)).map(normTargets);
   }
 
   private async today(): Promise<string> {
@@ -392,7 +407,7 @@ export class FuelEngine {
       const end = isToday ? addDays(day, -1) : day;
       const range = await this.store.rangeRows(addDays(end, -29), end, this.strong);
       const sums = range.map((r) =>
-        summarizeDay(r.day, r.entries, r.meta, targets, r.steps?.steps ?? null),
+        summarizeDay(r.day, r.entries, r.meta, targets, r.steps?.steps ?? null, today),
       );
       stats = { d7: rollingStats(sums, 7, end), d30: rollingStats(sums, 30, end) };
     }
@@ -402,7 +417,7 @@ export class FuelEngine {
       entries,
       totals,
       target: t ? { ...target!, steps: t.steps, effectiveFrom: t.effectiveFrom } : null,
-      status: statusOf(totals.cal, t?.cal ?? null, partial.effective),
+      status: statusOf(totals.cal, t?.cal ?? null, partial.effective, floorOf(t, day, today)),
       partial,
       remaining: target ? remainingOf(target, totals) : null,
       split: macroSplitOf(totals),
@@ -426,11 +441,12 @@ export class FuelEngine {
     if (range.from > range.to) throw new Error('from is after to');
     if (daysBetween(range.from, range.to) + 1 > FUEL_LIMITS.rangeDays)
       throw new Error(`At most ${FUEL_LIMITS.rangeDays} days per call`);
-    const [rows, targets] = await Promise.all([
+    const [rows, targets, today] = await Promise.all([
       this.store.rangeRows(range.from, range.to, this.strong),
       this.targets(),
+      this.today(),
     ]);
-    return summarizeRows(rows, targets);
+    return summarizeRows(rows, targets, today);
   }
 
   async searchFoods(q: FoodSearch = {}): Promise<Food[]> {
@@ -473,7 +489,7 @@ export class FuelEngine {
       foodEntries: live(x.foodEntries),
       foodDays: x.foodDays.filter(metaSet),
       stepsDays: x.stepsDays.filter((s) => s.steps !== null),
-      nutritionTargets: live(x.nutritionTargets).map(withGoal),
+      nutritionTargets: live(x.nutritionTargets).map(normTargets),
       nutritionProfile: x.nutritionProfile,
     };
   }
@@ -939,6 +955,27 @@ export class FuelEngine {
     return out;
   }
 
+  // One food's allergens and nothing else of it ([] = it has none): read fresh, so a newer edit to the same food
+  // stays, where an upsert would send back whatever copy the caller holds.
+  async setFoodAllergens(id: string, tags: string[]): Promise<Food> {
+    this.strong = true;
+    if (!Array.isArray(tags)) throw new Error('Allergen tags must be a list');
+    checkTags(tags);
+    const allergens = [...new Set(tags.map(foldTag))];
+    let out!: Food;
+    await cas(async () => {
+      const cur = live(await this.store.foods(this.strong)).find((f) => f.id === id);
+      if (!cur) throw new Error(`No food ${id} in the library`);
+      if (cur.components?.length)
+        throw new Error(`${cur.name} is a combo: its allergens come from its foods`);
+      out = cur;
+      if (JSON.stringify(cur.allergens) === JSON.stringify(allergens)) return true;
+      out = { ...cur, allergens, updatedAt: Math.max(this.ctx.now(), cur.updatedAt + 1) };
+      return this.store.replaceFood(out, cur.updatedAt);
+    }, 'The food');
+    return out;
+  }
+
   async deleteFood(id: string): Promise<void> {
     this.strong = true;
     await cas(async () => {
@@ -967,7 +1004,7 @@ export class FuelEngine {
       const same = all.find((t) => t.id === input.id);
       if (same) return { targets: same, created: false };
     }
-    const { cur, m, steps, goal, same } = planTargets(all, input);
+    const { cur, m, steps, goal, floor, same } = planTargets(all, input);
     const note = input.note ?? '';
     if (same) return { targets: cur!, created: false };
     const now = this.ctx.now();
@@ -981,6 +1018,7 @@ export class FuelEngine {
       ...m,
       steps,
       fluxDaysPerWeek: goal,
+      calFloor: floor,
       note,
     };
     const created = await this.store.putTargetsIfAbsent(t);

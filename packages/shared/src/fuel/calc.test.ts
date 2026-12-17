@@ -47,6 +47,7 @@ const tv = (
   effectiveFrom: string,
   cal: number,
   deletedAt: number | null = null,
+  calFloor: number | null = null,
 ): NutritionTargets => ({
   id,
   userId: 'u',
@@ -60,6 +61,7 @@ const tv = (
   carbsG: 250,
   steps: null,
   fluxDaysPerWeek: null,
+  calFloor,
   note: '',
 });
 
@@ -79,6 +81,44 @@ describe('fuel calc', () => {
     expect(statusOf(1699, 2000, false)).toBe('under');
     expect(statusOf(1699, 2000, true)).toBe('partial');
     expect(statusOf(1699, null, false)).toBeNull();
+  });
+
+  it('the calorie minimum: below it a finished day reads below, whatever its share; never an open or partial one', () => {
+    expect(statusOf(1499, 2000, false, 1500)).toBe('below');
+    expect(statusOf(1500, 2000, false, 1500)).toBe('under');
+    expect(statusOf(1750, 2000, false, 1800)).toBe('below'); // 87% of the target: Close without a minimum
+    expect(statusOf(800, 2000, true, 1500)).toBe('partial');
+    expect(statusOf(100, 2000, false, 0)).toBe('under'); // 0 is off
+    const t = [tv('a', '2026-01-01', 2000, null, 1500)];
+    const low = [entry({ cal: 1200 })];
+    const on = (meta: { partial: boolean | null } | null, entries = low, today?: string) =>
+      summarizeDay('2026-01-05', entries, meta, t, null, today).status;
+    expect(on(null, low, '2026-01-06')).toBe('below');
+    expect(on(null, low, '2026-01-05')).toBe('under'); // today is still open
+    expect(on(null, low)).toBe('under'); // no today given: the plain ladder
+    const light = [entry({ cal: 700 })];
+    expect(on(null, light, '2026-01-06')).toBe('partial');
+    expect(on({ partial: false }, light, '2026-01-06')).toBe('below');
+    expect(on({ partial: true }, low, '2026-01-06')).toBe('partial');
+  });
+
+  it('a below day is tallied apart, counts in the averages and breaks the streak', () => {
+    const t = [tv('a', '2026-01-01', 2000, null, 1500)];
+    const day = (d: string, cal: number) =>
+      summarizeDay(d, [entry({ day: d, cal })], null, t, null, '2026-01-09');
+    const s = rollingStats(
+      [day('2026-01-05', 2000), day('2026-01-06', 1200), day('2026-01-07', 2000)],
+      7,
+      '2026-01-08',
+    );
+    expect(s).toMatchObject({
+      daysCounted: 3,
+      avgCal: 1733,
+      hit: 2,
+      under: 0,
+      below: 1,
+      streak: 1,
+    });
   });
 
   it('partial: an explicit flag wins either way; else under 1000 cal', () => {

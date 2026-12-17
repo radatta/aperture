@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { userDueEpoch } from '@aperture/shared';
+import { addDays, userDueEpoch } from '@aperture/shared';
 import type { PushSub, Settings } from '@aperture/shared';
 import { BackendClient } from '../backend';
 import { InMemoryDoc } from '../ddb/DocClient';
@@ -41,9 +41,9 @@ async function world(settings: Partial<Settings> = {}) {
       });
     },
     // Every minute of [from, to]: the tags that went, each with its LA clock.
-    sweep: async (from: string, to: string) => {
+    sweep: async (from: string, to: string, day = DAY) => {
       const out: string[] = [];
-      for (let t = AT(from); t <= AT(to); t += MIN) {
+      for (let t = AT(from, day); t <= AT(to, day); t += MIN) {
         const had = push.sends.length;
         await w.tick(t);
         const hhmm = new Date(t).toLocaleTimeString('en-GB', {
@@ -60,6 +60,8 @@ async function world(settings: Partial<Settings> = {}) {
       logs
         .map((l) => JSON.parse(l) as Record<string, unknown>)
         .filter((l) => l.event === 'nudge_error'),
+    notes: () =>
+      push.sends.map((s) => (s.payload as { notification: Record<string, string> }).notification),
     fuelReads: () => doc.queries.filter((q) => q.prefix.startsWith('fuel#')).length,
   };
   await repo.putPushSub({
@@ -174,5 +176,122 @@ describe('the nudge hours bind Fuel, Log and Flux alike', () => {
     expect(w.doc.queries.filter((q) => /^(log|flux|fuel)#/.test(q.prefix))).toEqual([]);
     await w.api.updateSettings({ nudgeFuelLog: true, nudgeFuelProtein: true });
     expect(await w.sweep('19:03', '20:31')).toEqual(['20:30 fuelProtein']);
+  });
+});
+
+// Fuel's three nudges through the real tick, each on its own reason. Invented foods and amounts.
+describe('Fuel: food left, weigh in, and the times', () => {
+  const FUEL_ONLY = { ...RITUALS_OFF, nudgeJournal: false, nudgeFlux: false };
+  const usual = (name: string, cal: number, proteinG: number, usualOrder: number) => ({
+    name,
+    basis: 'per_serving' as const,
+    cal,
+    proteinG,
+    fatG: 5,
+    carbsG: 50,
+    allergens: [],
+    isUsual: true,
+    usualOrder,
+    defaultAmount: 1,
+  });
+  const floor = (w: Awaited<ReturnType<typeof world>>) =>
+    w.api.setNutritionTargets({ effectiveFrom: DAY, calFloor: 1500 });
+
+  it('short on calories and protein: one notification with both gaps and the usuals that cover them, opening Fuel', async () => {
+    const w = await world({ ...FUEL_ONLY, nudgeFuelLog: false });
+    await floor(w);
+    await w.api.upsertFood(usual('Sample rice bowl', 700, 40, 1));
+    await w.api.upsertFood(usual('Sample shake', 500, 70, 2));
+    expect(await w.sweep('20:25', '20:35')).toEqual(['20:30 fuelProtein']);
+    expect(w.notes()[0]).toMatchObject({
+      title: 'Fuel',
+      body: '1,200 cal to your minimum, 110 g protein to go: Sample rice bowl + Sample shake would cover it',
+      navigate: 'https://app.example/fuel',
+    });
+  });
+
+  it('it goes whatever Log food did, with nothing logged all day too, and both at one time are two notifications', async () => {
+    const w = await world(FUEL_ONLY);
+    const next = addDays(DAY, 1);
+    await w.sweep('18:59', '19:01', next);
+    expect(await w.sweep('20:29', '20:31', next)).toEqual(['20:30 fuelProtein']);
+    expect(w.notes().map((n) => n.body)).toEqual([
+      'Nothing logged today',
+      'Nothing logged today. 120 g protein to go today',
+    ]);
+
+    const same = await world({ ...FUEL_ONLY, nudgeFuelProteinTime: '19:00' });
+    expect((await same.sweep('18:59', '19:02')).sort()).toEqual([
+      '19:00 fuelLog',
+      '19:00 fuelProtein',
+    ]);
+  });
+
+  it('the user’s times: each goes at its own, and Log food looks back 5 hours from it', async () => {
+    const w = await world({
+      ...FUEL_ONLY,
+      nudgeFuelLogTime: '12:30',
+      nudgeFuelProteinTime: '18:10',
+    });
+    // Food at 7am is before 7:30, so it doesn't count.
+    expect(await w.sweep('12:25', '12:35')).toEqual(['12:30 fuelLog']);
+    expect(w.notes()[0]!.body).toBe('Nothing logged since 7:30am');
+    expect(await w.sweep('18:05', '20:35')).toEqual(['18:10 fuelProtein']);
+
+    const recent = await world({ ...FUEL_ONLY, nudgeFuelLogTime: '11:30' }); // since 6:30am
+    expect(await recent.sweep('11:25', '11:35')).toEqual([]);
+  });
+
+  it('weigh in: every morning from day 3 until the next one, opening the Body page, with no weight in it', async () => {
+    const w = await world(FUEL_ONLY);
+    await w.api.setWeighIn(DAY, { kg: 70 });
+    const morning = (n: number) => w.sweep('07:58', '08:02', addDays(DAY, n));
+    expect([await morning(1), await morning(2)]).toEqual([[], []]);
+    for (const n of [3, 4, 14, 60, 400]) expect(await morning(n)).toEqual(['08:00 fuelWeighIn']);
+    expect(w.notes().map((n) => n.body)).toEqual(
+      [3, 4, 14, 60, 400].map((n) => `No weigh-in for ${n} days`),
+    );
+    expect(w.notes()[0]).toMatchObject({
+      title: 'Weigh in',
+      navigate: 'https://app.example/fuel/body',
+    });
+    w.at(AT('09:00', addDays(DAY, 400)));
+    await w.api.setWeighIn(addDays(DAY, 400), { kg: 70 });
+    expect(await morning(401)).toEqual([]);
+  });
+
+  it('weigh in: never weighed, only a deleted weigh-in, or switched off: quiet', async () => {
+    const later = addDays(DAY, 5);
+    const never = await world(FUEL_ONLY);
+    expect(await never.sweep('07:58', '08:02', later)).toEqual([]);
+    const cleared = await world(FUEL_ONLY);
+    await cleared.api.setWeighIn(DAY, { kg: 70 });
+    await cleared.api.setWeighIn(DAY, null);
+    expect(await cleared.sweep('07:58', '08:02', later)).toEqual([]);
+    const off = await world({ ...FUEL_ONLY, nudgeFuelWeighIn: false });
+    await off.api.setWeighIn(DAY, { kg: 70 });
+    const before = off.fuelReads();
+    expect(await off.sweep('07:58', '08:02', later)).toEqual([]);
+    expect(off.fuelReads()).toBe(before);
+  });
+
+  it('reads: the day alone when nothing is short, foods and profile only when it is; one for a recent weigh-in; none once decided', async () => {
+    const w = await world({ ...FUEL_ONLY, nudgeFuelLog: false });
+    const count = async (hhmm: string, day = DAY) => {
+      const before = w.fuelReads();
+      await w.tick(AT(hhmm, day));
+      return w.fuelReads() - before;
+    };
+    const short = await count('20:30');
+    expect(await count('20:31')).toBe(0);
+    const next = addDays(DAY, 1);
+    await w.api.logFood({
+      day: next,
+      items: [{ name: 'Fixture feast', cal: 2000, proteinG: 120, fatG: 50, carbsG: 200 }],
+    });
+    const enough = await count('20:30', next);
+    expect(short).toBeGreaterThan(enough);
+    await w.api.setWeighIn(next, { kg: 70 });
+    expect(await count('08:00', addDays(next, 1))).toBe(1);
   });
 });

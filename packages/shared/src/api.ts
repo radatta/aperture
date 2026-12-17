@@ -410,12 +410,16 @@ export const SETTINGS_PATCH_KEYS = [
   'nudgeNight',
   'nudgeFuelLog',
   'nudgeFuelProtein',
+  'nudgeFuelWeighIn',
   'nudgeJournal',
   'nudgeFlux',
   'nudgeStartHour',
   'nudgeEndHour',
   'nudgeJournalGapHours',
   'nudgeFluxTarget',
+  'nudgeFuelLogTime',
+  'nudgeFuelProteinTime',
+  'nudgeFuelWeighInTime',
   'coachAiPick',
   'coachPlanMode',
 ] as const satisfies readonly (keyof Settings)[];
@@ -869,6 +873,7 @@ export interface ApiClient {
   setFoodDay(day: string, patch: FoodDayPatch): Promise<FuelWriteResult>; // steps: a number sets, null clears
   searchFoods(q?: FoodSearch): Promise<Food[]>; // usuals first
   upsertFood(input: FoodInput): Promise<{ food: Food; created: boolean; warnings: FuelWarning[] }>;
+  setFoodAllergens(id: string, tags: string[]): Promise<Food>; // that field alone; [] = it has none
   deleteFood(id: string): Promise<void>; // soft
   listUsuals(): Promise<Food[]>;
   parseFood(text: string): Promise<ParseFoodResult>; // deterministic, never writes

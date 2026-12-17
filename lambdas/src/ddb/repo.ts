@@ -99,6 +99,7 @@ export interface PushArmRow {
   nudgeNight?: number;
   nudgeFuelLog?: number;
   nudgeFuelProtein?: number;
+  nudgeFuelWeighIn?: number;
   nudgeJournal?: number;
   nudgeFlux?: number;
   updatedAt: number;
@@ -585,19 +586,6 @@ export class Repo {
     return (await this.doc.query(this.p(), sk.fluxAllPrefix(), opts)).map((i) =>
       toEntity<FluxSet>(i),
     );
-  }
-  // One range read over [from, to]'s day buckets (the habit nudges' activity read), tombstones included.
-  async listFluxRange(
-    from: string,
-    to: string,
-    opts?: { consistent?: boolean },
-  ): Promise<FluxSet[]> {
-    const rows = await this.doc.query(this.p(), sk.fluxAllPrefix(), {
-      ...opts,
-      from: `${sk.fluxAllPrefix()}${from}#`,
-      to: `${sk.fluxAllPrefix()}${to}#${SK_END}`,
-    });
-    return rows.map((i) => toEntity<FluxSet>(i));
   }
   async findFluxSet(id: string, opts?: { consistent?: boolean }): Promise<FluxSet | null> {
     return (await this.listAllFluxSets(opts)).find((f) => f.id === id) ?? null;

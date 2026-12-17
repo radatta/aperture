@@ -1,8 +1,7 @@
 import { useId, useState } from 'react';
 import {
   DAY_REMINDER_TIME,
-  FUEL_LOG_SINCE,
-  FUEL_NUDGE_TIMES,
+  FUEL_CAL_SHORT,
   FUEL_PROTEIN_SHORT_G,
   HABIT_DAILY_CAP,
   NUDGE_HOLD_MAX_MIN,
@@ -10,14 +9,18 @@ import {
   RITUAL_TIMES,
   fmtClock12,
   fmtHour12,
+  fuelLogSince,
   inNudgeWindow,
   nudgeWindow,
   PUSH_NO_DEVICE_ERROR,
   PUSH_UNCONFIGURED_ERROR,
   todayKey,
+  userClockOf,
   userDueEpoch,
+  WEIGH_IN_DUE_DAYS,
 } from '@aperture/shared';
 import type {
+  FuelTimeKey,
   NudgeSettingKey,
   NudgeSettings,
   PushDevice,
@@ -99,20 +102,33 @@ const RITUALS: Kind[] = [
     hint: 'How many of today’s planned tasks are done and still open.',
   },
 ];
-const FUEL: (Kind & { time: string })[] = [
+const FUEL: (Kind & { time: FuelTimeKey })[] = [
+  {
+    key: 'nudgeFuelWeighIn',
+    time: 'nudgeFuelWeighInTime',
+    label: 'Weigh in',
+    hint: `Every day once ${WEIGH_IN_DUE_DAYS} days have passed without a weigh-in, until the next one.`,
+  },
   {
     key: 'nudgeFuelLog',
-    time: FUEL_NUDGE_TIMES.fuelLog,
-    label: `Log food at ${fmtClock12(FUEL_NUDGE_TIMES.fuelLog)}`,
-    hint: `When nothing is logged since ${fmtClock12(FUEL_LOG_SINCE)}.`,
+    time: 'nudgeFuelLogTime',
+    label: 'Log food',
+    hint: '', // names its look-back, which follows the time (FuelNudge)
   },
   {
     key: 'nudgeFuelProtein',
-    time: FUEL_NUDGE_TIMES.fuelProtein,
-    label: `Protein at ${fmtClock12(FUEL_NUDGE_TIMES.fuelProtein)}`,
-    hint: `When protein is ${FUEL_PROTEIN_SHORT_G} g or more short of target.`,
+    time: 'nudgeFuelProteinTime',
+    label: 'Food left',
+    hint: `When the day is ${FUEL_CAL_SHORT} cal or more under your minimum, or ${FUEL_PROTEIN_SHORT_G} g or more short on protein. Names usual foods that would cover it.`,
   },
 ];
+// Half hours, plus the saved time when something else set it to another minute.
+const HALF_HOURS = Array.from(
+  { length: 48 },
+  (_, i) => `${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`,
+);
+const timeOptions = (time: string) =>
+  [...new Set([...HALF_HOURS, time])].sort().map((t) => ({ value: t, label: fmtClock12(t) }));
 const LOG: Kind = {
   key: 'nudgeJournal',
   label: 'Log after a quiet stretch',
@@ -237,7 +253,7 @@ function dayStartNote({ nudgeStartHour, nudgeEndHour }: NudgeSettings, dayStartH
   const at = `Your day starts at ${fmtHour12(dayStartHour)}`;
   return nudgeEndHour > dayStartHour
     ? `${at}, so they begin then.`
-    : `${at}, after these hours end, so none of the four will go.`;
+    : `${at}, after these hours end, so none of the five will go.`;
 }
 
 function NudgesCard({ settings }: { settings: Settings }) {
@@ -278,7 +294,7 @@ function NudgesCard({ settings }: { settings: Settings }) {
         </div>
         <NotSaved error={choices.hoursError} />
         <Text size="xs" tone="muted">
-          The four below keep to these hours. The two above keep their own times.
+          The five below keep to these hours. The two above keep their own times.
         </Text>
         {startNote && (
           <Text size="xs" tone="muted">
@@ -287,17 +303,41 @@ function NudgesCard({ settings }: { settings: Settings }) {
         )}
       </div>
       {FUEL.map((k) => (
-        <KindToggle
-          key={k.key}
-          kind={k}
-          choices={choices}
-          note={
-            shown[k.key] && !inNudgeWindow(userDueEpoch(today, k.time), hours)
-              ? 'Outside your nudge hours, so it won’t go.'
-              : null
-          }
-        />
+        <div key={k.key} className="flex flex-col gap-3">
+          <KindToggle
+            kind={
+              k.key === 'nudgeFuelLog'
+                ? {
+                    ...k,
+                    hint: `When nothing is logged since ${fmtClock12(
+                      userClockOf(fuelLogSince(today, shown[k.time], dayStartHour, userDueEpoch)),
+                    )}.`,
+                  }
+                : k
+            }
+            choices={choices}
+            note={
+              shown[k.key] && !inNudgeWindow(userDueEpoch(today, shown[k.time]), hours)
+                ? 'Outside your nudge hours, so it won’t go.'
+                : null
+            }
+          />
+          <div className="flex flex-col gap-1 pl-6">
+            <Select
+              label="Time"
+              aria-label={`${k.label} time`}
+              value={shown[k.time]}
+              options={timeOptions(shown[k.time])}
+              onChange={(e) => choose(k.time, e.target.value)}
+              className="w-32"
+            />
+            <NotSaved error={choices.paceError(k.time)} />
+          </div>
+        </div>
       ))}
+      <Text size="xs" tone="muted">
+        These three go at most once a day. A time changed after today’s has passed starts tomorrow.
+      </Text>
       <KindToggle kind={LOG} choices={choices} />
       {pace('nudgeJournalGapHours')}
       <KindToggle kind={FLUX} choices={choices} />

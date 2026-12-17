@@ -217,7 +217,8 @@ export class BodyEngine<V> {
 
   // --- weigh-ins --------------------------------------------------------------
 
-  // One a day: a second write replaces the first and says so; null clears. The answer carries the series,
+  // One a day: a second write replaces the first and says so; null clears. A context, note or time left out keeps
+  // the live row's (the app's edit sends the number alone); an empty one clears it. The answer carries the series,
   // read in this request, so it holds the write (a second MCP dispatch would read eventually).
   async setWeighIn(
     dayIn: string | null | undefined,
@@ -243,9 +244,9 @@ export class BodyEngine<V> {
       const next: WeighIn = {
         day,
         kg: w.kg,
-        measuredAt: w.measuredAt ?? null,
-        context: (w.context ?? '').trim(),
-        note: (w.note ?? '').trim(),
+        measuredAt: w.measuredAt === undefined ? (cur?.measuredAt ?? null) : w.measuredAt,
+        context: w.context === undefined ? (cur?.context ?? '') : (w.context ?? '').trim(),
+        note: w.note === undefined ? (cur?.note ?? '') : (w.note ?? '').trim(),
         loggedBy: w.loggedBy ?? 'app',
         updatedAt: this.bump(row),
         deletedAt: null,

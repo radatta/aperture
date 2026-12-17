@@ -8,6 +8,8 @@ export * from './import';
 export * from './fixtures';
 export * from './engine';
 export * from './memoryStore';
+export * from './nudgeTimes';
+export * from './suggest';
 export * from './nudges';
 // The body rows (body.md). The contract suite (./bodyContract) imports vitest, so it is not exported here.
 export * from './bodyTypes';

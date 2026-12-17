@@ -610,9 +610,13 @@ describe('reminder settings', () => {
   it('the Fuel nudge toggles: on by default, and one switched back on is armed from then', async () => {
     const e = env();
     const b = e.make();
-    expect(await b.getSettings()).toMatchObject({ nudgeFuelLog: true, nudgeFuelProtein: true });
+    expect(await b.getSettings()).toMatchObject({
+      nudgeFuelLog: true,
+      nudgeFuelProtein: true,
+      nudgeFuelWeighIn: true,
+    });
     const arm = () => new Repo(e.doc, liveWrites(e.doc), 'u1').getPushArm();
-    for (const kind of ['nudgeFuelLog', 'nudgeFuelProtein'] as const) {
+    for (const kind of ['nudgeFuelLog', 'nudgeFuelProtein', 'nudgeFuelWeighIn'] as const) {
       await b.updateSettings({ [kind]: false });
       expect((await arm())?.[kind]).toBeUndefined();
       await b.updateSettings({ [kind]: true });
@@ -645,6 +649,100 @@ describe('reminder settings', () => {
       const stamped = Object.entries(arm ?? {}).filter(([k]) => k.startsWith('nudge'));
       expect(stamped.sort(), JSON.stringify(patch)).toEqual(keys.map((k) => [k, NOW]));
     }
+  });
+
+  // A Fuel nudge goes at most once a day however its time moves: today's old time gone by means today is spent.
+  it('a moved Fuel time: armed from now before today’s old time, from tomorrow after it; only switching on lowers a stamp', async () => {
+    const e = env(); // 10:00
+    const b = e.make();
+    const arm = () => new Repo(e.doc, liveWrites(e.doc), 'u1').getPushArm();
+    const tomorrow = userDueEpoch('2026-11-05', '00:00');
+    await b.updateSettings({ nudgeFuelProteinTime: '18:00' });
+    expect((await arm())?.nudgeFuelProtein).toBe(NOW);
+    expect((await arm())?.nudgeFuelLog).toBeUndefined();
+    await b.updateSettings({ nudgeFuelWeighInTime: '11:00' }); // 8am has gone by
+    expect((await arm())?.nudgeFuelWeighIn).toBe(tomorrow);
+    // A second move, and hours that take the new time back in: still tomorrow.
+    await b.updateSettings({ nudgeFuelWeighInTime: '06:30' });
+    await b.updateSettings({ nudgeFuelWeighInTime: '12:00' });
+    await b.updateSettings({ nudgeStartHour: 13 });
+    await b.updateSettings({ nudgeStartHour: 9 });
+    expect((await arm())?.nudgeFuelWeighIn).toBe(tomorrow);
+    // Off and on, with a new time in the same patch: armed from now.
+    await b.updateSettings({ nudgeFuelWeighIn: false });
+    await b.updateSettings({ nudgeFuelWeighIn: true, nudgeFuelWeighInTime: '12:30' });
+    expect((await arm())?.nudgeFuelWeighIn).toBe(NOW);
+    // The time it has already stamps nothing.
+    e.advance(60_000);
+    await b.updateSettings({ nudgeFuelProteinTime: '18:00' });
+    expect((await arm())?.nudgeFuelProtein).toBe(NOW);
+  });
+
+  it('a Fuel time changed across a day of real ticks: sent once, at the new time, or not again today', async () => {
+    const run = async (moves: [string, Partial<Settings>][]) => {
+      const e = env();
+      const b = e.make();
+      await b.subscribePush(input());
+      await b.updateSettings({ nudgeMorning: false, nudgeNight: false, nudgeJournal: false });
+      await b.updateSettings({ nudgeFlux: false, nudgeFuelLog: false });
+      await b.setNutritionTargets({
+        cal: 2000,
+        proteinG: 120,
+        fatG: 60,
+        carbsG: 220,
+        effectiveFrom: '2026-01-01',
+      });
+      const push = new InMemoryPush();
+      const went: string[] = [];
+      const left = [...moves];
+      for (
+        let t = userDueEpoch('2026-11-04', '17:00');
+        t <= userDueEpoch('2026-11-04', '20:59');
+        t += 60_000
+      ) {
+        e.advance(t - e.now());
+        while (left[0] && userDueEpoch('2026-11-04', left[0][0]) <= t)
+          await b.updateSettings(left.shift()![1]);
+        const had = push.sends.length;
+        await runPushTick({
+          doc: e.doc,
+          writes: liveWrites(e.doc),
+          push,
+          now: () => t,
+          appUrl: 'https://app.example',
+          log: () => {},
+        });
+        if (push.sends.length > had)
+          went.push(
+            new Date(t).toLocaleTimeString('en-GB', {
+              timeZone: 'America/Los_Angeles',
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+          );
+      }
+      return went;
+    };
+    const at = (nudgeFuelProteinTime: string) => ({ nudgeFuelProteinTime });
+    expect(await run([])).toEqual(['20:30']);
+    expect(await run([['17:30', at('18:10')]])).toEqual(['18:10']); // earlier, still ahead
+    expect(await run([['17:30', at('20:45')]])).toEqual(['20:45']); // later, before it went
+    expect(await run([['17:30', at('17:10')]])).toEqual([]); // already past: not today
+    expect(
+      await run([
+        ['17:30', at('18:10')],
+        ['18:20', at('19:00')], // it went at 18:10
+        ['18:30', at('19:30')],
+        ['18:40', { nudgeEndHour: 19 }],
+        ['18:45', { nudgeEndHour: 21 }],
+      ]),
+    ).toEqual(['18:10']);
+    expect(
+      await run([
+        ['17:30', { nudgeFuelProtein: false }],
+        ['17:40', at('18:10')],
+      ]),
+    ).toEqual([]);
   });
 
   it('a settings row from before the nudge keys reads back 8, 21, 3, 2', async () => {

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
-import { todayKey } from '@aperture/shared';
+import { FUEL_LIMITS, todayKey } from '@aperture/shared';
 import type {
   FoodDayPatch,
   FoodEntryPatch,
@@ -102,6 +102,23 @@ export function useUpsertFood() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: FoodInput) => api.upsertFood(input),
+    onSuccess: () => invalidateFuel(qc),
+  });
+}
+
+export function useNeedsAllergens() {
+  const api = useApi();
+  return useQuery({
+    queryKey: qk.fuelNeedsAllergens(),
+    queryFn: () => api.searchFoods({ needsAllergens: true, limit: FUEL_LIMITS.searchLimit }),
+  });
+}
+
+export function useSetFoodAllergens() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, tags }: { id: string; tags: string[] }) => api.setFoodAllergens(id, tags),
     onSuccess: () => invalidateFuel(qc),
   });
 }

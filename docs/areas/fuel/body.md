@@ -46,7 +46,9 @@ Each row sits in the food day's collection, so one day read returns food and bod
   `lbToKg`, `kgToLb` and `weightSeriesLb` (`body.ts`) convert at those two edges and nowhere else. Two decimals
   of kg are what make a typed lb read back the same; one decimal breaks about half of them. Optional fields
   are `measuredAt`, `context` (up to 80 characters) and `note`. A null input clears the day.
-  A second write replaces the whole row, so an Update on the page drops a `context` or `note` logged over MCP.
+  A second write on a day that has one keeps whichever of the three it leaves out, so an Update on the page keeps a
+  `context` and `note` logged over MCP; an empty string (null for `measuredAt`) clears one. A cleared day's next
+  weigh-in starts with none of them.
 - **Trend.** An exponential moving average, α 0.1 a day, adjusted for gaps:
   `trend += (1 − 0.9^Δd)(kg − trend)`. It is seeded at the window's first weigh-in, and kept to two decimals so
   a lone weigh-in and its trend agree in lb.
@@ -78,7 +80,8 @@ never copied, and a deleted set drops out of every number. The reads are not one
 from the join, so the next read is whole.
 
 - **Weight:** the same `weightSeries` as `listWeights`. **`weighInDue`:** the last weigh-in is 3–13 days back;
-  quiet at 14 or with none, so someone who never started is never nagged.
+  quiet at 14 or with none, so someone who never started is never nagged. The phone's Weigh in nudge counts the same 3
+  days but has no last day ([Fuel §7](index.md#7-nudges)).
 - **Weeks** (Monday start, as Flux): Flux days (an app day with a live set), Flux minutes from set durations,
   activity minutes by kind, and the average steps over the days with a count. Days outside the range don't
   count.
@@ -145,7 +148,7 @@ the error with Retry, never empty charts.
 `BODY_TOOLS` is a separate array beside `FUEL_TOOLS`:
 
 - `log_checkin`
-- `log_weight` (exactly one of `lb` or `kg`; null clears; marked destructive, since it replaces or clears the day's weigh-in)
+- `log_weight` (exactly one of `lb` or `kg`; null clears; a left-out `context`, `note` or `measuredAt` is kept; marked destructive, since it replaces or clears the day's weigh-in)
 - `list_weights` (at most 92 days)
 - `log_activity`
 - `update_activity`
@@ -234,7 +237,7 @@ The body rows are part of Fuel, not a module beside it:
   tabs; `app/src/data/hooks/useFuel.test.tsx`: the app day moving on the minute tick.
 - The dev check: `scripts/src/devcheck/scenarios/fuel-body.ts` drives the night card, the API and MCP on dev,
   and the Body page: the summary over a seeded window (a deleted Flux set left out), `body_summary` equal to it but for lb,
-  a weight typed in lb read back through the API (kg) and MCP (lb), the goal through MCP, the page untouched at 440 and 390 in both themes, a weigh-in, an activity's add, edit
+  a weight typed in lb read back through the API (kg) and MCP (lb), what an edit keeps of a weigh-in logged over MCP, the goal through MCP, the page untouched at 440 and 390 in both themes, a weigh-in, an activity's add, edit
   and delete, its neck chart against Flux History's, the tabs, the morning line and a failed read.
   `fuel-body-ios.ts` taps the weight field on the Simulator: no zoom on focus, above the keyboard.
   Its ledger kinds: an activity (`fuel-activity:<day>:<id>`, from `created`, or before the call when the

@@ -59,7 +59,9 @@ export interface DevFuelDay {
 export interface DevWeighIn {
   day: string;
   kg: number;
+  measuredAt: number | null;
   context: string;
+  note: string;
   deletedAt: number | null;
 }
 export interface DevActivity {
@@ -129,6 +131,7 @@ export interface DevTargets {
   carbsG: number;
   steps: number | null;
   fluxDaysPerWeek?: number | null; // absent from a build before the goal
+  calFloor?: number | null; // absent from a build before the minimum
 }
 // The Body page's summary (shared BodySummary), as far as the scenario reads it.
 export interface DevBodySummary {
@@ -208,6 +211,9 @@ export function fuelReads(c: Core) {
       call<DevFuelDaySummary[]>('listFuelDays', [{ from, to }]),
     searchFoods: (query: string, limit?: number) =>
       call<DevFood[]>('searchFoods', [{ query, ...(limit ? { limit } : {}) }]),
+    // Settings → Fuel's list: the foods whose allergens nobody has said.
+    foodsMissingAllergens: () =>
+      call<DevFood[]>('searchFoods', [{ needsAllergens: true, limit: 50 }]),
     listUsuals: () => call<DevFood[]>('listUsuals', []),
     getNutritionTargets: () =>
       call<{ live: DevTargets | null; versions: DevTargets[] }>('getNutritionTargets', []),

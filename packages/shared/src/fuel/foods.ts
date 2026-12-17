@@ -241,6 +241,11 @@ export function fmtAmount(n: number, unit: FoodUnit): string {
   return `${v} ${unit}${v === 1 ? '' : 's'}`;
 }
 
+// The library's order: usuals first, in their order.
+export const usualsFirst = (a: Food, b: Food): number =>
+  Number(b.isUsual) - Number(a.isUsual) ||
+  (a.isUsual && b.isUsual ? a.usualOrder - b.usualOrder : 0);
+
 // Search: usuals first (by their order), then by match quality, then name. An empty query lists the library.
 export function searchFoodList(foods: readonly Food[], q: FoodSearch): Food[] {
   const limit = Math.min(Math.max(q.limit ?? 20, 1), FUEL_LIMITS.searchLimit);
@@ -250,6 +255,7 @@ export function searchFoodList(foods: readonly Food[], q: FoodSearch): Food[] {
   for (const f of foods) {
     if (f.deletedAt != null || f.archived) continue;
     if (q.kind && f.kind !== q.kind) continue;
+    if (q.needsAllergens && (f.allergens !== null || f.components?.length)) continue;
     if (place && !normText(`${f.place ?? ''} ${f.brand ?? ''}`).includes(place)) continue;
     const hay = new Set(wordsOf(`${f.name} ${f.brand ?? ''} ${f.place ?? ''}`));
     let score = 0;
@@ -261,13 +267,7 @@ export function searchFoodList(foods: readonly Food[], q: FoodSearch): Food[] {
     scored.push({ f, score });
   }
   return scored
-    .sort(
-      (a, b) =>
-        Number(b.f.isUsual) - Number(a.f.isUsual) ||
-        (a.f.isUsual && b.f.isUsual ? a.f.usualOrder - b.f.usualOrder : 0) ||
-        b.score - a.score ||
-        a.f.name.localeCompare(b.f.name),
-    )
+    .sort((a, b) => usualsFirst(a.f, b.f) || b.score - a.score || a.f.name.localeCompare(b.f.name))
     .slice(0, limit)
     .map((x) => x.f);
 }
@@ -395,6 +395,9 @@ export function checkTargetsInput(t: TargetsInput, live: NutritionTargets | null
   const g = t.fluxDaysPerWeek;
   if (g != null && !(Number.isInteger(g) && g >= 0 && g <= FUEL_LIMITS.fluxGoalMax))
     throw new Error(`fluxDaysPerWeek must be a whole number from 0 to ${FUEL_LIMITS.fluxGoalMax}`);
+  const f = t.calFloor;
+  if (f != null && !(Number.isInteger(f) && f >= 0 && f <= FUEL_LIMITS.macroMax))
+    throw new Error(`The minimum must be a whole number from 0 to ${FUEL_LIMITS.macroMax}`);
   if ((t.note ?? '').length > FUEL_LIMITS.note)
     throw new Error(`Note over ${FUEL_LIMITS.note} characters`);
   const m = {

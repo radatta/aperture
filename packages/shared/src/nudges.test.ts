@@ -81,11 +81,31 @@ describe('nudge settings', () => {
       'nudgeJournal',
       'nudgeFlux',
       'nudgeFuelLog',
+      'nudgeFuelWeighIn',
     ]);
     expect(nudgeRearmKeys({}, { nudgeEndHour: 19 })).toEqual(['nudgeJournal', 'nudgeFlux']);
     // The value it already has, stored or by default, moves nothing.
     expect(nudgeRearmKeys({}, { ...S })).toEqual([]);
     expect(nudgeRearmKeys({ nudgeFluxTarget: 4 }, { nudgeFluxTarget: 4 })).toEqual([]);
+  });
+});
+
+// The hours never start before the day does, so the day start moves them too.
+describe('a patch that moves the day start (P1R1-26)', () => {
+  it('re-arms Log and Flux when it widens the hours they run in; not when the hours start later anyway', () => {
+    const early = { nudgeStartHour: 3, dayStartHour: 5 };
+    expect(nudgeRearmKeys(early, { dayStartHour: 3 })).toEqual(['nudgeJournal', 'nudgeFlux']);
+    expect(nudgeRearmKeys({ nudgeStartHour: 8, dayStartHour: 5 }, { dayStartHour: 3 })).toEqual([]);
+    expect(nudgeRearmKeys(early, { dayStartHour: 5 })).toEqual([]);
+  });
+
+  it('takes a Fuel nudge at the user’s own time back in', () => {
+    const was = { nudgeStartHour: 4, dayStartHour: 7, nudgeFuelWeighInTime: '06:30' };
+    expect(nudgeRearmKeys(was, { dayStartHour: 6 })).toEqual([
+      'nudgeJournal',
+      'nudgeFlux',
+      'nudgeFuelWeighIn',
+    ]);
   });
 });
 
@@ -113,7 +133,7 @@ describe('the nudge hours', () => {
     }
   });
 
-  it('both Fuel times sit inside the default hours', () => {
+  it('every Fuel time sits inside the default hours', () => {
     for (const t of Object.values(FUEL_NUDGE_TIMES))
       expect(inNudgeWindow(AT(DAY, t), win(S.nudgeStartHour, S.nudgeEndHour)), t).toBe(true);
   });
@@ -129,6 +149,7 @@ it('the stored dedup keys never change', () => {
   expect(NUDGE_KEY).toEqual({
     fuelLog: 'fuel-log',
     fuelProtein: 'fuel-protein',
+    fuelWeighIn: 'fuel-weigh-in',
     habitJournal: 'habit-journal',
     habitFlux: 'habit-flux',
   });

@@ -20,6 +20,7 @@ import {
   PREP_TARGET_DEFAULT,
   REMINDER_SETTINGS_DEFAULTS,
   NUDGE_SETTINGS_DEFAULTS,
+  FUEL_TIME_DEFAULTS,
   rollRepFields,
   sittingRepTitle,
   syncWindow,
@@ -107,6 +108,7 @@ export function seedStore(store: Store, nowMs: number, ulid: () => string): void
     coachPlanMode: 'auto',
     ...REMINDER_SETTINGS_DEFAULTS,
     ...NUDGE_SETTINGS_DEFAULTS,
+    ...FUEL_TIME_DEFAULTS,
   };
 
   const estimates = [30, 45, 60, 90];

@@ -61,6 +61,11 @@ describe('fuel engine', () => {
     const t = await e.getNutritionTargets();
     expect(t.live).toHaveProperty('fluxDaysPerWeek', null);
     expect(t.versions[0]).toHaveProperty('fluxDaysPerWeek', null);
+    expect(t.live).toHaveProperty('calFloor', null);
+    // The same numbers again write nothing: the missing fields read null on both sides.
+    expect(await e.setNutritionTargets({ effectiveFrom: '2026-01-01', cal: 2000 })).toMatchObject({
+      created: false,
+    });
     expect((await e.exportAll()).nutritionTargets[0]).toHaveProperty('fluxDaysPerWeek', null);
     expect((await e.getBodySummary({ days: 7 })).flux.goal).toBeNull();
     // A goal-only set over it writes a version, the numbers carried.
@@ -146,5 +151,87 @@ describe('fuel engine', () => {
     expect((await e.getFuelDay({ day: '2026-08-20' })).steps.count).toBeNull(); // admit refused: nothing written
     await e.recordSteps('2026-08-20', 10, admit);
     expect(admitted).toBe(1);
+  });
+});
+
+describe('a food’s allergens alone (setFoodAllergens)', () => {
+  const combo = (foodId: string) => ({
+    ...food,
+    name: 'Sample combo',
+    basis: 'per_serving' as const,
+    components: [{ foodId, amount: 1, unit: 'serving' as const }],
+  });
+
+  it('changes that field only, folded; [] means none; the same again writes nothing', async () => {
+    const { e, tables, tick } = engine();
+    const { food: f } = await e.upsertFood({ ...food, allergens: null, notes: 'Sample note' });
+    tick(1000);
+    const saved = await e.setFoodAllergens(f.id, ['Allergen X', 'allergen_x', 'Allergen Y']);
+    expect(saved).toEqual({
+      ...f,
+      allergens: ['allergen_x', 'allergen_y'],
+      updatedAt: T0 + 1000,
+    });
+    expect((await e.setFoodAllergens(f.id, [])).allergens).toEqual([]);
+    const row = tables.foods[0]!;
+    tick(1000);
+    await e.setFoodAllergens(f.id, []);
+    expect(tables.foods[0]).toEqual(row);
+  });
+
+  it('a newer edit to the same food survives it, also one that lands between its read and its write', async () => {
+    const tables = emptyFuelTables();
+    const store = new MemoryFuelStore(() => tables);
+    const { e, tick } = engine(tables, store);
+    const { food: f } = await e.upsertFood({ ...food, allergens: null });
+    tick(1000);
+    await e.upsertFood({ ...food, id: f.id, cal: 150 }); // after the list was loaded
+    const replace = store.replaceFood.bind(store);
+    let raced = false;
+    store.replaceFood = async (next, expected) => {
+      if (!raced) {
+        raced = true;
+        const cur = (await store.foods()).find((x) => x.id === f.id)!;
+        await replace(
+          { ...cur, name: 'Sample renamed', updatedAt: cur.updatedAt + 5 },
+          cur.updatedAt,
+        );
+      }
+      return replace(next, expected);
+    };
+    const saved = await e.setFoodAllergens(f.id, ['allergen_x']);
+    expect(saved).toMatchObject({ name: 'Sample renamed', cal: 150, allergens: ['allergen_x'] });
+    expect((await e.searchFoods({ query: 'renamed' }))[0]).toEqual(saved);
+  });
+
+  it('refuses a combo, a deleted food, an unknown id and bad tags, writing nothing', async () => {
+    const { e, tables } = engine();
+    const { food: f } = await e.upsertFood({ ...food, allergens: null });
+    const { food: c } = await e.upsertFood(combo(f.id));
+    const { food: gone } = await e.upsertFood({ ...food, name: 'Sample gone' });
+    await e.deleteFood(gone.id);
+    const before = structuredClone(tables.foods);
+    await expect(e.setFoodAllergens(c.id, [])).rejects.toThrow(/is a combo/);
+    await expect(e.setFoodAllergens(gone.id, [])).rejects.toThrow(/^No food/);
+    await expect(e.setFoodAllergens('nope', [])).rejects.toThrow('No food nope in the library');
+    const many = Array.from({ length: FUEL_LIMITS.allergens + 1 }, (_, i) => `tag${i}`);
+    await expect(e.setFoodAllergens(f.id, many)).rejects.toThrow(/At most/);
+    const long = 'x'.repeat(FUEL_LIMITS.allergenTag + 1);
+    await expect(e.setFoodAllergens(f.id, [long])).rejects.toThrow(/Invalid allergen tag/);
+    await expect(e.setFoodAllergens(f.id, null as unknown as string[])).rejects.toThrow(/a list/);
+    expect(tables.foods).toEqual(before);
+  });
+
+  it('the needs-allergens filter comes before the cut: the one left is found past 50 foods; a combo is never listed', async () => {
+    const { e } = engine();
+    for (let i = 0; i < 55; i++)
+      await e.upsertFood({ ...food, name: `Sample a${i}`, allergens: [] });
+    const { food: last } = await e.upsertFood({ ...food, name: 'Sample z', allergens: null });
+    await e.upsertFood(combo(last.id));
+    const left = async () =>
+      (await e.searchFoods({ needsAllergens: true, limit: 50 })).map((f) => f.name);
+    expect(await left()).toEqual(['Sample z']);
+    await e.setFoodAllergens(last.id, []);
+    expect(await left()).toEqual([]);
   });
 });

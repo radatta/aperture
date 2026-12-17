@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { API_METHODS, blockTitle, FUEL_LIMITS } from '@aperture/shared';
+import {
+  API_METHODS,
+  blockTitle,
+  chunkFuelImport,
+  dryRunChunks,
+  FUEL_LIMITS,
+  parseFuelImport,
+} from '@aperture/shared';
 import type { ApiMethod } from '@aperture/shared';
 import { CAPTURE_MAX, NAME_MAX, RPC_ARGS, TASK_TITLE_MAX, TEXT_MAX, checkArgs } from './argSpecs';
 import type { ArgSpecs } from './argSpecs';
@@ -383,6 +390,93 @@ describe('the RPC argument specs', () => {
     refuses('updateActivity', ['2026-08-20', 'A', { day: '2026-08-21' }], 'Unknown activity field');
     passes('deleteActivity', ['2026-08-20', 'A']);
     refuses('deleteActivity', ['2026-08-20'], 'id is required');
+  });
+
+  // A refused chunk stops an import midway, so whatever the parser lets through must pass here (F536). Each text
+  // column is made too long on a row of its own: a limit added to the spec without a parser rule fails this.
+  it('an import file with every text field far too long still parses into chunks this check takes', () => {
+    const long = 'x'.repeat(50_000);
+    const rowsOf = (good: Record<string, unknown>, columns: string[]) => [
+      good,
+      ...columns.map((k) => ({ ...good, [k]: long })),
+    ];
+    const food = { item: 'Sample oat bar', cal: 200, protein_g: 10, fat_g: 5, carbs_g: 30 };
+    const library = {
+      foods: [
+        ...rowsOf({ ...food, basis: 'per serving' }, [
+          'item',
+          'name',
+          'chain',
+          'brand_or_chain',
+          'brand',
+          'serving_label',
+          'servingLabel',
+          'serving_unit',
+          'source',
+          'source_url',
+          'sourceUrl',
+          'as_of',
+          'asOf',
+          'confidence',
+          'notes',
+          'note',
+        ]),
+        { ...food, basis: 'per serving', allergens: [long] },
+        {
+          ...food,
+          basis: 'per serving',
+          allergens: Array.from({ length: 200 }, (_, i) => `t${i}`),
+        },
+      ],
+      profile: {
+        sex: long,
+        allergens: [long],
+        allergen_notes: long,
+        diet_notes: long,
+        activity_note: long,
+      },
+    };
+    const entry = { name: 'Sample toast', amount: '2 slices', cal: 400, p: 10, f: 10, c: 60 };
+    const seed = {
+      days: {
+        '2026-01-05': {
+          date: '2026-01-05',
+          partial: true,
+          note: long,
+          entries: rowsOf(entry, ['name', 'amount', 'note', 'notes', 'time']),
+        },
+      },
+      usuals: Object.fromEntries(
+        rowsOf({ name: 'Sample shake', cal: 200, p: 25, f: 5, c: 10 }, [
+          'name',
+          'brand',
+          'serving_label',
+          'as_of',
+          'source_url',
+          'note',
+        ]).map((u, i) => [`u${i}`, u]),
+      ),
+      meta: {
+        settings: {
+          calTarget: 2000,
+          proteinTarget: 120,
+          fatTarget: 60,
+          carbTarget: 220,
+          setOn: '2026-01-06',
+          note: long,
+        },
+      },
+      profile: library.profile,
+    };
+    for (const file of [library, seed]) {
+      const p = parseFuelImport(JSON.stringify(file));
+      // Not passing on an empty file: the good rows, and the ones only trimmed, are there.
+      expect(p.foods.length).toBeGreaterThan(1);
+      expect(p.profile).not.toBeNull();
+      if (file === seed)
+        expect([p.entries.length, p.days.length, p.targets.length]).toEqual([6, 1, 2]);
+      for (const c of [...chunkFuelImport(p), ...dryRunChunks(p)]) passes('importFuel', [c]);
+    }
   });
 
   it('refuses a non-object flux set here: fluxSetError reads fields without checking', () => {

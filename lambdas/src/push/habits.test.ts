@@ -300,6 +300,24 @@ describe('habit nudges — Log', () => {
     expect(w.push.sends).toHaveLength(1);
   });
 
+  it('the newest entry deleted: the nudge it was holding back goes at its time, not dropped as late (P1R1-27)', async () => {
+    const w = world(LOG_ONLY);
+    await w.seen();
+    await w.repo().putLog(entry(AT('10:00')));
+    await w.tick(AT('11:00')); // reads 10:00
+    await w.repo().putLog(entry(AT('12:30')));
+    await w.tick(AT('13:00')); // reads 12:30: due 15:30
+    const app = new BackendClient(w.repo(), { userId: U, now: () => AT('15:00') });
+    await app.deleteLogEntry(`L${AT('12:30')}`);
+    await w.tick(AT('15:29'));
+    expect(w.push.sends).toHaveLength(0);
+    await w.tick(AT('15:30')); // the 10:00 one alone was due at 13:00, 150 min ago
+    expect(w.events()).not.toContain('habit_dropped');
+    expect(w.notes().map((n) => n.body)).toEqual(['Last log 5h ago · 1 entry today']);
+    await w.tick(AT('15:31'));
+    expect(w.push.sends).toHaveLength(1);
+  });
+
   it('switched off: nothing fires and nothing is read', async () => {
     const w = world({ nudgeJournal: false, nudgeFlux: false });
     await w.seen();
@@ -471,6 +489,42 @@ describe('habit nudges — calendar hold', () => {
     await ticking;
     expect(w.push.sends).toHaveLength(1);
     expect(w.events()).toContain('habit_busy_free');
+  });
+
+  it('the newest entry deleted before a nudge held by an event: it still goes at the event’s end', async () => {
+    const w = world(withCal, reader([ev('15:00', '16:10')]).read);
+    await w.seen();
+    await w.repo().putLog(entry(AT('10:00')));
+    await w.tick(AT('11:00'));
+    await w.repo().putLog(entry(AT('12:30')));
+    await w.tick(AT('13:00')); // due 15:30
+    const app = new BackendClient(w.repo(), { userId: U, now: () => AT('15:00') });
+    await app.deleteLogEntry(`L${AT('12:30')}`);
+    for (const t of ['15:30', '16:09']) await w.tick(AT(t));
+    expect(w.push.sends).toHaveLength(0);
+    await w.tick(AT('16:10'));
+    expect(w.push.sends).toHaveLength(1);
+    expect(w.events()).not.toContain('habit_dropped');
+  });
+
+  it('two nudges due in one tick share the 3 s: a stuck calendar costs the tick that once (P1R1-28)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let asked = 0;
+    const w = world({ calendarShapeRefs: [REF], nudgeJournalGapHours: 4 }, () => {
+      asked++;
+      return new Promise(() => {});
+    });
+    await w.seen();
+    let done = false;
+    const ticking = w.tick(AT('12:20')).then(() => void (done = true)); // Log from 12:00, Flux from 12:20
+    await vi.advanceTimersByTimeAsync(HABIT_BUSY_TIMEOUT_MS);
+    for (let i = 0; i < 50; i++) await vi.advanceTimersByTimeAsync(0);
+    const after3s = done;
+    await vi.advanceTimersByTimeAsync(HABIT_BUSY_TIMEOUT_MS); // so a second wait can't hang the test
+    await ticking;
+    expect(after3s).toBe(true);
+    expect(asked).toBe(1);
+    expect(w.notes().map((n) => n.title)).toEqual(['Log', 'Flux']);
   });
 
   it('no calendar: no read at all', async () => {

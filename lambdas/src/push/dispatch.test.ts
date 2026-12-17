@@ -1724,7 +1724,7 @@ describe('push dispatch — Fuel nudges', () => {
     await short.tick();
     expect(short.notes()).toEqual([
       expect.objectContaining({
-        title: 'Protein',
+        title: 'Fuel',
         body: '70 g protein to go today',
         navigate: `${APP}/fuel`,
         tag: 'fuelProtein',
@@ -1751,7 +1751,10 @@ describe('push dispatch — Fuel nudges', () => {
     await target(empty);
     empty.set(PROTEIN_AT);
     await empty.tick();
-    expect([...close.notes(), ...partial.notes(), ...empty.notes()]).toEqual([]);
+    expect([...close.notes(), ...partial.notes()]).toEqual([]);
+    expect(empty.notes().map((n) => n.body)).toEqual([
+      'Nothing logged today. 120 g protein to go today',
+    ]);
   });
 
   it('each toggle silences its own nudge only; never caught up past the window', async () => {

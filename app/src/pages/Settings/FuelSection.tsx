@@ -32,6 +32,8 @@ import {
   useSetTargets,
 } from '../../data/hooks/useFuel';
 import { useScopedTokens } from '../../data/hooks/useScopedTokens';
+import { AllergensCard } from './AllergensCard';
+import { tagsOf } from './allergenTags';
 import { MintToken, TokenRow } from './CaptureTokensSection';
 import { CopyField, TokenReveal } from './PlacesSection';
 import { SectionFlag, SettingsSection } from './SettingsSection';
@@ -53,6 +55,7 @@ export function FuelSection() {
     >
       <TargetsCard />
       <ProfileCard />
+      <AllergensCard />
       <ImportCard />
       <HealthTokens />
     </SettingsSection>
@@ -71,6 +74,7 @@ const targetLine = (t: NutritionTargets) =>
     ...(t.fluxDaysPerWeek != null
       ? [`Flux ${t.fluxDaysPerWeek} ${t.fluxDaysPerWeek === 1 ? 'day' : 'days'} a week`]
       : []),
+    ...(t.calFloor ? [`minimum ${n(t.calFloor)} cal`] : []),
   ]);
 
 const TARGET_FIELDS = [
@@ -80,6 +84,7 @@ const TARGET_FIELDS = [
   ['carbsG', 'Carbs g'],
   ['steps', 'Steps'],
   ['fluxDaysPerWeek', 'Flux days a week'],
+  ['calFloor', 'Minimum cal'],
 ] as const;
 const BLANK: Record<TargetKey, string> = {
   cal: '',
@@ -88,6 +93,7 @@ const BLANK: Record<TargetKey, string> = {
   carbsG: '',
   steps: '',
   fluxDaysPerWeek: '',
+  calFloor: '',
 };
 type TargetKey = (typeof TARGET_FIELDS)[number][0];
 
@@ -115,6 +121,8 @@ function TargetsCard() {
         return setMsg({ ok: false, text: `${label} must be a whole number from 0 to ${max}.` });
       if (!Number.isFinite(x) || x < 0)
         return setMsg({ ok: false, text: `${label} must be a number, 0 or more.` });
+      if (k === 'calFloor' && !Number.isInteger(x))
+        return setMsg({ ok: false, text: `${label} must be a whole number.` });
       patch[k] = x;
     }
     if (Object.keys(patch).length === 0)
@@ -164,7 +172,8 @@ function TargetsCard() {
         }}
       >
         <Text size="sm" tone="muted">
-          A change starts on its day; earlier days keep theirs. Blank numbers carry over.
+          A change starts on its day; earlier days keep theirs. Blank numbers carry over. Minimum
+          cal is the least a day should end on: 0 turns it off.
         </Text>
         <Field
           label="Starting"
@@ -263,15 +272,6 @@ function TargetRow({ t }: { t: NutritionTargets }) {
 }
 
 // --- Profile ----------------------------------------------------------------
-
-const tagsOf = (s: string) => [
-  ...new Set(
-    s
-      .split(',')
-      .map((t) => t.trim().toLowerCase())
-      .filter(Boolean),
-  ),
-];
 
 function ProfileCard() {
   const q = useNutritionProfile();

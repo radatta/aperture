@@ -21,7 +21,7 @@ timed events.
 
 ## 2. Shape
 
-Seven kinds (plus Fuel's two nudges, below the table), one rule per kind (`packages/shared/src/reminders.ts`), each with its own toggle in Settings ›
+Seven kinds (plus Fuel's three nudges, below the table), one rule per kind (`packages/shared/src/reminders.ts`), each with its own toggle in Settings ›
 Notifications:
 
 | Kind            | When it pings                                 | Toggle          |
@@ -34,8 +34,8 @@ Notifications:
 | `habitJournal`  | a gap with no Log entry, in nudge hours (§2b) | `nudgeJournal`  |
 | `habitFlux`     | toward a daily Flux target, in nudge hours    | `nudgeFlux`     |
 
-Fuel adds two evening nudges, `fuelLog` (19:00) and `fuelProtein` (20:30), with toggles `nudgeFuelLog` and
-`nudgeFuelProtein`; their rules are in [Fuel](../fuel/index.md) → _Nudges_. A nudge (a ritual, Fuel's, Log's or
+Fuel adds three, `fuelWeighIn` (08:00), `fuelLog` (19:00) and `fuelProtein` (20:30), each with a toggle and a time
+the user can change; their rules are in [Fuel](../fuel/index.md) → _Nudges_. A nudge (a ritual, Fuel's, Log's or
 Flux's) is about the day, not a task: never batched, never caught up, and its tap opens its own page.
 
 - Times are the user's zone (`userDueEpoch`), DST-safe. Only open tasks ping: not done, not cancelled, not
@@ -86,7 +86,7 @@ EventBridge Scheduler, once a minute ──▶ aperture-push-dispatch-<stage>
 One system for every nudge but the two rituals (which keep their own clock times, §2, outside the hours below).
 `lambdas/src/push/nudges.ts` is the poller's one source: never caught up, the toggles, one reading of the settings,
 the hours, the dedup key, and a throw that costs only its own family. It asks two deciders what falls due —
-`fuelNudges.ts` (clock times, from the day's food: [Fuel §7](../fuel/index.md#7-nudges)) and `habits.ts` (Log and
+`fuelNudges.ts` (clock times the user sets, from the day's food and the last weigh-in: [Fuel §7](../fuel/index.md#7-nudges)) and `habits.ts` (Log and
 Flux, a gap after the last one, below). `packages/shared/src/nudges.ts` holds the settings, their defaults and check,
 and the hours; `habitNudges.ts` Log's and Flux's own rules.
 
@@ -98,7 +98,7 @@ and the hours; `habitNudges.ts` Log's and Flux's own rules.
 - A stored window both writers would refuse sends nothing. That and a family's throw are logged as `nudge_error`
   (`family`, the error's name).
 - **A change counts from when it is made:** a new Log gap, Flux target or either hour stamps the arm time of the Log
-  and Flux nudges it moves, and of a Fuel nudge whose time new hours take back in (`nudgeRearmKeys`), like switching one back on, so a shorter gap never makes one overdue at
+  and Flux nudges it moves (a day start moved earlier too, when it opens the window sooner), and of a Fuel nudge whose time new hours take back in (`nudgeRearmKeys`), like switching one back on, so a shorter gap never makes one overdue at
   once. The stamp is written before the settings.
 
 ### Log and Flux
@@ -138,21 +138,19 @@ hours**, so doing the thing resets it.
   reads nothing more. It caches each kind's last activity (Flux: the day's count too), hold and drop, which give the due time; the activity reads (one Log or Flux range query) and the
   Google read run only when that due time has come. Written with a condition on its `updatedAt`.
 - **Settings › Notifications:** the task reminders keep their card; the "Nudges" card holds the two rituals (their own
-  times), the nudge hours, then Fuel, Log and Flux, the four the hours bound. A muted line under a Fuel toggle says
-  when its time is outside the hours, and one under the hours says when a start before the day start really begins.
+  times), the nudge hours, then Fuel, Log and Flux, the four the hours bound. Each Fuel toggle has its time select
+  (half hours) under it, and a muted line when that time is outside the hours, and one under the hours says when a start before the day start really begins.
   Each choice saves at once, in order, as its own key; nothing is disabled meanwhile, and an offline save fails rather
   than waiting unsaid. A choice that isn't saved — hours that end before they start, a refused save — says why under its
   own control, with the header's "Not saved": a select keeps the choice on screen, a toggle goes back, so one more tap
   tries again. The BFF refuses the same hours, by
   name, on the merged settings.
 
-- **Known limits** (to fix with the changeable Fuel times, which touch the same code):
-  - Moving the day start to an earlier hour isn't a pace change, so it stamps no arm time: when the day starts later than
-    the nudge hours do, a Log nudge can go at once.
-  - Deleting the newest Log entry or Flux set moves the last activity back: the next nudge can then count as over 75 min
-    late and be dropped, and a Flux count that had reached the target isn't read again that day.
-  - The busy read's 3 s is per due nudge: Log and Flux due in one tick with Google hanging is 6 s before any send, so a
-    task reminder in that tick can go a minute later.
+- **Deleting the newest Log entry or Flux set** moves the last activity back; the nudge it was holding then goes at the
+  next tick instead of counting as late and being dropped.
+- **One tick's calendar reads share the 3 s**, however many nudges are due in it.
+- **Known limit:** a Flux count that had reached the target isn't read again that day, so deleting a set brings no
+  nudge back until tomorrow.
 
 ## 3. Delivery
 
@@ -407,6 +405,9 @@ Answers from 2026-11-03/04 (the branch `localNotes/decisions.md` has the full lo
   share one source, one set of hours (8am–9pm, replacing Fuel's fixed 23:00–09:00 quiet hours) and one Settings card;
   caps stay per kind, none across kinds. A Fuel time outside the hours is skipped that day, and Settings says so. The
   rituals sit in the same card at their own times, outside the hours.
+- **D33 Fuel's times are the user's** (2026-12-16, the maintainer): one clock time per Fuel nudge in the settings, unset
+  meaning today's default; Food left replaces the protein nudge and goes whatever Log food did; Weigh in goes every
+  day from the third without one until the next weigh-in.
 - **Deferred:**
   - a Haiku-written question in the Log nudge;
   - per-task "remind me at";

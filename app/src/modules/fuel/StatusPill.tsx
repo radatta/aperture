@@ -6,6 +6,7 @@ const TONE: Record<FuelStatus, string> = {
   hit: 'border-teal text-teal',
   close: 'border-gold text-gold',
   under: 'border-line text-ink-muted',
+  below: 'border-danger text-danger',
   partial: 'border-line text-ink-subtle',
 };
 

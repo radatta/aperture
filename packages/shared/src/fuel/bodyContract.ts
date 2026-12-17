@@ -168,6 +168,41 @@ export function bodyContract(h: BodyHarness) {
     );
   });
 
+  it('body: changing a weigh-in keeps the context, note and time it was not sent; empty clears them (F539)', async () => {
+    h.at(DAY);
+    const api = h.api();
+    const past = addDays(DAY, -4);
+    const measuredAt = Date.UTC(2026, 0, 2, 15);
+    await api.setWeighIn(past, {
+      kg: 72,
+      measuredAt,
+      context: 'Sample context',
+      note: 'Sample note',
+      loggedBy: 'mcp',
+    });
+    // The app's edit sends the number alone.
+    const edited = await api.setWeighIn(past, { kg: 72.5 });
+    expect(bodyOf(edited.view).weighIn).toMatchObject({
+      kg: 72.5,
+      measuredAt,
+      context: 'Sample context',
+      note: 'Sample note',
+    });
+    expect((await api.setWeighIn(past, { kg: 72.5 })).replaced).toBeNull(); // the same again: nothing
+    const cleared = await api.setWeighIn(past, {
+      kg: 72.5,
+      measuredAt: null,
+      context: '',
+      note: '',
+    });
+    expect(bodyOf(cleared.view).weighIn).toMatchObject({ measuredAt: null, context: '', note: '' });
+    // A cleared day starts empty: a new weigh-in takes nothing from the removed one.
+    await api.setWeighIn(past, { kg: 72.5, note: 'Sample note' });
+    await api.setWeighIn(past, null);
+    const fresh = await api.setWeighIn(past, { kg: 73 });
+    expect(bodyOf(fresh.view).weighIn).toMatchObject({ measuredAt: null, context: '', note: '' });
+  });
+
   it("body: at 01:30 the calendar date is accepted though the app day is still yesterday's", async () => {
     h.at(DAY);
     h.advance(12 * HOUR + 30 * 60_000); // 01:30 the next morning in the user's zone

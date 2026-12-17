@@ -43,6 +43,10 @@ export const LOCAL_SKIPS: Record<string, { steps?: string[]; reason: string }> =
     reason:
       'local: the nudges fire on the push-dispatch poller’s minute ticks, a ~65-min wall-clock wait — runs on dev',
   },
+  'fuel-nudges-fire': {
+    steps: ['evening-fire', 'weigh-in-fire'],
+    reason: 'local: the nudges fire on the push-dispatch poller’s minute ticks — runs on dev',
+  },
   'cognito-refresh': {
     steps: ['renews', 'one-renew-per-401'],
     reason:

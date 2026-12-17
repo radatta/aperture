@@ -77,6 +77,7 @@ const NUDGES_OFF = {
   nudgeNight: false,
   nudgeFuelLog: false,
   nudgeFuelProtein: false,
+  nudgeFuelWeighIn: false,
   nudgeJournal: false,
   nudgeFlux: false,
 };
@@ -85,6 +86,7 @@ export const NUDGES_ON = {
   nudgeNight: true,
   nudgeFuelLog: true,
   nudgeFuelProtein: true,
+  nudgeFuelWeighIn: true,
 };
 // Keys of the right shape that are no P-256 point: the poller drops the device without a request.
 const UNUSABLE_KEYS = { p256dh: 'devcheck-not-a-point', auth: 'devcheck-not-a-secret' };

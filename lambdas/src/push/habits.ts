@@ -26,7 +26,30 @@ import type { NudgeDecider, NudgeVerdict } from './nudges';
 // busy read per due nudge, stored as the hold, and the activity read again before it goes — a Log entry
 // made during the hold cancels it. A busy read that fails, times out or finds no calendar reads as free.
 
+// What a user's tick may wait on their calendars in all, from its first busy read: a stuck Google costs it this
+// once, however many nudges are due.
 export const HABIT_BUSY_TIMEOUT_MS = 3000;
+interface BusyBudget {
+  timeout: () => Promise<never>; // rejects when the time is up; the first call starts the clock
+  spent: () => boolean;
+  stop: () => void;
+}
+function busyBudget(): BusyBudget {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let over: Promise<never> | undefined;
+  let spent = false;
+  return {
+    timeout: () =>
+      (over ??= new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          spent = true;
+          reject(new Error('timeout'));
+        }, HABIT_BUSY_TIMEOUT_MS);
+      })),
+    spent: () => spent,
+    stop: () => clearTimeout(timer),
+  };
+}
 
 // The calendars' busy intervals over [fromMs, toMs]; may throw. What it has to say goes to the tick's `log`.
 export type BusyReader = (
@@ -59,28 +82,22 @@ async function busyOrFree(
   refs: readonly CalendarRef[],
   fromMs: number,
   toMs: number,
+  budget: BusyBudget,
   log: (line: string) => void,
 ): Promise<BusyInterval[]> {
-  if (refs.length === 0) return [];
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (refs.length === 0 || budget.spent()) return [];
   // A read that loses the race ends on its own, maybe in a later tick: by then it has nothing to add.
   let done = false;
   const logIfOpen = (line: string) => {
     if (!done) log(line);
   };
   try {
-    return await Promise.race([
-      read(refs, fromMs, toMs, logIfOpen),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('timeout')), HABIT_BUSY_TIMEOUT_MS);
-      }),
-    ]);
+    return await Promise.race([read(refs, fromMs, toMs, logIfOpen), budget.timeout()]);
   } catch (err) {
     log(JSON.stringify({ event: 'habit_busy_free', name: errName(err) }));
     return [];
   } finally {
     done = true;
-    clearTimeout(timer);
   }
 }
 
@@ -98,7 +115,7 @@ async function readActivity(repo: Repo, kind: HabitKind, day: string): Promise<A
       today: entries.filter((e) => e.day === day).length,
     };
   }
-  const sets = (await repo.listFluxRange(from, day, { consistent: true })).filter(
+  const sets = (await repo.fuelStore().fluxSets(from, day, true)).filter(
     (s) => s.deletedAt === null,
   );
   return {
@@ -129,6 +146,7 @@ export const habitDecide: NudgeDecider<HabitKind> = async (ctx, { s, day, win },
   const next: PushHabitState = { ...state, kinds: { ...state.kinds } };
   let dirty = false;
   const out: NudgeVerdict<HabitKind>[] = [];
+  const budget = busyBudget();
   for (const kind of kinds) {
     const went = own.sent.filter((r) => r.key === NUDGE_KEY[kind] && r.fireAt >= dayStart);
     const floor = Math.max(
@@ -158,20 +176,26 @@ export const habitDecide: NudgeDecider<HabitKind> = async (ctx, { s, day, win },
       hold: null,
     };
     if (due !== null && due <= now) {
-      if (habitLate(due, now, win.end)) {
+      const held = k.hold?.dueAt === due ? k.hold : null;
+      // When it could first go. Deleting the newest entry moves the due time back, maybe by hours: that isn't a
+      // nudge the poller missed, so it counts from the due time it was waiting for. The cache holds the earlier
+      // one while an event holds it, so there the wait is read back from the hold.
+      const readyAt = Math.max(due, cached, held ? held.sendAt - NUDGE_HOLD_MAX_MIN * 60_000 : 0);
+      if (habitLate(readyAt, now, win.end)) {
         kk = { ...kk, dropAt: now };
         log(JSON.stringify({ event: 'habit_dropped', kind }));
       } else {
         const sendAt =
-          k.hold?.dueAt === due
-            ? k.hold.sendAt
+          held !== null
+            ? held.sendAt
             : holdUntil(
-                due,
+                readyAt,
                 await busyOrFree(
                   ctx.busy,
                   settings.calendarShapeRefs ?? [],
-                  due,
-                  due + NUDGE_HOLD_MAX_MIN * 60_000,
+                  readyAt,
+                  readyAt + NUDGE_HOLD_MAX_MIN * 60_000,
+                  budget,
                   log,
                 ),
                 win.end,
@@ -192,6 +216,7 @@ export const habitDecide: NudgeDecider<HabitKind> = async (ctx, { s, day, win },
       dirty = true;
     }
   }
+  budget.stop();
   if (dirty) {
     next.updatedAt = Math.max(now, state.updatedAt + 1);
     if (!(await repo.putPushHabitIf(next, state.updatedAt)))
