@@ -331,6 +331,26 @@ describe('/tasks lenses', () => {
     expect(await api.listPlansForDay(today())).toHaveLength(0);
   });
 
+  it('Today: an Unplan that fails brings the line that says so into view', async () => {
+    const { api } = await seeded();
+    const planned = await api.createTask({ title: 'planned one' });
+    await api.upsertPlan({ taskId: planned.id, day: today(), plannedMinutes: 30, order: 0 });
+    await api.transitionTask(planned.id, 'planned');
+    vi.spyOn(api, 'removePlan').mockRejectedValue(new Error('removePlan failed (503)'));
+    const user = userEvent.setup();
+    renderApp({ api, path: '/tasks' });
+    const button = await screen.findByRole('button', { name: 'Unplan' });
+    const scroll = vi.fn<(this: Element) => void>();
+    Element.prototype.scrollIntoView = scroll; // jsdom has none
+    try {
+      await user.click(button);
+      const line = await screen.findByText("Couldn't save that — try again.");
+      await waitFor(() => expect(scroll.mock.contexts).toContain(line.parentElement));
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
   it('Today: a finished task on the plan moves to a collapsed Done today group that remembers', async () => {
     const { api } = await seeded();
     const open = await api.createTask({ title: 'still to do' });

@@ -17,6 +17,9 @@ export interface StartFocusInput {
   label?: string | null; // freeform name for ad-hoc parallel work
 }
 
+// Which timers run couldn't be read, so nothing was stopped.
+export class TimersUnreadError extends Error {}
+
 export interface PomodoroContextValue {
   timers: RunningTimer[]; // all running timers (work + break), newest last
   stale: PomodoroSession[]; // sessions left running when the app closed — awaiting keep/discard
@@ -35,7 +38,7 @@ export interface PomodoroContextValue {
   stop: (id: string, status?: 'completed' | 'discarded') => Promise<void>;
   // Stops the focus on one task or several before they leave play (Backlog, Done, Split, a check-off): this page's
   // timers on them, and any the server has that this page doesn't know of. Resolves whether one was stopped; rejects
-  // when the check or a stop didn't land.
+  // when a stop didn't land, or with TimersUnreadError when the server couldn't be asked.
   stopWork: (taskIds: string | string[]) => Promise<boolean>;
   keepStale: (id: string) => void;
   discardStale: (id: string) => void;

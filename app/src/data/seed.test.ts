@@ -44,8 +44,12 @@ describe('the sample data', () => {
     expect(await daysAt(localEpochFromDayTime(day, hhmm), day)).toEqual(evening);
   });
 
-  it('opened at 2am, still the day before’s', async () => {
-    const evening = await daysAt(localEpochFromDayTime(TODAY, '20:00'));
-    expect(await daysAt(localEpochFromDayTime(addDays(TODAY, 1), '02:00'))).toEqual(evening);
+  // The second is in the week after the clocks go back, when a day counted back is an hour short.
+  it.each([
+    [TODAY, '02:00'],
+    ['2026-11-04', '03:30'],
+  ])('on %s, opened at %s the next morning, still that day’s', async (day, hhmm) => {
+    const evening = await daysAt(localEpochFromDayTime(day, '20:00'), day);
+    expect(await daysAt(localEpochFromDayTime(addDays(day, 1), hhmm), day)).toEqual(evening);
   });
 });

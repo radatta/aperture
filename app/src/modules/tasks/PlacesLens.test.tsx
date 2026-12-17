@@ -191,8 +191,12 @@ describe('Places lens', () => {
       expect(Math.floor((await api.getTask(milk.task.id))!.actualAccruedMin)).toBe(7);
     });
 
-    it('a stop that fails says so and leaves the errand and its timer as they were', async () => {
+    it.each([
+      ['a timer on this page', false],
+      ['a timer this page never loaded', true],
+    ])('%s that fails to stop: it says so and leaves both as they were', async (_, unseen) => {
       const { api, milk, essay } = await timedErrand();
+      if (unseen) vi.spyOn(api, 'listRunningSessions').mockResolvedValueOnce([]); // the page's own read
       vi.spyOn(api, 'stopSession').mockRejectedValue(new Error('stopSession failed (503)'));
       const user = userEvent.setup();
       renderApp({ api, path: '/tasks?lens=places' });

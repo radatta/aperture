@@ -78,8 +78,16 @@ describe('Right now card', () => {
     renderApp({ api });
     await user.click(await screen.findByRole('button', { name: 'Daytime' }));
     const focus = await screen.findByRole('button', { name: 'Focus this' });
-    await user.click(focus);
-    await screen.findByText("Couldn't save that — try again.");
+    const scroll = vi.fn<(this: Element) => void>();
+    Element.prototype.scrollIntoView = scroll; // jsdom has none
+    try {
+      await user.click(focus);
+      const line = await screen.findByText("Couldn't save that — try again.");
+      // It sits below the rows, so the dock can cover it.
+      await waitFor(() => expect(scroll.mock.contexts).toContain(line.parentElement));
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
     await waitFor(() => expect((focus as HTMLButtonElement).disabled).toBe(false));
     api.upsertPlan = write;
     await user.click(focus);

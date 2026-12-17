@@ -17,7 +17,7 @@ export function useFinishParent() {
       const open = partsSummary(parts).open.map((p) => p.id);
       await stopFocus([id, ...parts.map((p) => p.id).filter((partId) => !open.includes(partId))]);
       const done = await transition.mutateAsync({ id, to: 'done' });
-      // Done already, so a stop that fails here isn't this tap's failure: the timer stays in the dock, with its Stop.
+      // Done already, so a stop that fails here isn't this tap's failure: that timer just runs on.
       if (open.length) await stopFocus(open).catch(() => {});
       return done;
     },
