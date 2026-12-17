@@ -8,7 +8,7 @@ import { useSettings } from '../../data/hooks/useSettings';
 import { invalidateTaskData } from '../../data/hooks/invalidate';
 import { isNotFound } from '../../data/retry';
 import { qk } from '../../data/queryKeys';
-import { PomodoroContext } from './pomodoro-context';
+import { PomodoroContext, TimersUnreadError } from './pomodoro-context';
 import type { RunningTimer, StartFocusInput } from './pomodoro-context';
 import { isStale, remainingSec, stopCapMin, targetSecFor, workedSec } from './pomodoro';
 import { chime, unlockAudio } from './chime';
@@ -345,11 +345,15 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
         s.kind === 'work' && s.taskId !== null && ids.has(s.taskId);
       // Through the query client for its read retries; its own key, or it could join the page's older read.
       const running = (
-        await qc.fetchQuery({
-          queryKey: [...qk.runningSessions(), 'stop'],
-          queryFn: () => api.listRunningSessions(),
-          staleTime: 0,
-        })
+        await qc
+          .fetchQuery({
+            queryKey: [...qk.runningSessions(), 'stop'],
+            queryFn: () => api.listRunningSessions(),
+            staleTime: 0,
+          })
+          .catch((e: unknown) => {
+            throw new TimersUnreadError(e instanceof Error ? e.message : String(e), { cause: e });
+          })
       ).filter(onTask);
       const { sessions: live, targetFor: tf, settings: known } = beatRef.current;
       const mine = live.filter(onTask);

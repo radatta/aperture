@@ -60,6 +60,7 @@ export function seedStore(store: Store, nowMs: number, ulid: () => string): void
   // When a row of past activity happened: about `hoursBack` hours before now, `daysBack` logical days ago. The sample
   // reads the same whatever hour the app is opened: today's row never falls before the day's start (opened at 5am, "3
   // hours ago" is yesterday), and a past day's sits in its afternoon or later, so its own start is that day too.
+  // Give a past day at least 1 hour back: over the autumn clock change, 24-hour days come up an hour short.
   // Hours after midnight, as dayKey counts them, not 4am on the clock: the two differ when the clocks change.
   const dayStartMs = localEpochFromDayTime(dayKey(nowMs, START_HOUR), '00:00') + START_HOUR * HOUR;
   const past = (daysBack: number, hoursBack: number): number =>
@@ -1042,8 +1043,8 @@ export function seedStore(store: Store, nowMs: number, ulid: () => string): void
   ];
   for (const [d, kind, partner, code, solve] of mockDefs)
     store.mocks.push({
-      ...mk(past(d, 0)),
-      day: dayKey(past(d, 0), START_HOUR),
+      ...mk(past(d, 1)),
+      day: dayKey(past(d, 1), START_HOUR),
       status: 'done',
       kind,
       partner,

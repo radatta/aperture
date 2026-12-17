@@ -335,7 +335,7 @@ export function RightNowCard() {
                 }
               />
             ))}
-            <div role="status">
+            <div ref={focusAction.lineRef} role="status">
               {focusAction.failed && (
                 <Text size="sm" tone="danger">
                   Couldn&apos;t save that — try again.
