@@ -60,7 +60,8 @@ export function seedStore(store: Store, nowMs: number, ulid: () => string): void
   // When a row of past activity happened: about `hoursBack` hours before now, `daysBack` logical days ago. The sample
   // reads the same whatever hour the app is opened: today's row never falls before the day's start (opened at 5am, "3
   // hours ago" is yesterday), and a past day's sits in its afternoon or later, so its own start is that day too.
-  const dayStartMs = localEpochFromDayTime(dayKey(nowMs, START_HOUR), `0${START_HOUR}:00`);
+  // Hours after midnight, as dayKey counts them, not 4am on the clock: the two differ when the clocks change.
+  const dayStartMs = localEpochFromDayTime(dayKey(nowMs, START_HOUR), '00:00') + START_HOUR * HOUR;
   const past = (daysBack: number, hoursBack: number): number =>
     daysBack === 0
       ? Math.max(nowMs - hoursBack * HOUR, dayStartMs)
@@ -348,7 +349,7 @@ export function seedStore(store: Store, nowMs: number, ulid: () => string): void
   // submitted?" nudge), and a timed one with its due marker on the calendar, whose Part 1 kept its time
   // from a split (a part's time reads "ends …"; its colour is the parent's deadline; its block is
   // named after the parent).
-  const psetDone = nowMs - 5 * HOUR;
+  const psetDone = past(1, 5);
   const pset: Task = {
     ...mk(psetDone - 3 * HOUR),
     ...partBase,

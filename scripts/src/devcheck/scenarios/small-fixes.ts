@@ -2,7 +2,7 @@
 // tells a page that hasn't checked lately from a poller that stopped (the harness answers or fails getPushStatus and
 // listPlaces itself, so nothing is written and the real poller's state doesn't matter). In Tasks: checking off an
 // errand, or marking a parent done, stops a focus timer left running on it or on a dropped part. Those tasks and their
-// place are made through the API, ledgered, and end done; a timer a failed step leaves is stopped with no credit.
+// place are made through the API, ledgered, and end done or dropped; a timer a failed step leaves is stopped with no credit.
 // Order 379: after task-search-mcp (377) and silent-bugs (378), before fuel (380).
 import type { DevPlace, DevTask } from '../api';
 import { noConsoleErrors, type Ctx, type Scenario } from '../scenario';
@@ -14,7 +14,6 @@ const NO_PLACES = 'Couldn’t load places.';
 const LIMIT_MS = 5 * 60_000; // the app's PUSH_STALE_MS
 const FOCUS_TEST = 'app/src/pages/Settings/retryFocus.test.tsx';
 const STOP_FAILED = 'Couldn’t stop its timer — try again.';
-const TASKS = 'app/src/modules/tasks/';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(what: string, ok: () => Promise<boolean>, timeoutMs = 15_000) {
@@ -63,16 +62,16 @@ const AWAY_MS = 10 * 60_000;
 const OLD = /^Reminders were on at .* · not checked since/;
 
 const name = (ctx: Ctx, what: string) => `devcheck-sf ${ctx.nonce} ${what}`;
-type Parent = 'list' | 'editor' | 'shop';
-// All set by `timer-tasks`.
+type Parent = 'list' | 'editor' | 'shop' | 'open';
+// All set by `timer-tasks`; a step that fails skips the rest, so they are set when read.
 let place: DevPlace;
 let errand: DevTask;
 const parents = {} as Record<Parent, DevTask>;
-const dropped = {} as Record<Parent, DevTask>; // the part each parent's step drops while its timer runs
+const started = {} as Record<Parent, DevTask>; // each parent's one unfinished part: its timer runs in the step
 
-// A timer is running on one of the parent's parts as that part is dropped; `finish` then marks the parent done.
+// The parent's started part is dropped while its timer runs; `finish` then marks the parent done.
 async function leftover(ctx: Ctx, which: Parent, finish: () => Promise<void>) {
-  const part = dropped[which];
+  const part = started[which];
   await withTimer(ctx, part, async (id) => {
     await ctx.api.writes.finishTask(part.id, 'cancelled');
     if (!(await timersOn(ctx, part)).length)
@@ -86,9 +85,23 @@ const untilDone = (ctx: Ctx, t: DevTask) =>
   until(`${t.title} to be done`, async () => (await statusOf(ctx, t)) === 'done');
 const markDone = (ctx: Ctx) =>
   ctx.page.getByRole('button', { name: 'Mark done', exact: true }).first();
-async function search(ctx: Ctx, text: string) {
-  await ctx.ui.goto('/tasks?lens=backlog');
-  await ctx.page.getByLabel('Search tasks', { exact: true }).fill(text);
+// The Backlog searched down to one parent while `run` acts on it. The search is kept, so it is cleared after.
+async function searched(ctx: Ctx, t: DevTask, run: () => Promise<void>) {
+  const search = async (text: string) => {
+    await ctx.ui.goto('/tasks?lens=backlog');
+    await ctx.page.getByLabel('Search tasks', { exact: true }).fill(text);
+  };
+  try {
+    await search(t.title);
+    await run();
+  } finally {
+    await search('');
+  }
+}
+async function editorOf(ctx: Ctx, { title }: DevTask) {
+  await ctx.page.getByRole('button', { name: title, exact: true }).click();
+  const dialog = ctx.page.getByRole('dialog', { name: `Task: ${title}` });
+  return { dialog, done: dialog.getByRole('button', { name: 'Mark done', exact: true }) };
 }
 const listOf = (ctx: Ctx) => ctx.page.getByRole('region', { name: place.name, exact: true });
 
@@ -180,23 +193,13 @@ export const smallFixes: Scenario = {
       id: 'parent-open-part',
       entry: 'ui',
       kind: 'edge',
-      what: 'Mark done refused over an open part leaves that part’s timer running',
-      offDev: {
-        file: `${TASKS}finishParent.test.tsx`,
-        test: 'refused over an open part, it leaves that part’s timer running',
-        why: 'same path as parent-timer-editor (proven on dev): the same press, with the open part left out of what is stopped',
-      },
+      what: 'Mark done refused over an open part, by name, leaves that part’s timer running',
     },
     {
       id: 'places-link-scroll',
       entry: 'ui',
       kind: 'edge',
       what: 'A link to one store scrolls to its list when the places load before the tasks',
-      offDev: {
-        file: `${TASKS}PlacesLens.test.tsx`,
-        test: 'scrolls to the linked list when the places load before the tasks',
-        why: 'a failure dev can’t produce: a scroll shows only when the lists are longer than the screen, and the test user’s aren’t',
-      },
     },
   ],
   steps: [
@@ -317,14 +320,13 @@ export const smallFixes: Scenario = {
     {
       id: 'timer-tasks',
       entry: 'api',
-      title:
-        'A place with a started errand; three parents, each with a done part and a started one',
+      title: 'A place with a started errand; four parents, each with a done part and a started one',
       async run(ctx) {
         const { writes } = ctx.api;
         place = await writes.upsertPlace({ name: name(ctx, 'shop') });
         errand = await writes.createTask({ title: name(ctx, 'errand'), place: place.slug });
         await writes.transitionTask(errand.id, 'in_progress');
-        for (const which of ['list', 'editor', 'shop'] as const) {
+        for (const which of ['list', 'editor', 'shop', 'open'] as const) {
           const parent = await writes.createTask({
             title: name(ctx, `${which} parent`),
             ...(which === 'shop' ? { place: place.slug } : {}),
@@ -339,7 +341,38 @@ export const smallFixes: Scenario = {
           const finished = await part('done');
           await writes.setTaskActual(finished.id, 5);
           await writes.finishTask(finished.id, 'done');
-          dropped[which] = await part('dropped');
+          started[which] = await part('started');
+        }
+      },
+    },
+    {
+      id: 'link-scroll',
+      entry: 'ui',
+      proves: ['places-link-scroll'],
+      title:
+        'The store’s link, its list made 30 long in the page alone and read 1.5 s after the places',
+      async run(ctx) {
+        const tasks = await ctx.api.reads.listTasks();
+        const copies = Array.from({ length: 30 }, (_, i) => ({
+          ...tasks.find((t) => t.id === errand.id)!,
+          id: `${errand.id}-${i}`,
+          title: `${errand.title} ${i}`,
+        }));
+        const i = await ctx.intercept('listTasks', {
+          status: 200,
+          body: [...tasks, ...copies],
+          delayMs: 1_500,
+        });
+        try {
+          await ctx.ui.goto(`/tasks?lens=places&place=${place.slug}`);
+          await listOf(ctx).waitFor({ timeout: 15_000 });
+          // Unscrolled, the page's header, title and lenses put it well below this.
+          await until('the store’s list to reach the top of the screen', async () => {
+            const box = await listOf(ctx).boundingBox();
+            return !!box && Math.abs(box.y) < 40;
+          });
+        } finally {
+          await i.release();
         }
       },
     },
@@ -379,16 +412,19 @@ export const smallFixes: Scenario = {
         leftover(ctx, 'list', async () => {
           const i = await ctx.intercept('listRunningSessions', { status: 400 });
           try {
-            await search(ctx, parents.list.title);
-            await markDone(ctx).click();
-            await ctx.ui.expectText(STOP_FAILED, 15_000);
-            await ctx.shot('parent-stop-failed');
+            await searched(ctx, parents.list, async () => {
+              await markDone(ctx).click();
+              await ctx.ui.expectText(STOP_FAILED, 15_000);
+              await ctx.shot('parent-stop-failed');
+              await i.release();
+              if ((await statusOf(ctx, parents.list)) === 'done')
+                throw new Error('the parent finished though its timer wasn’t stopped');
+              await markDone(ctx).click();
+              await untilDone(ctx, parents.list);
+            });
           } finally {
             await i.release();
           }
-          if ((await statusOf(ctx, parents.list)) === 'done')
-            throw new Error('the parent finished though its timer wasn’t stopped');
-          await markDone(ctx).click();
         }),
     },
     {
@@ -396,19 +432,53 @@ export const smallFixes: Scenario = {
       entry: 'ui',
       proves: ['parent-timer-editor'],
       title: 'Mark done in the parent’s editor',
-      async run(ctx) {
-        const { title } = parents.editor;
-        try {
-          await leftover(ctx, 'editor', async () => {
-            await search(ctx, title);
-            await ctx.page.getByRole('button', { name: title, exact: true }).click();
-            const dialog = ctx.page.getByRole('dialog', { name: `Task: ${title}` });
-            await dialog.getByRole('button', { name: 'Mark done', exact: true }).click();
+      run: (ctx) =>
+        leftover(ctx, 'editor', () =>
+          searched(ctx, parents.editor, async () => {
+            const { dialog, done } = await editorOf(ctx, parents.editor);
+            await done.click();
             await dialog.waitFor({ state: 'hidden', timeout: 15_000 });
-          });
-        } finally {
-          await search(ctx, ''); // the search is kept: leave it clear for the next scenario
-        }
+          }),
+        ),
+    },
+    {
+      id: 'parent-refused',
+      entry: 'ui',
+      proves: ['parent-open-part'],
+      title:
+        'Mark done in the editor over a part still started, its timer running; both then dropped',
+      async run(ctx) {
+        const part = started.open;
+        const parent = parents.open;
+        const words = `${part.title} isn’t finished`;
+        await withTimer(ctx, part, (id) =>
+          searched(ctx, parent, async () => {
+            const said = await ctx.api.writes.finishTask(parent.id, 'done').then(
+              () => 'nothing: it finished',
+              (e: unknown) => String(e),
+            );
+            if (!said.includes(words)) throw new Error(`the server’s refusal said ${said}`);
+            // The page's own call reaches the server too; only its answer is sent from here, so the browser's line
+            // for a real 400 doesn't fail every later scenario's console check.
+            const i = await ctx.intercept('transitionTask', {
+              status: 400,
+              forward: true,
+              body: { error: words },
+            });
+            try {
+              const { done } = await editorOf(ctx, parent);
+              await done.click();
+              await ctx.ui.expectText(words, 15_000);
+              if (!i.hits()) throw new Error('Mark done sent nothing');
+            } finally {
+              await i.release();
+            }
+            if ((await statusOf(ctx, parent)) === 'done') throw new Error('it finished');
+            if (!(await timersOn(ctx, part)).some((s) => s.id === id))
+              throw new Error('the refused Mark done stopped the open part’s timer');
+          }),
+        );
+        for (const t of [part, parent]) await ctx.api.writes.finishTask(t.id, 'cancelled');
       },
     },
     noConsoleErrors,

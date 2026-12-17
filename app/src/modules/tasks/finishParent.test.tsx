@@ -88,7 +88,7 @@ describe('marking a parent done', () => {
       [timers.draft.id, timers.polish.id].sort(),
     );
     const logged = (await api.listSessionsForDay(DAY)).filter((s) => s.status === 'completed');
-    expect(logged.map((s) => [s.taskId, Math.round(s.activeMinutes)]).sort()).toEqual(
+    expect(logged.map((s) => [s.taskId, Math.floor(s.activeMinutes)]).sort()).toEqual(
       [
         [draft.id, 7],
         [polish.id, 7],
@@ -105,8 +105,18 @@ describe('marking a parent done', () => {
         .mockRejectedValue(new Error('stopSession failed (503)'));
       const { press } = await open(api, at.path, at.editor);
       await screen.findAllByRole('button', { name: 'Mark done' });
-      await press();
-      expect(await screen.findByText(STOP_FAILED)).toBeTruthy();
+      const scroll = vi.fn<(this: Element) => void>();
+      Element.prototype.scrollIntoView = scroll; // jsdom has none
+      try {
+        await press();
+        expect(await screen.findByText(STOP_FAILED)).toBeTruthy();
+        // On a long list the row tapped can be a screen below the line.
+        await waitFor(() =>
+          expect(scroll.mock.contexts.map((el) => el.textContent)).toContain(STOP_FAILED),
+        );
+      } finally {
+        delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      }
       expect((await api.getTask(parent.id))!.status).not.toBe('done');
       stop.mockRestore();
       await press(); // the same button tries again
@@ -123,6 +133,38 @@ describe('marking a parent done', () => {
     await press();
     await waitFor(async () => expect((await api.getTask(parent.id))!.status).toBe('done'));
     expect(await running(api)).toEqual([timers.essay.id]);
+  });
+
+  it('when only one of two timers stops, the next tap stops the other and logs each once', async () => {
+    const { api, parent, draft, polish, timers } = await settled();
+    const real = api.stopSession.bind(api);
+    let failing = true;
+    vi.spyOn(api, 'stopSession').mockImplementation((id, ...rest) =>
+      failing && id === timers.polish.id
+        ? Promise.reject(new Error('stopSession failed (503)'))
+        : real(id, ...rest),
+    );
+    const { press } = await open(api, '/tasks?lens=backlog', false);
+    await screen.findAllByRole('button', { name: 'Mark done' });
+    await press();
+    expect(await screen.findByText(STOP_FAILED)).toBeTruthy();
+    expect((await api.getTask(parent.id))!.status).not.toBe('done');
+    failing = false;
+    await press();
+    await waitFor(async () => expect((await api.getTask(parent.id))!.status).toBe('done'));
+    expect(await running(api)).toEqual([timers.essay.id]);
+    const logged = (await api.listSessionsForDay(DAY)).filter((s) => s.status === 'completed');
+    expect(logged.map((s) => s.taskId).sort()).toEqual([draft.id, polish.id].sort());
+  });
+
+  it('a part finished elsewhere that this page still shows as open has its timer stopped too', async () => {
+    const { api, parent, draft, polish, timers } = await family();
+    await finish(api, draft.id);
+    const { press } = await open(api, '/tasks?lens=backlog', true);
+    await finish(api, polish.id); // on another device: the open editor hasn't heard
+    await press();
+    await waitFor(async () => expect((await api.getTask(parent.id))!.status).toBe('done'));
+    await waitFor(async () => expect(await running(api)).toEqual([timers.essay.id]));
   });
 
   it('with the running timers unreadable it says so and finishes nothing; the next tap works', async () => {

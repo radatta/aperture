@@ -31,7 +31,7 @@ All rules live in one file, `packages/shared/src/parts.ts`, which both `ApiClien
 - **The error names the parts:** "Part 3 isn't finished — complete, drop or delete it first" (`partOpenError`). It's enforced in shared logic, so the UI, both impls and MCP `complete_task` refuse alike.
 - **The nudge:** once every part is done or dropped, a "Mark done" appears, as the primary button in the editor ("All parts done — mark it submitted?") and on its card. Home's Coming up just says "all parts done".
 - **One tap:** marking it done prompts for nothing. Its actual is stamped as the sum of its done parts (`completeParent`); MCP refuses an `actualMin` on a parent.
-- **Leftover timers:** a focus timer still running on one of its dropped or finished parts stops first, logged to that part (`useFinishParent`). If that stop fails, the parent stays open and says so; a part still open keeps its timer.
+- **Leftover timers:** a focus timer still running on one of its dropped or finished parts stops first, its session logged to that part, whose actual doesn't change (`useFinishParent`). If that stop fails, the parent stays open and says so. A part still open keeps its timer, and so does one silent on another device ([lenses.md](lenses.md) D8).
 - **Every part dropped:** marking it done is refused ("drop it instead"). Otherwise there's nothing to submit, and it would stamp a 0 actual against its lock — a bogus calibration point (review round 1).
 
 **D4. The cascade.**

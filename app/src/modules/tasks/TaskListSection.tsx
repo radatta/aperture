@@ -102,7 +102,7 @@ export function TaskListSection({
   // has somewhere to land.
   const wrap = (children: ReactNode) => (
     <div ref={listRef} tabIndex={-1} className="flex flex-col gap-4 outline-none">
-      <div role="status">
+      <div ref={action.lineRef} role="status">
         {action.failed && (
           <Text size="sm" tone="danger">
             {action.message ?? 'Couldn’t save that — try again.'}

@@ -186,7 +186,7 @@ export function PlacesLens({
   return (
     <div ref={listRef} tabIndex={-1} className="flex flex-col gap-4 outline-none">
       {rosterError}
-      <div role="status">
+      <div ref={action.lineRef} role="status">
         {action.failed && (
           <Text size="sm" tone="danger">
             {action.message ?? CHECK_OFF_ERROR}
