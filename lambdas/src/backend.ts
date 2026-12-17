@@ -3533,11 +3533,11 @@ export class BackendClient implements ApiClient {
     // An earlier day start: the poller's next pass was set by the old hour, so it looks again now. A later one
     // rights itself at the old hour (seriesTick.ts). Read before the save, so a failed read never reports a save
     // that landed as failed.
-    const rearm =
+    const rearmClock =
       next.dayStartHour < current.dayStartHour &&
       (await this.repo.listSeries()).some((s) => s.active);
     const saved = await this.repo.putSettings(next);
-    await this.clockSeries('armSeries', rearm);
+    await this.clockSeries('armSeries', rearmClock);
     return saved;
   }
 
