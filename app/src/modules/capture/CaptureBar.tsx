@@ -26,6 +26,7 @@ import { useActiveCategories } from '../../data/hooks/useCategories';
 import { usePlaces } from '../../data/hooks/usePlaces';
 import { isTypingTarget } from '../../lib/keys';
 import { TaskTokenChips } from '../tasks/TaskTokenChips';
+import { useUnsaved } from '../update/typedFields';
 import { useAutoGrow } from './useAutoGrow';
 import { applySuggestion, completeTokens, suggestionsFor, type Suggestion } from './suggestions';
 import { TokenSuggestions } from './TokenSuggestions';
@@ -158,6 +159,7 @@ export function CaptureBar({
     clearPreview(); // a preview belongs to the mode it was made in
   };
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  useUnsaved(text.trim() !== '', inputRef); // Put back and a suggestion fill the field without typing
   const previewId = useId();
   const parseId = useId();
   const quick = useQuickParse();

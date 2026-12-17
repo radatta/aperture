@@ -4,6 +4,7 @@ import { AppHeader } from './AppHeader';
 import { AppNav } from './AppNav';
 import { CaptureBar } from '../modules/capture/CaptureBar';
 import { IdleFocus, TimerBar } from '../modules/pomodoro/TimerBar';
+import { UpdateBar } from '../modules/update/UpdateBar';
 import { useKeyboardInset } from '../lib/useKeyboardInset';
 import { useCalendarPull } from '../data/hooks/useCalendar';
 import { usePushSync } from '../data/hooks/usePush';
@@ -105,6 +106,7 @@ export function AppShell() {
             only sm:w-80, so an auto-everywhere column would swallow clicks on the page showing
             through the transparent strip beside it. */}
         <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2">
+          <UpdateBar paused={hideCapture} />
           <TimerBar />
           <CaptureBar trailing={<IdleFocus />} hidden={hideCapture} />
         </div>

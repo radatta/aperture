@@ -2,7 +2,7 @@ import type { UIMatch } from 'react-router';
 
 // Per-route layout flags, set as a route's `handle` in routes.tsx and read by AppShell via useMatches().
 export interface RouteHandle {
-  readonly hideCapture?: boolean; // drop the capture bar from the dock (timers stay)
+  readonly hideCapture?: boolean; // drop the capture bar and the update bar from the dock (timers stay)
 }
 
 export const hidesCapture = (matches: readonly UIMatch[]) =>

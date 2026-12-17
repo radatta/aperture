@@ -140,12 +140,18 @@ Two traps: **don't stack `opacity-*` on a text token** (it composites below 4.5:
 `tokens.test.ts` nor a computed-colour audit catches it), and **keep the dark `panel` steps small** — a lighter raised
 ground crushes contrast for everything sitting on the dock.
 
-**The bottom dock is one element.** `AppShell` renders a single fixed column holding the timer stack
-above the capture bar. Never add a second `fixed` bottom-anchored element — that is exactly how the
+**Unsaved words outside a field call `useUnsaved`** (`modules/update/typedFields.ts`). The update bar's tap asks before
+it reloads over unsaved text, and it sees a typed field by itself, for as long as that field stays mounted and keeps
+its text. It can't see words that live elsewhere: a tag that became a chip, a ticked draft line, a field filled by a
+button, rows whose text moves to another field when one is removed, an edit whose field closed before its save landed,
+a token shown once. Those pass it `useUnsaved(dirty, ref)`.
+
+**The bottom dock is one element.** `AppShell` renders a single fixed column: the update bar
+(`modules/update`, only when a new version is ready), then the timer stack, then the capture bar. Never add a second `fixed` bottom-anchored element — that is exactly how the
 timers ended up covering the capture bar and the page's last card. The shell measures the dock
 (`offsetHeight`, _not_ `contentRect`, which excludes `pb-safe`) and reserves that much bottom
 padding, because the dock's height varies from ~112px idle to ~400px with several timers and a
-wrapped capture. A route can drop the capture bar (never the timers) with `handle: { hideCapture: true }`
+wrapped capture. A route can drop the capture bar and the update bar (never the timers) with `handle: { hideCapture: true }`
 (`lib/routeHandle.ts`) — the Flux exercise stage does; the dock stays one element. The column is
 `pointer-events-none`; each **panel** opts back in. With the on-screen
 keyboard up **and focus in the dock**, `lib/useKeyboardInset` lifts it by the gap between

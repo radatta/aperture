@@ -116,6 +116,7 @@ export const PACKAGE_FULL: FullRule[] = [
       'app/src/data/queryClient.ts',
       'app/src/auth/tokenStore.ts',
       'app/src/data/attachmentTransport.ts',
+      'app/src/data/calls.ts',
       'app/src/lib/useDisclosure.ts',
       'app/src/modules/finances/usePlaidLink.ts',
       'app/src/modules/pomodoro/chime.ts',
@@ -227,6 +228,11 @@ export const INPUT_RULES: InputRule[] = [
     inputs: ['app/src/modules/flux/engine/model/'],
     tests: ['app/pwa/fluxModel.test.ts'],
     why: 'reads the model binary',
+  },
+  {
+    inputs: ['app/src/**/*.tsx', 'app/src/**/*.ts', 'app/index.html'],
+    tests: ['app/src/modules/update/updateCheck.test.ts'],
+    why: 'reads every source for an import of the self-reloading PWA client, and the build marker as index.html writes it (vite.config.ts and package.json are PACKAGE_FULL)',
   },
   {
     inputs: ['app/index.html'],

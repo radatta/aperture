@@ -629,18 +629,25 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
       r.injected.push(
         `/api/${method} → ${opts.abort ? 'dropped' : status}${opts.forward ? ' (after the real call)' : ''}`,
       );
-      if (opts.abort) return route.abort('failed');
+      if (opts.delayMs) await new Promise((done) => setTimeout(done, opts.delayMs));
       // The real call runs (a write lands) and its answer is dropped: a fetch that fails still gets the status.
-      if (opts.forward)
+      if (opts.forward && !opts.abort)
         await route.fetch().then(
           (res) => res.dispose(),
           () => undefined,
         );
-      return route.fulfill({
-        status,
-        body: JSON.stringify(opts.body ?? {}),
-        headers: { 'content-type': 'application/json' },
-      });
+      const sent = opts.abort
+        ? route.abort('failed')
+        : route.fulfill({
+            status,
+            body: JSON.stringify(opts.body ?? {}),
+            headers: { 'content-type': 'application/json' },
+          });
+      if (!opts.delayMs) return sent;
+      // Held: its step may have died meanwhile and left the page, and an unanswerable request must not end the run.
+      return sent.catch((e: unknown) =>
+        d.log(`  intercept — the held /api/${method} was gone: ${String(e)}`),
+      );
     };
     await page.route(match, handler);
     let released = false;

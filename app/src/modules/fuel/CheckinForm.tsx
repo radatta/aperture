@@ -12,6 +12,7 @@ import { LoadError } from '../../components/LoadError';
 import { Text } from '../../components/Text';
 import { Textarea } from '../../components/Textarea';
 import { dotLine } from '../../lib/format';
+import { useUnsaved } from '../update/typedFields';
 import { ScaleRow } from './ScaleRow';
 import type { ScaleOption } from './ScaleRow';
 
@@ -127,6 +128,9 @@ export function CheckinForm({
     focusOnOpen.current = false;
     sectionRef.current?.focus();
   }, [collapsed]);
+  const noteTyped = editing !== null && editing.trim() !== (val('note') ?? '');
+  const moreId = useId();
+  useUnsaved(keysOf(failed).length > 0, sectionRef); // a tap whose save failed is only here
 
   if (collapsed && checkin)
     return (
@@ -253,57 +257,62 @@ export function CheckinForm({
         size="sm"
         className="min-h-11 self-start"
         aria-expanded={more}
+        aria-controls={moreId}
         onClick={() => setMore((m) => !m)}
       >
         {more ? 'Less' : 'More'}
       </Button>
-      {more && (
-        <>
-          <ScaleRow
-            label="Mood (1–5)"
-            options={ONE_TO_FIVE}
-            value={val('mood')}
-            onChange={(v) => send({ mood: v })}
-            disabled={disabled}
-            fill
-            unsaved={unsaved('mood')}
-          />
-          <div className="flex flex-col gap-1">
-            <label htmlFor={noteId}>
-              <Text size="sm" tone="muted">
-                Note
-              </Text>
-            </label>
-            <Textarea
-              id={noteId}
-              rows={2}
-              autogrow
-              value={note}
+      {/* "Less" only hides a note with unsaved text, so the update bar still sees it and "Show me" can open it. */}
+      {(more || noteTyped) && (
+        <div id={moreId} hidden={!more}>
+          <div className="flex flex-col gap-3">
+            <ScaleRow
+              label="Mood (1–5)"
+              options={ONE_TO_FIVE}
+              value={val('mood')}
+              onChange={(v) => send({ mood: v })}
               disabled={disabled}
-              maxLength={BODY_LIMITS.note}
-              onChange={(e) => setEditing(e.target.value)}
+              fill
+              unsaved={unsaved('mood')}
             />
-            <div className="flex items-center gap-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="min-h-11"
-                disabled={disabled || editing === null || note.trim() === (val('note') ?? '')}
-                onClick={() => {
-                  send({ note: note.trim() });
-                  setEditing(null); // the field now shows the draft, which holds this note
-                }}
-              >
-                Save note
-              </Button>
-              {unsaved('note') && (
-                <Text size="xs" tone="danger">
-                  Not saved
+            <div className="flex flex-col gap-1">
+              <label htmlFor={noteId}>
+                <Text size="sm" tone="muted">
+                  Note
                 </Text>
-              )}
+              </label>
+              <Textarea
+                id={noteId}
+                rows={2}
+                autogrow
+                className="scroll-mb-12" // scrolled to, it brings "Save note" under it clear of the dock
+                value={note}
+                disabled={disabled}
+                maxLength={BODY_LIMITS.note}
+                onChange={(e) => setEditing(e.target.value)}
+              />
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="min-h-11"
+                  disabled={disabled || editing === null || note.trim() === (val('note') ?? '')}
+                  onClick={() => {
+                    send({ note: note.trim() });
+                    setEditing(null); // the field now shows the draft, which holds this note
+                  }}
+                >
+                  Save note
+                </Button>
+                {unsaved('note') && (
+                  <Text size="xs" tone="danger">
+                    Not saved
+                  </Text>
+                )}
+              </div>
             </div>
           </div>
-        </>
+        </div>
       )}
       {failedNames.length > 0 && (
         <LoadError onRetry={retry}>Couldn’t save the check-in. Your taps are kept.</LoadError>
