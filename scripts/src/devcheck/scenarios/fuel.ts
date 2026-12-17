@@ -20,7 +20,8 @@ interface Shared {
   addDays(day: string, n: number): string;
   fuelSeedFixture(start: string, tag?: string): object;
   fuelLibraryFixtureMd(tag?: string): string;
-  parseFuelImport(text: string): unknown;
+  stableId(day: string, key: string): string;
+  parseFuelImport(text: string): { targets: { id: string; effectiveFrom: string }[] };
   chunkFuelImport(p: unknown): Record<string, unknown>[];
 }
 const SHARED_SRC = new URL('../../../../packages/shared/src/', import.meta.url);
@@ -29,6 +30,7 @@ export const SHARED_FUEL_NAMES = [
   'addDays',
   'fuelSeedFixture',
   'fuelLibraryFixtureMd',
+  'stableId',
   'parseFuelImport',
   'chunkFuelImport',
 ] as const;
@@ -112,6 +114,18 @@ async function ready(ctx: Ctx, ...needs: ('food' | 'entries' | 'token')[]) {
     fail(
       `needs mcp-log${needs.includes('token') ? ' / api-steps' : ''} first (${lacking.join(', ')})`,
     );
+}
+// The seed's import, as the API takes it. Every row's id is this run's own: an import skips an id it has seen, a
+// deleted one too, and dev keeps a deleted row's copy for a while. Entry ids hash the name and foods match by it
+// (both carry the nonce), but a targets id comes from its day alone, so it gets the nonce here.
+export async function seedChunks(seed: string, nonce: string): Promise<Record<string, unknown>[]> {
+  const S = await shared();
+  const parsed = S.parseFuelImport(JSON.stringify(S.fuelSeedFixture(seed, ` ${nonce}`)));
+  const targets = parsed.targets.map((t) => ({
+    ...t,
+    id: S.stableId(t.effectiveFrom, `targets|${nonce}`),
+  }));
+  return S.chunkFuelImport({ ...parsed, targets });
 }
 // An MCP refusal: the server answered an error, and its text says why.
 const refusedWith = (what: string, r: { isError: boolean; text: string }, why: RegExp) =>
@@ -468,8 +482,7 @@ export const fuel: Scenario = {
       async run(ctx) {
         await ready(ctx);
         const S = await shared();
-        const text = JSON.stringify(S.fuelSeedFixture(made.seed, ` ${ctx.nonce}`));
-        const chunks = S.chunkFuelImport(S.parseFuelImport(text));
+        const chunks = await seedChunks(made.seed, ctx.nonce);
         // What a run made, and what it wrote over: a second run must do neither.
         const run = async () => {
           const t = { made: 0, wrote: 0 };

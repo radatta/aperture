@@ -169,6 +169,24 @@ describe('createApiClient', () => {
     expect(ledger.entries.slice(before).filter((e) => e.op === 'created')).toEqual([]);
   });
 
+  it('Fuel: an id made again after its delete is recorded again, once while it is pending', async () => {
+    const ledger = memLedger();
+    const answer = { created: { foods: [], targets: ['T1'], entries: [] } };
+    const fetch = vi.fn<FetchLike>(async (url) =>
+      reply(200, url.endsWith('/importFuel') ? answer : null),
+    );
+    const api = (run: string) => createApiClient({ fetch, token: () => 't', ledger, run });
+    const made = () =>
+      ledger.entries.filter((e) => e.op === 'created').map((e) => `${e.run} ${e.id}`);
+    await api('r1').writes.importFuel({ targets: [] });
+    await api('r1').writes.importFuel({ targets: [] });
+    expect(made()).toEqual(['r1 fuel-targets:T1']);
+    expect(orphanIntents(ledger.read())).toEqual([]); // the second answer made nothing new: no open intent
+    ledger.append({ run: 'r1', op: 'deleted', id: 'fuel-targets:T1' });
+    await api('r2').writes.importFuel({ targets: [] });
+    expect(made()).toEqual(['r1 fuel-targets:T1', 'r2 fuel-targets:T1']);
+  });
+
   it('Fuel body: a day is recorded before its write, an activity from `created`; cleanup names recorded ids', async () => {
     const ledger = memLedger();
     const view = { view: { day: '2026-01-05' }, created: [], warnings: [] };

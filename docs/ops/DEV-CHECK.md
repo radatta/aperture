@@ -280,7 +280,7 @@ session before launch`.
   (deleted with its parent) is `gone`, not a failure. A create still in flight when a step
   fails is waited for (30 s) and recorded; one that never answers is a possible leak. Tasks the ledger doesn't
   know are never deleted: ones there before the run are listed, ones that appeared during it (a create path the
-  recorder missed) fail the run — keep the test user free of recurring series, whose day's occurrence can
+  recorder missed, or a Fuel targets version live again under an id the ledger saw deleted) fail the run — keep the test user free of recurring series, whose day's occurrence can
   appear mid-run around the 4am day start. Before any delete the server is asked for parts the ledger doesn't
   know; a task with one is never deleted (deleting a parent deletes its parts) and the run fails. A crashed or
   killed run (Ctrl-C, a timeout — its cleanup doesn't run) leaves its recorded ids pending, and the next run

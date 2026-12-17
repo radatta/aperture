@@ -97,7 +97,8 @@ export function fuelWrites(c: Core) {
       if (refusedBeforeWrite(err)) ledger.append({ run, op: 'refused', via: FUEL_VIA.mcp, title });
       throw err;
     }
-    const made = ids(r).filter((id) => !ledger.has(id));
+    const pending = pendingIds(ledger.read());
+    const made = ids(r).filter((id) => !pending.includes(id));
     for (const id of made) ledger.append({ run, op: 'created', id, via: FUEL_VIA.mcp, title });
     if (!made.length) ledger.append({ run, op: 'refused', via: FUEL_VIA.mcp, title });
     return r;
@@ -206,14 +207,7 @@ export function fuelWrites(c: Core) {
         const day = out.day?.day;
         if (Array.isArray(out.created) && typeof day === 'string')
           for (const id of out.created)
-            if (typeof id === 'string' && !ledger.has(fuelEntryId(day, id)))
-              ledger.append({
-                run,
-                op: 'created',
-                id: fuelEntryId(day, id),
-                via: FUEL_VIA.mcp,
-                title,
-              });
+            if (typeof id === 'string') recordOnce(fuelEntryId(day, id), title);
       } catch {
         // not JSON: nothing to ledger; the intent stays open and the report names it
       }

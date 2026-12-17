@@ -336,8 +336,8 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
               ? activityIdsOfLog(req.postData())
               : [];
         for (const id of early) {
-          if (runIds.includes(id) || d.ledger.has(id)) continue; // a step may have recorded it already
-          runIds.push(id);
+          if (pendingIds(d.ledger.read()).includes(id)) continue; // a step may have recorded it already
+          if (!runIds.includes(id)) runIds.push(id);
           d.ledger.append({ run: d.runId, op: 'created', id, via: `ui:${method}` });
         }
         pendingRecords.push(awaitCreate(req, method));
@@ -1121,9 +1121,15 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
       r.unrecorded.push(...unknownFoods.filter((id) => !was || was.has(fuelRowOf(id).id)));
       if (was) r.appeared.push(...unknownFoods.filter((id) => !was.has(fuelRowOf(id).id)));
     }
+    // A targets version can come back under an id the ledger saw deleted (an import names its own ids), so only
+    // one still pending or already reported left is accounted for.
+    const open = new Set([
+      ...pendingIds(after),
+      ...r.created.filter((c) => c.final === 'left').map((c) => c.id),
+    ]);
     const versions = (await api.reads.getNutritionTargets()).versions
       .map((t) => fuelTargetsId(t.id))
-      .filter((id) => !known.has(id));
+      .filter((id) => !open.has(id));
     const wasT = targetsBaseline;
     r.unrecorded.push(...versions.filter((id) => !wasT || wasT.has(fuelRowOf(id).id)));
     if (wasT) r.appeared.push(...versions.filter((id) => !wasT.has(fuelRowOf(id).id)));
