@@ -29,12 +29,13 @@ import { useDeleteCalendarEvent, useSyncCalendarEvent } from '../../../data/hook
 import { usePlansForDay } from '../../../data/hooks/usePlans';
 import { useSeries } from '../../../data/hooks/useSeries';
 import { useSettings } from '../../../data/hooks/useSettings';
-import { useAllTasks, useTransitionTask } from '../../../data/hooks/useTasks';
+import { useAllTasks } from '../../../data/hooks/useTasks';
 import { AttachmentsPanel } from '../AttachmentsPanel';
 import { CategoryTag } from '../CategoryTag';
 import { DoneForm } from '../DoneForm';
 import { useOpenTask } from '../task-modal-context';
 import { remainingMin, ruleSummary, statusLabel } from '../taskMath';
+import { useFinishParent } from '../useFinishParent';
 import { AddToCalendarForm } from './AddToCalendarForm';
 import { BreakDownForm } from './BreakDownForm';
 import { DeleteConfirm, DropConfirm } from './DeleteConfirm';
@@ -101,7 +102,7 @@ export function TaskEditor({
   const { data: tasksData } = useAllTasks();
   const allTasks = tasksData ?? [];
   const openTask = useOpenTask();
-  const markDone = useTransitionTask();
+  const markDone = useFinishParent();
   // The refusal ("Part 2 isn't finished…") renders under the button, below a phone's fold — bring it into
   // view each time one lands, or the tap reads as doing nothing.
   const markDoneErrorRef = useRef<HTMLDivElement>(null);
@@ -123,7 +124,7 @@ export function TaskEditor({
     if (marking) return;
     setMarking(true);
     try {
-      finished(await markDone.mutateAsync({ id: task.id, to: 'done' }));
+      finished(await markDone.mutateAsync({ id: task.id, parts }));
     } catch {
       // Said below.
     } finally {
