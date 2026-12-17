@@ -56,7 +56,7 @@ A fifth lens beside Today · Week · Backlog · Done (`query.ts`): **every open 
 items the Shortcut lists (`placeTasks`), so "Grocer · 3" taps through to three. An errand that's dated this week,
 planned or started also shows in Week/Today; Backlog never shows errands, so an undated one lives only here
 (the maintainer, 2026-11-04 — the notification and the lens must agree). Grouped by place, one tap checks an item off (chained `in_progress → done` — `backlog → done` isn't an edge) with a few
-seconds of "Add again", since done is terminal. `/tasks?lens=places&place=<slug>` (`placeLensPath`) focuses one
+seconds of "Add again", since done is terminal. A focus timer running on it stops first, so its minutes land; if that stop fails, nothing is checked off. `/tasks?lens=places&place=<slug>` (`placeLensPath`) focuses one
 store — the notification's tap-through.
 
 ## 4. The Shortcut route

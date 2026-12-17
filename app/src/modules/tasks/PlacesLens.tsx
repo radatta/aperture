@@ -10,6 +10,7 @@ import { CheckIcon } from '../../components/icons';
 import { useRowAction } from '../../lib/useRowAction';
 import { usePlaces } from '../../data/hooks/usePlaces';
 import { useCheckOffErrand, useCreateTask, useTransitionTask } from '../../data/hooks/useTasks';
+import { useStopFocus } from '../pomodoro/useStopFocus';
 import { CategoryTag } from './CategoryTag';
 import { GroupHeader } from './GroupHeader';
 import { TaskCard } from './TaskCard';
@@ -20,6 +21,7 @@ import { useCollapsedGroups } from './useTaskQuery';
 
 // How long "Add again" stays offered after a check-off: done is terminal, so a mis-tap is undone by a copy.
 const RECEIPT_MS = 4000;
+const CHECK_OFF_ERROR = 'Couldn’t check that off — try again.';
 
 interface Group {
   slug: string;
@@ -53,6 +55,7 @@ export function PlacesLens({
   // Without the roster the lists still show, headed by their link word — the line above says why.
   const rosterFailed = placesQ.isError && roster === undefined;
   const checkOff = useCheckOffErrand();
+  const stopFocus = useStopFocus();
   const again = useCreateTask();
   const transition = useTransitionTask();
   const collapsed = useCollapsedGroups();
@@ -104,11 +107,19 @@ export function PlacesLens({
     list.scrollIntoView?.({ block: 'start' });
   });
 
+  // A timer running on it stops first, as Done does: its minutes land, and a stop that fails checks nothing off.
   function check(task: Task) {
-    void action.run(task.id, async () => {
-      const done = await checkOff.mutateAsync(task);
-      setReceipt({ task: done, at: Date.now() });
-    });
+    void action.run(
+      task.id,
+      async () => {
+        await stopFocus([task.id]);
+        const done = await checkOff.mutateAsync(task).catch(() => {
+          throw new Error(CHECK_OFF_ERROR);
+        });
+        setReceipt({ task: done, at: Date.now() });
+      },
+      true,
+    );
   }
   // A parent whose parts are all done: its one action, as on the other lenses. A refusal (a part reopened
   // elsewhere) is said by name. Done, it takes a part's "Add again" with it — that would bring the part
@@ -177,7 +188,7 @@ export function PlacesLens({
       <div role="status">
         {action.failed && (
           <Text size="sm" tone="danger">
-            {action.message ?? 'Couldn’t check that off — try again.'}
+            {action.message ?? CHECK_OFF_ERROR}
           </Text>
         )}
       </div>
