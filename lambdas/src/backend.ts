@@ -3504,6 +3504,13 @@ export class BackendClient implements ApiClient {
     const nudgeErr = nudgePatchError(current, patch) ?? fuelTimeError(patch);
     if (nudgeErr) throw new Error(nudgeErr);
     const now = this.now();
+    const next = { ...current, ...patch, updatedAt: now };
+    // An earlier day start: the poller's next pass was set by the old hour, so it looks again now. A later one
+    // rights itself at the old hour (seriesTick.ts). Read before anything is written, so a failed read never
+    // leaves the nudges re-armed by a save that didn't land, or reports one that landed as failed.
+    const rearmClock =
+      next.dayStartHour < current.dayStartHour &&
+      (await this.repo.listSeries()).some((s) => s.active);
     // A kind switched back on pings from now on: nothing that fell due while it was off (reminders.md → §3).
     const switchedOn = REMINDER_KEYS.filter(
       (k) =>
@@ -3529,13 +3536,6 @@ export class BackendClient implements ApiClient {
         updatedAt: Math.max(now, (arm?.updatedAt ?? 0) + 1),
       });
     }
-    const next = { ...current, ...patch, updatedAt: now };
-    // An earlier day start: the poller's next pass was set by the old hour, so it looks again now. A later one
-    // rights itself at the old hour (seriesTick.ts). Read before the save, so a failed read never reports a save
-    // that landed as failed.
-    const rearmClock =
-      next.dayStartHour < current.dayStartHour &&
-      (await this.repo.listSeries()).some((s) => s.active);
     const saved = await this.repo.putSettings(next);
     await this.clockSeries('armSeries', rearmClock);
     return saved;

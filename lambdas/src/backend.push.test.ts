@@ -634,6 +634,23 @@ describe('reminder settings', () => {
     expect((await arm())?.nudgeJournal).toBeUndefined();
   });
 
+  it('an earlier day start whose series read fails changes nothing: no nudge is re-armed by a save that did not land', async () => {
+    const e = env();
+    await e.make().updateSettings({ dayStartHour: 10 });
+    const repo = new Repo(e.doc, liveWrites(e.doc), 'u1');
+    const before = await repo.getPushArm();
+    e.advance(60_000);
+    const failing = new Repo(e.doc, liveWrites(e.doc), 'u1');
+    failing.listSeries = () => Promise.reject(new Error('read failed'));
+    const b = new BackendClient(failing, { userId: 'u1', now: e.now, pushRegistry: e.registry });
+    await expect(b.updateSettings({ dayStartHour: 4 })).rejects.toThrow('read failed');
+    expect((await e.make().getSettings()).dayStartHour).toBe(10);
+    expect(await repo.getPushArm()).toEqual(before);
+    // The same save, its read back: it lands and re-arms them.
+    await e.make().updateSettings({ dayStartHour: 4 });
+    expect(await repo.getPushArm()).toMatchObject({ nudgeJournal: e.now(), nudgeFlux: e.now() });
+  });
+
   it('a changed Log gap, Flux target or nudge hours stamps the arm of the habit kinds it moves; an unchanged value stamps nothing', async () => {
     const cases: [Partial<Settings>, string[]][] = [
       [{ nudgeJournalGapHours: 2 }, ['nudgeJournal']],
