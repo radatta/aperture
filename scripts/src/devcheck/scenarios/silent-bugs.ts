@@ -161,6 +161,12 @@ export const silentBugs: Scenario = {
       what: 'Offline, a typed Break is tried at once and says it isn’t saved; back online it saves by itself',
     },
     {
+      id: 'offline-left',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'Offline, a typed Break, then another page opened → back online it still saves, with no visit to Settings',
+    },
+    {
       id: 'collapse-writes',
       entry: 'ui',
       kind: 'edge',
@@ -211,6 +217,17 @@ export const silentBugs: Scenario = {
         file: SETTINGS,
         test: 'a failed choice, Add, flip, delete or Google action each says so',
         why: 'the dev test user has no Google account, so there is no Disconnect to press',
+      },
+    },
+    {
+      id: 'two-calendars',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'Two calendars ticked one after the other are both kept',
+      offDev: {
+        file: SETTINGS,
+        test: 'two calendars ticked before the first save returns are both kept',
+        why: 'the dev test user has no Google account, so there are no calendars to tick',
       },
     },
     {
@@ -417,8 +434,9 @@ export const silentBugs: Scenario = {
     {
       id: 'offline',
       entry: 'ui',
-      proves: ['offline-save'],
-      title: 'Offline: the save is tried and said; back online it goes by itself',
+      proves: ['offline-save', 'offline-left'],
+      title:
+        'Offline: the save is tried and said; back online it goes by itself, from another page too',
       async run(ctx) {
         await borrowing(ctx, ['pomodoroBreakMin'], async (prior) => {
           await ctx.ui.openSettings('preferences');
@@ -442,6 +460,24 @@ export const silentBugs: Scenario = {
             async () => (await settingsNow(ctx)).pomodoroBreakMin === 19,
           );
           await alert(ctx, 'Not saved').waitFor({ state: 'hidden', timeout: 15_000 });
+
+          const again = await ctx.intercept('updateSettings', { abort: true });
+          try {
+            await network(ctx, false);
+            await box.fill('18');
+            await box.press('Tab');
+            await alert(ctx, 'you’re offline').waitFor({ timeout: 15_000 });
+            // A tap on the app's own link: a goto would reload the page and drop the text.
+            await ctx.page.getByRole('link', { name: 'Tasks', exact: true }).first().click();
+            await box.waitFor({ state: 'hidden', timeout: 15_000 });
+          } finally {
+            await again.release();
+            await network(ctx, true);
+          }
+          await until(
+            'Break 18 on the server from another page',
+            async () => (await settingsNow(ctx)).pomodoroBreakMin === 18,
+          );
         });
       },
     },
