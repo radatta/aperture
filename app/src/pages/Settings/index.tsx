@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { AREA_LABEL, AREAS, areaOf, COACH_PARAMS } from '@aperture/shared';
@@ -21,7 +21,7 @@ import { SaveError } from '../../components/SaveError';
 import { Text } from '../../components/Text';
 import { cx } from '../../lib/cx';
 import { fmtDateTime } from '../../lib/format';
-import { useFieldSave } from '../../lib/useFieldSave';
+import { giveUpKept, useFieldSave } from '../../lib/useFieldSave';
 import { ArrowDownIcon, ArrowUpIcon } from '../../components/icons';
 import { useApi } from '../../data/api-context';
 import { qk } from '../../data/queryKeys';
@@ -118,6 +118,8 @@ function WriteError({ children }: { children: string }) {
 }
 const NOT_SAVED = 'Couldn’t save that — try again.';
 
+const renameId = (catId: string) => `category:${catId}`;
+
 function CategoriesSection() {
   const catsQ = useCategories();
   const { data: cats = [] } = catsQ;
@@ -131,6 +133,13 @@ function CategoriesSection() {
   const [label, setLabel] = useState('');
   const [isWork, setIsWork] = useState(true);
   const [area, setArea] = useState<Area>('personal');
+
+  // A rename that failed has nothing left to save to once its category is gone, here or on another device.
+  useEffect(() => {
+    if (!catsQ.data) return;
+    const ids = new Set(catsQ.data.map((c) => renameId(c.id)));
+    giveUpKept((id) => id.startsWith(renameId('')) && !ids.has(id));
+  }, [catsQ.data]);
 
   return (
     <SettingsSection
@@ -242,7 +251,7 @@ function CategoryRow({
   }
   // The label only: a flip tapped straight after must not be reverted by this write landing last.
   const rename = useFieldSave<string>({
-    id: `category:${cat.id}`,
+    id: renameId(cat.id),
     stored: cat.label,
     parse: (text) => {
       const label = text.trim();
@@ -486,10 +495,7 @@ function CategoryRow({
               if (del.isPending) return;
               void writes.run(
                 () => del.mutateAsync({ id: cat.id, reassignToId: reassignTo }),
-                () => {
-                  rename.giveUp();
-                  setPanel(null);
-                },
+                () => setPanel(null),
               );
             }}
           >

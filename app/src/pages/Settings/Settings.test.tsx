@@ -6,6 +6,7 @@ import { renderApp } from '../../test/utils';
 import { openAllSettingsSections } from '../../test/settingsSections';
 import { realWait } from '../../test/realWait';
 import { createStubClient } from '../../data/stubClient';
+import { qk } from '../../data/queryKeys';
 import { hasKeptText } from '../../lib/useFieldSave';
 
 beforeEach(() => {
@@ -594,27 +595,36 @@ describe('settings fields: typed text is saved or said, untouched text is neithe
     await waitFor(async () => expect((await api.getSettings()).pomodoroBreakMin).toBe(9));
   });
 
-  it('a failed rename is given up when its category is deleted: the update bar has nothing to ask about', async () => {
-    const { api, hw } = await twoCats();
-    const save = api.upsertCategory.bind(api);
-    const user = userEvent.setup();
-    renderApp({ api, path: '/settings' });
-    const name = await screen.findByLabelText('Rename Homework');
-    api.upsertCategory = () => Promise.reject(new Error('503'));
-    await user.clear(name);
-    await user.type(name, 'Psets');
-    await user.tab();
-    await oneAlert(/Not saved/);
-    api.upsertCategory = save;
-    await user.click(screen.getByLabelText('More actions for Homework'));
-    await user.click(screen.getByRole('menuitem', { name: 'Delete…' }));
-    await user.click(screen.getByRole('button', { name: 'Delete' }));
-    await waitFor(async () =>
-      expect((await api.listCategories()).map((c) => c.id)).not.toContain(hw.id),
-    );
-    await waitFor(() => expect(screen.queryByLabelText('Rename Homework')).toBeNull());
-    expect(hasKeptText()).toBe(false);
-  });
+  it.each(['here', 'on another device'])(
+    'a failed rename is given up when its category is deleted %s: the update bar has nothing to ask about',
+    async (where) => {
+      const { api, hw } = await twoCats();
+      const save = api.upsertCategory.bind(api);
+      const user = userEvent.setup();
+      const { client } = renderApp({ api, path: '/settings' });
+      const name = await screen.findByLabelText('Rename Homework');
+      api.upsertCategory = () => Promise.reject(new Error('503'));
+      await user.clear(name);
+      await user.type(name, 'Psets');
+      await user.tab();
+      await oneAlert(/Not saved/);
+      api.upsertCategory = save;
+      if (where === 'here') {
+        await user.click(screen.getByLabelText('More actions for Homework'));
+        await user.click(screen.getByRole('menuitem', { name: 'Delete…' }));
+        await user.click(screen.getByRole('button', { name: 'Delete' }));
+      } else {
+        const other = (await api.listCategories()).find((c) => c.id !== hw.id)!;
+        await api.deleteCategory(hw.id, other.id);
+        await act(() => client.invalidateQueries({ queryKey: qk.categories() }));
+      }
+      await waitFor(async () =>
+        expect((await api.listCategories()).map((c) => c.id)).not.toContain(hw.id),
+      );
+      await waitFor(() => expect(screen.queryByLabelText('Rename Homework')).toBeNull());
+      expect(hasKeptText()).toBe(false);
+    },
+  );
 
   // Another save's answer drops the page's own reads of the row: the fresh read before a resend must not be one.
   it('back online, a save landing during the fresh read can’t send kept text over a newer value', async () => {

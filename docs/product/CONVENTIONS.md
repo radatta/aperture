@@ -252,7 +252,8 @@ its reason and no Try again. Back online, or when you leave the failed field aga
 read and only over the value it was typed over (a change made elsewhere between that read and the save is still lost); a
 day's text is never sent to the next day by itself. Leaving the page doesn't drop a save that was tried: it is kept
 under the field's `id` (one of a kind in the app) until it is stored, still goes back online, and coming back shows it.
-Where what it belongs to can be deleted, `reread` answers null and the delete calls `giveUp`. Text that was never sent
+Where what it belongs to can be deleted, `reread` answers null, and the page that lists them
+calls `giveUpKept`. Text that was never sent
 (left mid-typing, or it doesn't parse) goes with the page, and at the day rollover, when the page loads the new day.
 Closing the app drops both, and nothing says "Not saved" while you are on another page. Mount the field only once its
 stored value has loaded: a blank stand-in reads as a change made elsewhere. A test that nothing was sent waits first

@@ -95,6 +95,18 @@ describe('/tasks lenses', () => {
     }
   });
 
+  it('a preset tapped over half a number is saved', async () => {
+    const { api } = await seeded();
+    const user = userEvent.setup();
+    renderApp({ api, path: '/tasks' });
+    const box = await screen.findByLabelText<HTMLInputElement>('Hours available today');
+    await user.type(box, '-');
+    Object.defineProperty(box, 'validity', { value: { badInput: true } }); // jsdom never says so
+    await user.click(screen.getByRole('button', { name: '6h' }));
+    await waitFor(async () => expect((await api.getDay(today())).capacityHours).toBe(6));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('hours that failed go once back online, but not over hours set elsewhere meanwhile', async () => {
     const { api } = await seeded();
     await api.setDayCapacity(today(), 3.5);

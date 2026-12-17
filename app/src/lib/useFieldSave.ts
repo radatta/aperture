@@ -47,7 +47,7 @@ interface FieldState<T> {
   render: (() => void) | null; // null while its page is closed
   online: () => void;
 }
-type Kept = Pick<FieldState<unknown>, 'online'>;
+type Kept = Pick<FieldState<unknown>, 'online' | 'sent' | 'waiting'>;
 const kept = new Map<string, Kept>(); // fields whose page closed with a save not stored
 const runKept = () => kept.forEach((f) => f.online());
 function keep(id: string, f: Kept) {
@@ -58,6 +58,14 @@ function drop(id: string) {
   if (kept.delete(id) && !kept.size) window.removeEventListener('online', runKept);
 }
 export const hasKeptText = () => kept.size > 0;
+// What the field belonged to was deleted: nothing left to save to.
+export function giveUpKept(gone: (id: string) => boolean) {
+  for (const [id, f] of [...kept].filter(([id]) => gone(id))) {
+    f.sent = null;
+    f.waiting = [];
+    drop(id);
+  }
+}
 export const resetFieldSaves = () => [...kept.keys()].forEach(drop); // tests (app/src/test/setup.ts)
 
 export interface FieldSave {
@@ -68,7 +76,6 @@ export interface FieldSave {
   onBlur: () => void;
   saveNow: () => void; // Enter and Try again: a person asked, so it saves even over a newer value
   put: (text: string) => void; // a preset: typed and saved in one tap
-  giveUp: () => void; // what it belongs to was deleted: nothing left to save to
 }
 
 export function useFieldSave<T>(opts: Options<T>): FieldSave {
@@ -87,12 +94,16 @@ export function useFieldSave<T>(opts: Options<T>): FieldSave {
   );
   f.opts = opts;
 
-  // Done with a save once the stored value shows it, or has moved on since it was saved.
+  // Done with a save once the stored value shows it, or has moved on since it was saved. Not one that failed putting the
+  // old value back (`unsure`, below): the stored value here can't tell that it landed.
   const last = f.sent;
   if (
     last &&
     ((last.state === 'saved' && (opts.stored !== last.over || opts.scope !== last.scope)) ||
-      (last.state !== 'saving' && opts.scope === last.scope && opts.stored === last.as))
+      (last.state !== 'saving' &&
+        opts.scope === last.scope &&
+        opts.stored === last.as &&
+        !(last.state === 'failed' && last.over === last.as)))
   )
     f.sent = null;
 
@@ -114,8 +125,9 @@ export function useFieldSave<T>(opts: Options<T>): FieldSave {
       .filter((s) => s.scope === scope)
       .at(-1);
     const failed = f.sent?.failed ?? null;
-    // A save that failed may have landed with only its answer lost: typing the old value back is sent over it.
-    const unsure = f.sent?.state === 'failed' && f.sent.scope === scope;
+    // A save that failed may have landed with only its answer lost: typing the old value back is sent over it. Offline it
+    // never left.
+    const unsure = f.sent?.state === 'failed' && f.sent.scope === scope && !f.sent.failed?.offline;
     if (!ahead && !unsure && as === stored) {
       f.sent = null; // back to what is stored: nothing to write
     } else if (ahead?.as === as) {
@@ -180,15 +192,8 @@ export function useFieldSave<T>(opts: Options<T>): FieldSave {
     saveNow();
   }
 
-  function giveUp() {
-    f.draft = null;
-    f.sent = null;
-    f.waiting = [];
-    changed();
-  }
-
-  // Back online, or a failed field left again: send it again by itself, but only over the value it was typed over. Read fresh first, since the
-  // value on screen may be as old as the dropped connection.
+  // Back online, or a failed field left again: send it again by itself, but only over the value it was typed over. Read
+  // fresh first, since the value on screen may be as old as the dropped connection.
   f.online = () => {
     const s = f.sent;
     // With the page closed the stored value here stopped being updated: only the fresh read can say it moved.
@@ -234,7 +239,6 @@ export function useFieldSave<T>(opts: Options<T>): FieldSave {
     onBlur,
     saveNow,
     put,
-    giveUp,
   };
 }
 

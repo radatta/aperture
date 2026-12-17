@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { hasKeptText, useFieldSave } from './useFieldSave';
+import { giveUpKept, hasKeptText, useFieldSave } from './useFieldSave';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -415,6 +415,22 @@ describe('useFieldSave', () => {
       expect(hasKeptText()).toBe(false);
     });
 
+    it('a row deleted while its save and a newer one are out: neither is kept, the waiting one never goes', async () => {
+      const h = field({ stored: '5' });
+      h.type('9');
+      h.blur();
+      h.type('12');
+      h.blur();
+      h.leave();
+      giveUpKept((id) => id === 'other');
+      expect(hasKeptText()).toBe(true);
+      giveUpKept((id) => id === 'test');
+      expect(hasKeptText()).toBe(false);
+      await h.sent[0]!.fail();
+      expect(texts(h)).toEqual(['9']);
+      expect(hasKeptText()).toBe(false);
+    });
+
     it('hasKeptText is true only while a closed page’s tried save isn’t stored', async () => {
       const h = field({ stored: '5' });
       h.type('9');
@@ -474,6 +490,37 @@ describe('useFieldSave', () => {
     expect(texts(h)).toEqual(['9', '5']);
     await h.sent[1]!.ok();
     expect(h.f()).toMatchObject({ text: '5', error: null });
+  });
+
+  it('typed back over a failed save, and that fails too: it says so, and the next fresh read settles it', async () => {
+    const h = field({ stored: '5' });
+    h.type('9');
+    h.blur();
+    await h.sent[0]!.fail(); // it landed; only its answer was lost
+    h.elsewhere('9');
+    h.type('5');
+    h.blur();
+    await h.sent[1]!.fail();
+    expect(h.f()).toMatchObject({ text: '5', canRetry: true });
+    await h.online();
+    h.show({ stored: '9' });
+    expect(h.f().error).toContain('changed somewhere else');
+    h.enter();
+    expect(texts(h)).toEqual(['9', '5', '5']);
+  });
+
+  it('typed back while offline, nothing is sent: that save never left', async () => {
+    const net = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const h = field({ stored: '5' });
+    h.type('9');
+    h.blur();
+    await h.sent[0]!.fail();
+    h.type('5');
+    h.blur();
+    expect(h.f()).toMatchObject({ text: '5', error: null });
+    net.mockReturnValue(true);
+    await h.online();
+    expect(texts(h)).toEqual(['9']);
   });
 
   it('leaving a failed field with nothing typed since reads fresh first, and never saves over a newer value', async () => {

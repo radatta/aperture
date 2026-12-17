@@ -67,8 +67,9 @@ export function StillOpenSection({ today, dayStartHour }: { today: string; daySt
   if (!tomorrowQ.data) return null;
   // A row that went anyway (another device moved it): said under the list rather than not at all. Not one left since.
   const goneUnsaid =
-    action.failed &&
-    [...action.failedIds].some((id) => !left.has(id) && !open.some((r) => r.task.id === id));
+    action.failedId !== null &&
+    !left.has(action.failedId) &&
+    !open.some((r) => r.task.id === action.failedId);
   if (open.length === 0)
     return answered ? (
       <div ref={headingRef} tabIndex={-1} className="border-t border-line pt-3 outline-none">

@@ -217,9 +217,10 @@ function CapacityField({ day, stored }: { day: string; stored: number | null }) 
     scope: day,
     stored: stored?.toString() ?? '',
     parse: (text) => {
-      // Half a number ("-", "1e") reads as '' from a number box: refused, or it would clear the hours.
+      // Half a number ("-", "1e") reads as '' from a number box: refused, or it would clear the hours. A preset isn't
+      // in the box yet.
       const n = Number(text);
-      if (inputRef.current?.validity.badInput || !(n >= 0))
+      if ((text === '' && inputRef.current?.validity.badInput) || !(n >= 0))
         return { error: 'Enter hours, like 4 or 4.5.' };
       return text.trim() === '' ? { value: null, text: '' } : { value: n, text: String(n) };
     },
