@@ -10,6 +10,7 @@ import { CheckIcon } from '../../components/icons';
 import { useRowAction } from '../../lib/useRowAction';
 import { usePlaces } from '../../data/hooks/usePlaces';
 import { useCheckOffErrand, useCreateTask } from '../../data/hooks/useTasks';
+import { usePomodoro } from '../pomodoro/pomodoro-context';
 import { useStopFocus } from '../pomodoro/useStopFocus';
 import { CategoryTag } from './CategoryTag';
 import { GroupHeader } from './GroupHeader';
@@ -56,6 +57,7 @@ export function PlacesLens({
   // Without the roster the lists still show, headed by their link word — the line above says why.
   const rosterFailed = placesQ.isError && roster === undefined;
   const checkOff = useCheckOffErrand();
+  const { timers } = usePomodoro();
   const stopFocus = useStopFocus();
   const again = useCreateTask();
   const finishParent = useFinishParent();
@@ -108,12 +110,16 @@ export function PlacesLens({
     list.scrollIntoView?.({ block: 'start' });
   });
 
-  // A timer running on it stops first, as Done does: its minutes land, and a stop that fails checks nothing off.
+  // A timer running on it stops first, as Done does: its minutes land, and a stop that fails checks nothing off. With
+  // no signal even asking which timers run fails, so the words name a timer only if this page shows one on it.
   function check(task: Task) {
     void action.run(
       task.id,
       async () => {
-        await stopFocus(task.id);
+        await stopFocus(task.id).catch((e: unknown) => {
+          const shown = timers.some(({ session: s }) => s.kind === 'work' && s.taskId === task.id);
+          throw shown ? e : new Error(CHECK_OFF_ERROR);
+        });
         const done = await checkOff.mutateAsync(task).catch(() => {
           throw new Error(CHECK_OFF_ERROR);
         });

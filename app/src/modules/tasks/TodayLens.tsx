@@ -79,7 +79,7 @@ export function TodayLens({ tasks, onOpenWeek }: { tasks: Task[]; onOpenWeek: ()
             Planned today
           </Text>
         )}
-        <div role="status">
+        <div ref={action.lineRef} role="status">
           {action.failed && (
             <Text size="sm" tone="danger">
               Couldn&apos;t save that — try again.
