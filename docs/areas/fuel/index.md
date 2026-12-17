@@ -4,7 +4,7 @@
 plus steps. Claude logs over MCP and the app logs by quick add, a usuals chip or an entry's sheet. Settings ›
 Fuel holds the targets versions, the food rules (allergen tags and notes), the importer and the steps
 Shortcut's health token. It was built on `fuel-core` in 2026-12. Phase 1 is this doc; the night check-in,
-weigh-ins and activities are [body.md](body.md), and history charts a later lane (_Room for later_).
+weigh-ins and activities are [body.md](body.md), dishes [recipes.md](recipes.md), and history charts a later lane (_Room for later_).
 
 **Energy is "cal" in every label, never "kcal". Amounts are stored metric (g, ml).** A food day is the app day:
 `dayKeyInZone` with the `dayStartHour` setting, so an entry at 01:30 lands on the day before.
@@ -36,14 +36,16 @@ point at `get_nutrition_profile`.
   - The 7- and 30-day stats skip partial days: average cal and protein, days hit, close and under, and the
     streak of hit-or-close days. For today the window ends yesterday.
 - **Entries snapshot their food.** An entry keeps its own macros (the full portion) and the food's allergen
-  tags at log time, so editing or deleting a food never rewrites history. A combo is up to 12 components,
-  one level deep; its macros are derived on read.
+  tags at log time, so editing or deleting a food never rewrites history. A combo (a saved dish) is up to 20
+  components, one level deep, with an optional batch size; its macros are derived on read, and logging it makes
+  one entry that holds its ingredients ([recipes](recipes.md)).
 - **The day view** (`getFuelDay`) is one call: entries, totals, target, status, partial
   `{flag, auto, effective}`, remaining, split, note, steps `{count, target, updatedAt}`, and stats when asked.
   On today it also carries `lastFluxDay` and `daysSinceFlux`, from one bounded Flux range read (the last 60
   days). `listFuelDays` gives per-day summaries without entries, at most 92 days.
 - **Limits** (`FUEL_LIMITS`): 25 items per log call, 100 live entries a day, 1,000 foods, 200 rows per import
-  call, steps 0–200,000, an entry's amount up to 100,000 and its scaled macros up to 20,000 each.
+  call, 200 dish ingredients a day,
+  steps 0–200,000, an entry's amount up to 100,000 and its scaled macros up to 20,000 each.
 - **Checked input.** Every enum field (unit, meal, source, loggedBy, kind, servingUnit) is refused outside its
   values, since a model can send any string. `eatenAt` is epoch ms after 2000 and not past tomorrow, which
   refuses seconds before they file a food on a 1970 day.
@@ -52,7 +54,7 @@ point at `get_nutrition_profile`.
   parse or chip tap) lands on the same rows instead.
 - **Edits.** An amount change on a library entry rescales its macros unless the same edit sets a macro. A
   free-text entry (no food) has nothing to rescale from: its amount words follow the new amount, its macros
-  stay the user's. A food that a live combo lists can't be deleted until it's out of the combo.
+  stay the user's. A dish's numbers follow its ingredients ([recipes](recipes.md) §4). A food that a live combo lists can't be deleted until it's out of the combo.
 
 ## 2. Storage
 
@@ -129,8 +131,8 @@ block.
 - The descriptions are static text: call `get_nutrition_profile` first, energy is "cal", amounts are metric,
   the app day rolls over at the day start, and on an error read the day before retrying.
 - `log_food` and `upsert_food` also carry the logging rules: look for a saved food first and log it by `foodId`;
-  homemade food is one item per ingredient in one call, never one combined item; a dish made often is saved as its
-  ingredients, then a combo of them; allergens are sent, or left out when unknown (a new food then stores
+  homemade food is one item with a name and its ingredients, never loose items and never one total; a dish made
+  often is saved as its ingredients, then a combo of them with its batch size; allergens are sent, or left out when unknown (a new food then stores
   `null`, an update keeps its saved tags; a sent `null` would erase them); and the reply says what was estimated.
 - Entry tools take `(day, id)`: the key needs the day, and the caller has it from the view. There is no day
   move: delete and log again.
@@ -210,7 +212,8 @@ sends the chunks to `importFuel`; a chunk that fails says where it stopped, and 
 
 - **`/fuel`** (`?day=` for a past day): the nutrition label (heavy rules, the cal number large, a row and thin
   meter per macro, the split), the quick add, the usuals chips, the entries table (tap a row for its sheet:
-  amount, share eaten, macros, delete), and the day's partial flag, note and steps. ← and →, the arrow keys
+  amount, share eaten, macros, delete; a dish lists its ingredients under its row, and its sheet changes those),
+  and the day's partial flag, note and steps. ← and →, the arrow keys
   (outside a field) and **Today** move the day. The sheet's Save keeps it open.
 - **Usuals chips:** a tap logs the food at its default amount; a long press opens the amount sheet first
   (`-webkit-touch-callout: none` stops iOS's callout). The logged row's sheet is the path with no gesture.
@@ -227,7 +230,7 @@ sends the chunks to `importFuel`; a chunk that fails says where it stopped, and 
 `scripts/src/devcheck/scenarios/fuel.ts`: MCP logging on a past day (totals, remaining, the allergen
 warning, every read agreeing with the API), the synthetic seed imported twice, the steps route's refusals
 and its never-lower rule, and the page, Home and Settings in the browser. Its header says how each Fuel
-ledger kind is recorded and cleaned.
+ledger kind is recorded and cleaned. Dishes have their own, `fuel-recipes.ts` ([recipes](recipes.md) §10).
 
 ## 11. Room for later
 
