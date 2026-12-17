@@ -93,12 +93,12 @@ const network = (ctx: Ctx, on: boolean) =>
 const headerText = async (ctx: Ctx, id: SettingsSectionId) =>
   (await settingsHeader(ctx.page, id).textContent()) ?? '';
 
-const statusOf = async (ctx: Ctx, t: DevTask) => (await ctx.api.reads.getTask(t.id))?.status;
-const timersOn = async (ctx: Ctx, t: DevTask) =>
+export const statusOf = async (ctx: Ctx, t: DevTask) => (await ctx.api.reads.getTask(t.id))?.status;
+export const timersOn = async (ctx: Ctx, t: DevTask) =>
   (await ctx.api.reads.listRunningSessions()).filter((s) => s.taskId === t.id);
 
 // A timer another device started: the open page has not heard of it. Stopped with no credit if `run` leaves it.
-async function withTimer(ctx: Ctx, t: DevTask, run: (sessionId: string) => Promise<void>) {
+export async function withTimer(ctx: Ctx, t: DevTask, run: (sessionId: string) => Promise<void>) {
   const session = await ctx.api.writes.startSession(t.id, await today(ctx));
   try {
     await run(session.id);
@@ -107,7 +107,7 @@ async function withTimer(ctx: Ctx, t: DevTask, run: (sessionId: string) => Promi
       await ctx.api.writes.stopSession(s.id, 'completed', { capMin: 0 });
   }
 }
-async function expectStopped(ctx: Ctx, t: DevTask, sessionId: string) {
+export async function expectStopped(ctx: Ctx, t: DevTask, sessionId: string) {
   await until('the timer to stop', async () => !(await timersOn(ctx, t)).length);
   await until('its session to read completed', async () =>
     (await ctx.api.reads.listSessionsForDay(await today(ctx))).some(
