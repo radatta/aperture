@@ -543,9 +543,12 @@ export const silentBugs: Scenario = {
           await shows(field(ctx, 'Break (min)'), String(prior.pomodoroBreakMin), 'Break');
           const drop = await ctx.intercept('updateSettings', { abort: true });
           try {
-            await field(ctx, 'Theme').selectOption({
-              label: prior.theme === 'light' ? 'Dark' : 'Light',
-            });
+            // Its label wraps the menu, so the label's text holds the options too: no exact match.
+            const theme = ctx.page
+              .locator('label')
+              .filter({ hasText: /^Theme/ })
+              .locator('select');
+            await theme.selectOption({ label: prior.theme === 'light' ? 'Dark' : 'Light' });
             await alert(ctx, 'Couldn’t save that').waitFor({ timeout: 15_000 });
           } finally {
             await drop.release();
@@ -737,7 +740,9 @@ export const silentBugs: Scenario = {
         const prior = (await settingsNow(ctx)).fluxSets;
         await ctx.api.writes.updateSettings({ fluxSets: {} }); // so “More” always has room
         try {
-          await ctx.ui.goto('/flux/chin-tuck');
+          // Opened from the Library: the exercise's own page hides the capture bar `goto` waits for.
+          await ctx.ui.goto('/flux');
+          await ctx.page.locator('a[href="/flux/chin-tuck"]').first().click();
           const more = ctx.page.getByRole('button', { name: 'More sets' });
           await more.waitFor({ timeout: 15_000 });
           const drop = await ctx.intercept('updateSettings', { abort: true });
