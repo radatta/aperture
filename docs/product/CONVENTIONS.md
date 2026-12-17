@@ -193,7 +193,9 @@ left alone rather than aimed at a node about to unmount, or handed to the list c
 (`useRowAction`, `TaskModalHost`) — never `<body>`. After a mouse/touch close `useDisclosure` returns
 focus without the ring (only Tab counts as keyboard navigation). If you add another popover or
 collapse-in-place control, use `useDisclosure` rather than a bare `useState` — except a Settings
-section, which is always open-able and remembered (below), so it has its own shell. When the focused
+section, which is always open-able and remembered (below), so it has its own shell. A failed read's
+Retry (`LoadError`) goes as the read does: inside a Settings section focus stays on the card it was in
+(`lib/focusHome`), unless it has already moved on. When the focused
 element itself disappears (a banner that clears, a list row that re-renders), a page can install
 `lib/useFocusRescue` as the backstop: a frame later, if focus fell to `<body>`, it goes to the page's
 chosen fallback. Move focus with `lib/focus` `revealFocus`, which scrolls the target clear of the dock
