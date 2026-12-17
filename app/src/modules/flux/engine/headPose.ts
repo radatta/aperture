@@ -64,13 +64,24 @@ export function times(a: ArrayLike<number>, b: ArrayLike<number>): number[] {
   return m;
 }
 
-// Angle relative to a calibrated neutral pose (null neutral → raw angle).
+// Of a rotation, its inverse.
+const transpose = (m: ArrayLike<number>): number[] =>
+  Array.from({ length: 16 }, (_, i) => m[(i % 4) * 4 + Math.floor(i / 4)] ?? 0);
+
+// How the head has moved since the calibrated neutral, in the head's own axes there (null neutral → raw
+// angle). Both poses carry the camera's tilt in front (the matrix maps head → camera), so the neutral
+// comes out as a rotation, Nᵀ·C, and the tilt with it: subtracting angle by angle is right only from a
+// level camera, and from a low one reads a clean turn as a turn plus nod and tilt (D65).
 export function relativeTo(current: Euler, neutral: Euler | null): Euler {
   if (!neutral) return current;
+  const e = matrixToEuler(times(transpose(eulerToMatrix(neutral)), eulerToMatrix(current)));
+  // A swing past 90° comes back folded: nod and tilt near 180, the turn running back down. The same
+  // rotation's other spelling reads on as a turn.
+  if (Math.abs(e.pitch) <= 90 || Math.abs(e.roll) <= 90) return e;
   return {
-    pitch: current.pitch - neutral.pitch,
-    yaw: current.yaw - neutral.yaw,
-    roll: current.roll - neutral.roll,
+    pitch: e.pitch - 180 * Math.sign(e.pitch),
+    yaw: 180 * (Math.sign(e.yaw) || 1) - e.yaw,
+    roll: e.roll - 180 * Math.sign(e.roll),
   };
 }
 
