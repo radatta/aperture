@@ -1,12 +1,15 @@
-import { useEffect, useReducer, useRef } from 'react';
+import { useEffect, useReducer, useState } from 'react';
 
 // The one way a field saves when you leave it (docs/product/CONVENTIONS.md → Fields that save on blur).
 // Untouched, it shows the stored value and writes nothing, so leaving it can't put an old value back over a newer
-// one. Typed, the text stays on screen until it is stored: a save that fails says so and keeps it.
+// one. Typed, the text stays on screen until it is stored: a save that fails says so and keeps it. Leaving the page
+// doesn't drop it: it still goes when the connection is back, and coming back to the field shows it with its error.
+// Closing the app does.
 
 type Parsed<T> = { value: T; text: string } | { error: string }; // text: the value as the field shows it
 
 interface Options<T> {
+  id: string; // the field, one of a kind in the app: its unsaved text is kept under it while its page is closed
   scope?: string; // what the text belongs to: the day, for a day's field
   stored: string; // the stored value, as `parse` would show it
   parse: (text: string) => Parsed<T>;
@@ -30,6 +33,28 @@ interface Send {
   run: () => Promise<unknown>; // holds its own day: a day's text saves to the day it was typed for
 }
 
+// One field's saves. It outlives the page while its text is unsaved.
+interface Field<T> {
+  opts: Options<T>; // as last rendered
+  edit: Edit | null;
+  flight: Send | null; // one save at a time
+  waiting: Send[]; // the newest text per scope
+  render: (() => void) | null; // null while its page is closed
+  online: () => void;
+}
+type Left = Pick<Field<unknown>, 'edit' | 'online'>;
+const left = new Map<string, Left>(); // fields whose page closed with their text unsaved
+const unsaved = (f: Left) => f.edit?.state === 'saving' || f.edit?.state === 'failed';
+const runLeft = () => left.forEach((f) => f.online());
+function keep(id: string, f: Left) {
+  if (!left.size) window.addEventListener('online', runLeft);
+  left.set(id, f);
+}
+function drop(id: string) {
+  if (left.delete(id) && !left.size) window.removeEventListener('online', runLeft);
+}
+export const resetFieldSaves = () => [...left.keys()].forEach(drop); // tests (app/src/test/setup.ts)
+
 export interface FieldSave {
   text: string;
   error: string | null;
@@ -42,14 +67,21 @@ export interface FieldSave {
 
 export function useFieldSave<T>(opts: Options<T>): FieldSave {
   const [, render] = useReducer((n: number) => n + 1, 0);
-  const latest = useRef(opts);
-  latest.current = opts;
-  const edit = useRef<Edit | null>(null);
-  const flight = useRef<Send | null>(null); // one save at a time
-  const waiting = useRef<Send[]>([]); // the newest text per scope
+  const [f] = useState<Field<T>>(
+    () =>
+      (left.get(opts.id) as Field<T> | undefined) ?? {
+        opts,
+        edit: null,
+        flight: null,
+        waiting: [],
+        render: null,
+        online: () => {},
+      },
+  );
+  f.opts = opts;
 
   // Done with an edit once the stored value shows it, or has moved on since it was saved.
-  const e = edit.current;
+  const e = f.edit;
   if (
     e &&
     ((e.state === 'saved' && (opts.stored !== e.over || opts.scope !== e.scope)) ||
@@ -57,18 +89,19 @@ export function useFieldSave<T>(opts: Options<T>): FieldSave {
         opts.scope === e.scope &&
         opts.stored === e.as))
   )
-    edit.current = null;
+    f.edit = null;
 
   const set = (next: Edit | null) => {
-    edit.current = next;
-    render();
+    f.edit = next;
+    if (f.render) f.render();
+    else if (!unsaved(f)) drop(opts.id); // stored while its page was closed
   };
   // Changed elsewhere, or a new day, since it was typed: only a person may save it now.
-  const moved = (x: Edit) => x.scope !== latest.current.scope || x.over !== latest.current.stored;
+  const moved = (x: Edit) => x.scope !== f.opts.scope || x.over !== f.opts.stored;
 
   function onChange(text: string) {
-    const prev = edit.current;
-    const { scope, stored } = latest.current;
+    const prev = f.edit;
+    const { scope, stored } = f.opts;
     const base = prev ?? { scope, over: stored, problem: null };
     set({
       text,
@@ -81,16 +114,14 @@ export function useFieldSave<T>(opts: Options<T>): FieldSave {
   }
 
   function submit() {
-    const { scope, stored, parse, save } = latest.current;
-    const typed = edit.current;
+    const { scope, stored, parse, save } = f.opts;
+    const typed = f.edit;
     if (!typed) return;
     const parsed = parse(typed.text);
     if ('error' in parsed)
       return set({ ...typed, state: 'invalid', problem: { invalid: parsed.error } });
     const { value, text } = parsed;
-    const sent = [...(flight.current ? [flight.current] : []), ...waiting.current].filter(
-      (s) => s.scope === scope,
-    );
+    const sent = [...(f.flight ? [f.flight] : []), ...f.waiting].filter((s) => s.scope === scope);
     const newest = sent.at(-1);
     if (!newest && text === stored) return set(null); // back to what is stored: nothing to write
     const over = typed.scope === scope && newest ? typed.over : stored;
@@ -102,21 +133,21 @@ export function useFieldSave<T>(opts: Options<T>): FieldSave {
       newest.edit = next; // already on its way
       return;
     }
-    waiting.current = [
-      ...waiting.current.filter((s) => s.scope !== scope),
+    f.waiting = [
+      ...f.waiting.filter((s) => s.scope !== scope),
       { edit: next, text, scope, run: () => save(value) },
     ];
     pump();
   }
 
   function pump() {
-    if (flight.current) return;
-    const send = waiting.current.shift();
+    if (f.flight) return;
+    const send = f.waiting.shift();
     if (!send) return;
-    flight.current = send;
+    f.flight = send;
     const settle = (ok: boolean) => {
-      flight.current = null;
-      const now = edit.current;
+      f.flight = null;
+      const now = f.edit;
       if (now === send.edit)
         set(
           ok
@@ -134,15 +165,15 @@ export function useFieldSave<T>(opts: Options<T>): FieldSave {
   }
 
   function onBlur() {
-    const x = edit.current;
-    if (x?.state === 'typing' && x.scope !== latest.current.scope)
+    const x = f.edit;
+    if (x?.state === 'typing' && x.scope !== f.opts.scope)
       return set({ ...x, state: 'failed', problem: { offline: false } });
     if (x?.state === 'typing' || x?.state === 'invalid' || (x?.state === 'failed' && !moved(x)))
       submit();
   }
 
   function saveNow() {
-    const x = edit.current;
+    const x = f.edit;
     if (x && x.state !== 'saving' && x.state !== 'saved') submit();
   }
 
@@ -153,25 +184,33 @@ export function useFieldSave<T>(opts: Options<T>): FieldSave {
 
   // Back online: send it again by itself, but only over the value it was typed over. Read fresh first, since the
   // value on screen may be as old as the dropped connection.
-  const onOnline = useRef(() => {});
-  onOnline.current = () => {
-    const x = edit.current;
-    if (x?.state !== 'failed' || moved(x)) return;
-    latest.current.reread().then(
+  f.online = () => {
+    const x = f.edit;
+    // With the page closed the stored value here stopped being updated: only the fresh read can say it moved.
+    if (x?.state !== 'failed' || x.scope !== f.opts.scope || (f.render && moved(x))) return;
+    f.opts.reread().then(
       (stored) => {
-        if (edit.current === x && x.over === stored && x.scope === latest.current.scope) submit();
-        else render();
+        if (f.edit !== x || x.over !== stored || x.scope !== f.opts.scope) return f.render?.();
+        f.opts = { ...f.opts, stored };
+        submit();
       },
-      () => edit.current === x && set({ ...x, problem: { offline: !navigator.onLine } }),
+      () => f.edit === x && set({ ...x, problem: { offline: !navigator.onLine } }),
     );
   };
+  const { id } = opts;
   useEffect(() => {
-    const run = () => onOnline.current();
+    drop(id);
+    f.render = render;
+    const run = () => f.online();
     window.addEventListener('online', run);
-    return () => window.removeEventListener('online', run);
-  }, []);
+    return () => {
+      window.removeEventListener('online', run);
+      f.render = null;
+      if (unsaved(f)) keep(id, f);
+    };
+  }, [id, f]);
 
-  const shown = edit.current;
+  const shown = f.edit;
   const problem = shown?.problem ?? null;
   return {
     text: shown?.text ?? opts.stored,
@@ -198,6 +237,6 @@ function message(problem: NonNullable<Edit['problem']>, changed: string | null):
   if ('invalid' in problem) return problem.invalid;
   if (changed) return changed;
   return problem.offline
-    ? 'Not saved: you’re offline. It saves when you’re back, if you keep this open.'
+    ? 'Not saved: you’re offline. It saves when you’re back, if you keep the app open.'
     : 'Not saved. Check your connection and try again.';
 }

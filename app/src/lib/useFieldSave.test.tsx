@@ -14,41 +14,53 @@ function field(initial: { stored: string; scope?: string }) {
   }[] = [];
   let server = initial.stored; // what a fresh read answers
   const reread = vi.fn(() => Promise.resolve(server));
-  const { result, rerender } = renderHook(
-    ({ stored, scope }: { stored: string; scope?: string }) =>
-      useFieldSave<string>({
-        scope,
-        stored,
-        parse: (text) => {
-          const t = text.trim();
-          return t === 'bad' ? { error: 'Not that.' } : { value: t, text: t };
-        },
-        save: (text) =>
-          new Promise<void>((resolve, reject) => {
-            sent.push({
-              text,
-              scope,
-              ok: () => act(async () => resolve()),
-              fail: () => act(async () => reject(new Error('503'))),
-            });
-          }),
-        reread,
-      }),
-    { initialProps: initial },
-  );
   const now = { ...initial };
+  const open = () =>
+    renderHook(
+      ({ stored, scope }: { stored: string; scope?: string }) =>
+        useFieldSave<string>({
+          id: 'test',
+          scope,
+          stored,
+          parse: (text) => {
+            const t = text.trim();
+            return t === 'bad' ? { error: 'Not that.' } : { value: t, text: t };
+          },
+          save: (text) =>
+            new Promise<void>((resolve, reject) => {
+              sent.push({
+                text,
+                scope,
+                ok: () => act(async () => resolve()),
+                fail: () => act(async () => reject(new Error('503'))),
+              });
+            }),
+          reread,
+        }),
+      { initialProps: { ...now } },
+    );
+  let page = open();
+  let shown = true; // false: its page is closed
   return {
     sent,
     reread,
-    f: () => result.current,
-    type: (text: string) => act(() => result.current.onChange(text)),
-    blur: () => act(() => result.current.onBlur()),
-    enter: () => act(() => result.current.saveNow()),
-    put: (text: string) => act(() => result.current.put(text)),
+    f: () => page.result.current,
+    type: (text: string) => act(() => page.result.current.onChange(text)),
+    blur: () => act(() => page.result.current.onBlur()),
+    enter: () => act(() => page.result.current.saveNow()),
+    put: (text: string) => act(() => page.result.current.put(text)),
     show: (next: { stored?: string; scope?: string }) => {
       Object.assign(now, next);
       if (next.stored !== undefined) server = next.stored;
-      rerender({ ...now });
+      if (shown) page.rerender({ ...now });
+    },
+    leave: () => {
+      page.unmount();
+      shown = false;
+    },
+    back: () => {
+      page = open();
+      shown = true;
     },
     elsewhere: (stored: string) => (server = stored), // changed on the server, not yet on this screen
     online: () => act(async () => void window.dispatchEvent(new Event('online'))),
@@ -242,5 +254,87 @@ describe('useFieldSave', () => {
     h.blur();
     expect(h.sent).toHaveLength(2);
     expect(h.f()).toMatchObject({ text: 'c', canRetry: true });
+  });
+
+  describe('the page closed with its text unsaved', () => {
+    it('a save that failed, before or after leaving, goes once back online, to the day it was typed for', async () => {
+      for (const when of ['before', 'after'] as const) {
+        const h = field({ stored: '5', scope: 'mon' });
+        h.type('9');
+        h.blur();
+        if (when === 'before') await h.sent[0]!.fail();
+        h.leave();
+        if (when === 'after') await h.sent[0]!.fail();
+        await h.online();
+        expect(h.sent.map((s) => [s.text, s.scope])).toEqual([
+          ['9', 'mon'],
+          ['9', 'mon'],
+        ]);
+        await h.sent[1]!.ok();
+        await h.online();
+        expect(h.sent).toHaveLength(2); // stored, so done with
+        h.show({ stored: '9' });
+        h.back();
+        expect(h.f()).toMatchObject({ text: '9', error: null });
+        h.leave();
+      }
+    });
+
+    it('a newer text waiting behind the one on its way is the one resent', async () => {
+      const h = field({ stored: '5' });
+      h.type('9');
+      h.blur();
+      h.type('12');
+      h.blur();
+      h.leave();
+      await h.sent[0]!.ok();
+      h.elsewhere('9'); // what the first save stored
+      await h.sent[1]!.fail();
+      await h.online();
+      await h.sent[2]!.fail(); // still no connection
+      await h.online();
+      expect(texts(h)).toEqual(['9', '12', '12', '12']);
+    });
+
+    it('coming back shows the text with its error, and typing on replaces it', async () => {
+      const h = field({ stored: '5' });
+      h.type('9');
+      h.blur();
+      h.leave();
+      await h.sent[0]!.fail();
+      h.back();
+      expect(h.f()).toMatchObject({ text: '9', canRetry: true });
+      h.type('7');
+      h.blur();
+      await h.sent[1]!.ok();
+      await h.online();
+      expect(texts(h)).toEqual(['9', '7']); // the 9 never goes after it
+    });
+
+    it('never goes over a newer value; coming back says so', async () => {
+      const h = field({ stored: '5' });
+      h.type('9');
+      h.blur();
+      await h.sent[0]!.fail();
+      h.leave();
+      h.elsewhere('12');
+      await h.online();
+      expect(h.sent).toHaveLength(1);
+      h.show({ stored: '12' });
+      h.back();
+      expect(h.f().text).toBe('9');
+      expect(h.f().error).toContain('changed somewhere else');
+    });
+
+    it('untouched or saved, nothing is kept', async () => {
+      const h = field({ stored: '5' });
+      h.type('9');
+      h.blur();
+      await h.sent[0]!.ok();
+      h.leave();
+      h.show({ stored: '3' });
+      h.back();
+      expect(h.f().text).toBe('3');
+    });
   });
 });

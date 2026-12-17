@@ -4,6 +4,7 @@ import { queryClient } from '../data/queryClient';
 import { setAuthToken, setReauthHandler } from '../auth/tokenStore';
 import { resetCalls } from '../data/calls';
 import { forgetStubBlobs } from '../data/attachmentTransport';
+import { resetFieldSaves } from '../lib/useFieldSave';
 import { resetInputModality } from '../lib/useDisclosure';
 import { forgetPlaidScript } from '../modules/finances/usePlaidLink';
 import { forgetAudio } from '../modules/pomodoro/chime';
@@ -47,6 +48,7 @@ afterEach(() => {
   resetFluxOutboxStore();
   resetFluxOutboxSends();
   resetPushSync();
+  resetFieldSaves();
   localStorage.clear();
   sessionStorage.clear();
   document.documentElement.removeAttribute('data-theme');

@@ -3,6 +3,7 @@ import type { Settings, SettingsPatch } from '@aperture/shared';
 import { Field } from '../../components/Field';
 import type { FieldProps } from '../../components/Field';
 import { SaveError } from '../../components/SaveError';
+import { useApi } from '../../data/api-context';
 import { qk } from '../../data/queryKeys';
 import { useReread } from '../../data/hooks/useReread';
 import { useUpdateSettings } from '../../data/hooks/useSettings';
@@ -24,14 +25,16 @@ export function SettingField({
   parse: ParseNumber;
   patch: (value: number) => SettingsPatch;
 } & Omit<FieldProps, 'value' | 'onChange' | 'onBlur' | 'onKeyDown'>) {
+  const api = useApi();
   const update = useUpdateSettings();
   const reread = useReread();
   const errorId = useId();
   const f = useFieldSave<number>({
+    id: `setting:${field.label}`,
     stored: show(settings),
     parse,
     save: (value) => update.mutateAsync(patch(value)),
-    reread: async () => show(await reread<Settings>(qk.settings())),
+    reread: async () => show(await reread<Settings>(qk.settings(), () => api.getSettings())),
   });
   return (
     <div className="flex max-w-60 flex-col gap-1">

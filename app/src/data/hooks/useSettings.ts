@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { SettingsPatch } from '@aperture/shared';
+import type { Settings, SettingsPatch } from '@aperture/shared';
 import { useApi } from '../api-context';
 import { qk } from '../queryKeys';
 
@@ -17,7 +17,12 @@ export function useUpdateSettings() {
   return useMutation({
     scope: { id: 'settings' },
     networkMode: 'always',
-    mutationFn: (patch: SettingsPatch) => api.updateSettings(patch),
+    // A function works its patch out when its turn comes, from the row the save before it left: a list changed twice in
+    // a row keeps both changes.
+    mutationFn: (patch: SettingsPatch | ((now: Settings) => SettingsPatch)) =>
+      api.updateSettings(
+        typeof patch === 'function' ? patch(qc.getQueryData<Settings>(qk.settings())!) : patch,
+      ),
     onSuccess: async (next, patch) => {
       // A read sent before this save can answer after it, with the old row: drop it.
       await qc.cancelQueries({ queryKey: qk.settings() });

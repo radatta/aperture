@@ -16,6 +16,7 @@ import { SaveError } from '../../components/SaveError';
 import { Text } from '../../components/Text';
 import { fmtDuration, fmtTime } from '../../lib/format';
 import { useFieldSave } from '../../lib/useFieldSave';
+import { useApi } from '../../data/api-context';
 import { useBacklog } from '../../data/hooks/useBacklog';
 import { useHabits } from '../../data/hooks/useHabits';
 import { useLog } from '../../data/hooks/useLog';
@@ -132,14 +133,16 @@ function IntentCard() {
   const { data: settings } = useSettings();
   const today = todayKey(settings?.dayStartHour ?? 4);
   const { data: day, failed, retry } = useDayOrFail(today);
+  const api = useApi();
   const setIntent = useSetIntent();
   const reread = useReread();
   const field = useFieldSave<string>({
+    id: 'day:intent',
     scope: today,
     stored: day?.intent ?? '',
     parse: (text) => ({ value: text.trim(), text: text.trim() }),
     save: (intent) => setIntent.mutateAsync({ day: today, intent }),
-    reread: async () => (await reread<Day>(qk.day(today))).intent ?? '',
+    reread: async () => (await reread<Day>(qk.day(today), () => api.getDay(today))).intent ?? '',
   });
   return (
     <HomeCard title="Intent">

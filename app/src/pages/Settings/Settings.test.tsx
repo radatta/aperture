@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
+import { onlineManager } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import { renderApp } from '../../test/utils';
 import { openAllSettingsSections } from '../../test/settingsSections';
+import { realWait } from '../../test/realWait';
 import { createStubClient } from '../../data/stubClient';
 
 beforeEach(() => {
@@ -546,6 +548,56 @@ describe('settings fields: typed text is saved or said, untouched text is neithe
     await user.tab();
     expect(renamed.value).toBe('Problem sets');
     expect((await api.listCategories()).find((c) => c.id === hw.id)?.label).toBe('Problem sets');
+  });
+
+  it('typed offline, then the page left: it still saves once back online', async () => {
+    const api = stub();
+    const real = api.updateSettings.bind(api);
+    const user = userEvent.setup();
+    const { router } = renderApp({ api, path: '/settings' });
+    const box = await screen.findByLabelText('Break (min)');
+    const net = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    api.updateSettings = (patch) =>
+      navigator.onLine ? real(patch) : Promise.reject(new TypeError('Load failed'));
+    act(() => onlineManager.setOnline(false));
+    try {
+      await user.clear(box);
+      await user.type(box, '9');
+      await user.tab();
+      await act(() => router.navigate('/rolls'));
+      await waitFor(() => expect(screen.queryByLabelText('Break (min)')).toBeNull());
+      await realWait(50);
+    } finally {
+      net.mockReturnValue(true);
+      act(() => onlineManager.setOnline(true));
+    }
+    act(() => void window.dispatchEvent(new Event('online')));
+    await waitFor(async () => expect((await api.getSettings()).pomodoroBreakMin).toBe(9));
+  });
+
+  it('two calendars ticked before the first save returns are both kept', async () => {
+    const api = stub();
+    const real = api.updateSettings.bind(api);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let sends = 0;
+    api.updateSettings = async (patch) => {
+      if (++sends === 1) await held;
+      return real(patch);
+    };
+    await real({ calendarShapeRefs: [] });
+    const user = userEvent.setup();
+    renderApp({ api, path: '/settings' });
+    const [a, b] = await api.listGoogleCalendars();
+    await user.click(await screen.findByRole('checkbox', { name: `${a!.summary} (primary)` }));
+    await user.click(screen.getByRole('checkbox', { name: `${b!.summary} (primary)` }));
+    act(() => release());
+    await waitFor(async () =>
+      expect((await api.getSettings()).calendarShapeRefs.map((r) => r.calendarId)).toEqual([
+        a!.calendarId,
+        b!.calendarId,
+      ]),
+    );
   });
 
   it('a value out of bounds says why and is not saved', async () => {

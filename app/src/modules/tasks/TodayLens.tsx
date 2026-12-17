@@ -13,6 +13,7 @@ import { PlusIcon } from '../../components/icons';
 import { fmtDuration } from '../../lib/format';
 import { useFieldSave } from '../../lib/useFieldSave';
 import { useRowAction } from '../../lib/useRowAction';
+import { useApi } from '../../data/api-context';
 import { useAddToDay } from '../../data/hooks/useAddToDay';
 import { useDay, useSetCapacity } from '../../data/hooks/useDay';
 import { useReread } from '../../data/hooks/useReread';
@@ -211,10 +212,12 @@ const CAPACITY_PRESETS = [2, 4, 6, 8];
 // Manual hours-available (v1 capacity is a number, not calendar-derived). Saves on blur/Enter, and only what was
 // typed (useFieldSave).
 function CapacityField({ day, stored }: { day: string; stored: number | null }) {
+  const api = useApi();
   const setCapacity = useSetCapacity();
   const reread = useReread();
   const inputRef = useRef<HTMLInputElement>(null);
   const field = useFieldSave<number | null>({
+    id: 'day:capacity',
     scope: day,
     stored: stored?.toString() ?? '',
     parse: (text) => {
@@ -225,7 +228,8 @@ function CapacityField({ day, stored }: { day: string; stored: number | null }) 
       return text.trim() === '' ? { value: null, text: '' } : { value: n, text: String(n) };
     },
     save: (capacityHours) => setCapacity.mutateAsync({ day, capacityHours }),
-    reread: async () => (await reread<Day>(qk.day(day))).capacityHours?.toString() ?? '',
+    reread: async () =>
+      (await reread<Day>(qk.day(day), () => api.getDay(day))).capacityHours?.toString() ?? '',
   });
 
   return (

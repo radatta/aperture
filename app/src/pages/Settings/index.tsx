@@ -222,6 +222,7 @@ function CategoryRow({
   siblings: Category[];
   index: number;
 }) {
+  const api = useApi();
   const upsert = useUpsertCategory();
   const setWork = useSetCategoryWork();
   const setAreaWrite = useSetCategoryArea();
@@ -241,6 +242,7 @@ function CategoryRow({
   }
   // The label only: a flip tapped straight after must not be reverted by this write landing last.
   const rename = useFieldSave<string>({
+    id: `category:${cat.id}`,
     stored: cat.label,
     parse: (text) => {
       const label = text.trim();
@@ -248,7 +250,9 @@ function CategoryRow({
     },
     save: (label) => upsert.mutateAsync({ id: cat.id, label }),
     reread: async () =>
-      (await reread<Category[]>(qk.categories())).find((c) => c.id === cat.id)?.label ?? '',
+      (await reread<Category[]>(qk.categories(), () => api.listCategories())).find(
+        (c) => c.id === cat.id,
+      )?.label ?? '',
   });
   const others = cats.filter((c) => c.id !== cat.id);
   const [reassignTo, setReassignTo] = useState(
@@ -552,7 +556,8 @@ const WAKING_HOUR = whole(0, 23, 'Enter an hour from 0 to 23.');
 function CalendarBody({ settings }: { settings: Settings }) {
   const update = useUpdateSettings();
   const writes = useWrites();
-  const save = (patch: SettingsPatch) => void writes.run(() => update.mutateAsync(patch));
+  const save = (patch: Parameters<typeof update.mutateAsync>[0]) =>
+    void writes.run(() => update.mutateAsync(patch));
   // The callback sends the browser back here when Google refuses or the consent is cancelled.
   const googleFailed = new URLSearchParams(useLocation().search).get('google') === 'error';
   const statusQ = useGoogleStatus();
@@ -568,12 +573,13 @@ function CalendarBody({ settings }: { settings: Settings }) {
 
   const shapeRefs = settings.calendarShapeRefs;
   const inShape = (ref: CalendarRef) => shapeRefs.some((r) => sameRef(r, ref));
-  const toggleShape = (ref: CalendarRef) =>
-    save({
-      calendarShapeRefs: inShape(ref)
-        ? shapeRefs.filter((r) => !sameRef(r, ref))
-        : [...shapeRefs, ref],
+  const toggleShape = (ref: CalendarRef) => {
+    const on = !inShape(ref); // what the box showed when it was tapped
+    save((now) => {
+      const others = now.calendarShapeRefs.filter((r) => !sameRef(r, ref));
+      return { calendarShapeRefs: on ? [...others, ref] : others };
     });
+  };
   const statusFor = (sub: string) => status?.accounts.find((a) => a.sub === sub);
 
   return (
