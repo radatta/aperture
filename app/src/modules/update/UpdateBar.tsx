@@ -83,6 +83,7 @@ export function UpdateBarView({
     if (document.activeElement === document.body) host.current?.focus({ preventScroll: true });
   }, [shown, stakes]);
 
+  const dropped = useRef(false); // "Later", tapped while the tap before it still waits on a save
   const busy = useRef(false); // a double click lands both clicks before `working` renders
   const whileWorking = async (run: () => Promise<void>) => {
     if (busy.current) return;
@@ -99,10 +100,12 @@ export function UpdateBarView({
   // more text after the question named text doesn't.
   const update = (told: readonly Stake[]) =>
     whileWorking(async () => {
+      dropped.current = false;
       const found = await atStake(qc, () => now.current.timers.some((t) => t.paused));
+      if (dropped.current || !now.current.shown) return; // "Later", or gone meanwhile (the Flux stage): not now
       if (!found.every((s) => told.includes(s)))
         setAsked({ offer: now.current.offer, stakes: found });
-      else if (now.current.shown) page.reload(); // gone meanwhile (the Flux stage): not now
+      else page.reload();
     });
 
   const spot = stakes?.includes('text') ? unsavedSpot() : null;
@@ -142,6 +145,7 @@ export function UpdateBarView({
             variant="quiet"
             size="sm"
             onClick={() => {
+              dropped.current = true;
               setAsked(null);
               setDismissed(offer);
             }}

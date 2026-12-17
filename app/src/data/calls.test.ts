@@ -49,6 +49,12 @@ describe('countCalls', () => {
     const first = Reflect.get(api, 'call') as unknown;
     expect(Reflect.get(api, 'call')).toBe(first);
   });
+
+  it('calls a method replaced after it was first read', async () => {
+    void Reflect.get(api, 'whoami');
+    vi.spyOn(raw, 'whoami').mockResolvedValue('replaced');
+    expect(await api.whoami('!')).toBe('replaced');
+  });
 });
 
 describe('whenQuiet', () => {
@@ -118,6 +124,33 @@ describe('whenQuiet', () => {
     await api.call().catch(() => {});
     const seen = watch();
     await vi.advanceTimersByTimeAsync(QUIET_MS);
+    expect(seen).toEqual(['quiet']);
+  });
+
+  it('holds through a chain whose read failed just before and is waiting to try again', async () => {
+    const reads = [Promise.reject(new Error('500')), Promise.resolve('plan')];
+    let landed = false;
+    void (async () => {
+      await qc.fetchQuery({
+        queryKey: ['plan'],
+        queryFn: () => {
+          raw.next = reads.shift()!;
+          return api.call();
+        },
+        networkMode: 'always',
+        retry: 1,
+        retryDelay: 1800,
+      });
+      raw.next = Promise.resolve();
+      await api.call();
+      landed = true;
+    })();
+    await vi.advanceTimersByTimeAsync(50); // the read has failed: nothing is open
+    const seen = watch();
+    await vi.advanceTimersByTimeAsync(1700);
+    expect(seen).toEqual([]);
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 200);
+    expect(landed).toBe(true);
     expect(seen).toEqual(['quiet']);
   });
 

@@ -1,6 +1,6 @@
 // Private log entries on dev (docs/areas/log): the capture bar's one-shot `private` pill and its "Make
 // private?" nudge, the /log row lock (and a failed toggle said out loud), the night review's lock glyph, the
-// API's flag, and MCP's redaction — a private entry reads "🔒 private entry" and search never matches it.
+// API's flag, the row's inline edit, and MCP's redaction — a private entry reads "🔒 private entry" and search never matches it.
 // Every entry is ledgered by id (the API's createLogEntry, or the capture bar's through the recorder) and
 // tombstoned by the pipeline; text only finds a row on screen. Texts carry `tag`, the run's nonce with its
 // letters dropped, so no run's nonce can spell a sensitive term ("…7pw2…") and nudge a line by accident.
@@ -67,6 +67,7 @@ const rowLock = (ctx: Ctx, text: string) =>
     .getByRole('listitem')
     .filter({ hasText: text })
     .getByRole('button', { name: 'Private entry' });
+const rowText = (ctx: Ctx, text: string) => ctx.page.getByRole('button', { name: text });
 
 export const privateLog: Scenario = {
   id: 'private-log',
@@ -172,6 +173,18 @@ export const privateLog: Scenario = {
       entry: 'ui',
       kind: 'edge',
       what: 'A failed toggle rolls the lock back and shows the error line',
+    },
+    {
+      id: 'row-edit-current',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'A row whose text changed elsewhere opens its editor on the new text; leaving it untouched writes nothing',
+    },
+    {
+      id: 'row-edit-fails',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'An edit whose save fails stays on its row as "Not saved yet"; Enter sends it again, and it is stored',
     },
     {
       id: 'night-review-lock',
@@ -470,6 +483,60 @@ export const privateLog: Scenario = {
         }
         const back = (await ctx.api.reads.listLogEntries(today)).find((e) => e.id === made.b);
         if (back?.private === true) fail('a failed toggle wrote');
+      },
+    },
+    {
+      id: 'row-edit',
+      title:
+        'Edit a row: changed elsewhere and left alone, then a save that fails and is sent again',
+      entry: 'ui',
+      proves: ['row-edit-current', 'row-edit-fails'],
+      async run(ctx) {
+        const today = await appToday(ctx);
+        const [first, second, third] = ['one', 'two', 'three'].map((n) => line(ctx, `edit ${n}`));
+        const e = await ctx.api.writes.createLogEntry(first!, today);
+        const stored = async () =>
+          (await ctx.api.reads.listLogEntries(today)).find((x) => x.id === e.id)?.text;
+        await ctx.ui.goto('/log');
+        await rowText(ctx, first!).waitFor({ timeout: 15_000 });
+        // Another device's edit. The row's own lock makes the open page read the day again, the row still mounted.
+        await ctx.api.writes.updateLogEntry(e.id, second!);
+        await rowLock(ctx, first!).click();
+        await rowText(ctx, second!).waitFor({ timeout: 15_000 });
+
+        const editor = ctx.page.getByLabel('Edit entry', { exact: true });
+        const cut = await ctx.intercept('updateLogEntry', { status: 500, times: 1 });
+        const sent = () => `${cut.hits()} cut, ${cut.passed()} through`;
+        try {
+          await rowText(ctx, second!).click();
+          const opened = await editor.inputValue();
+          if (opened !== second) fail(`the editor opened on "${opened}"`);
+          await ctx.page.getByRole('heading', { level: 1 }).first().click();
+          await rowText(ctx, second!).waitFor({ timeout: 5_000 });
+          await nap(500); // a write would be on its way by now
+          if (cut.hits() + cut.passed()) fail(`leaving it untouched wrote: ${sent()}`);
+
+          const mark = ctx.page
+            .getByRole('listitem')
+            .filter({ hasText: third! })
+            .getByText('Not saved yet', { exact: true });
+          await rowText(ctx, second!).click();
+          await editor.fill(third!);
+          await editor.press('Enter');
+          for (let i = 0; i < 20 && !cut.hits(); i++) await nap(250);
+          await ctx.ui.settle();
+          await mark.waitFor({ timeout: 10_000 });
+          await ctx.shot('row-edit-not-saved');
+          if ((await stored()) !== second) fail('the failed edit was stored');
+
+          await rowText(ctx, third!).click();
+          await editor.press('Enter');
+          await mark.waitFor({ state: 'hidden', timeout: 15_000 });
+          if (cut.hits() !== 1 || cut.passed() !== 1) fail(`the edit was sent: ${sent()}`);
+        } finally {
+          await cut.release();
+        }
+        if ((await stored()) !== third) fail(`stored "${await stored()}", not the edit`);
       },
     },
     {

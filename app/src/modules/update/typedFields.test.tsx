@@ -81,6 +81,19 @@ describe('typed fields', () => {
     expect(hasUnsaved()).toBe(true);
   });
 
+  it('a field typed in and saved, then come back to and emptied, counts: the old text would return', async () => {
+    const user = userEvent.setup();
+    render(<Form />); // a form that keeps its text once saved looks the same here: nothing tells them apart
+    const note = screen.getByLabelText('note');
+    await user.type(note, 'x');
+    await user.tab();
+    await user.clear(note);
+    expect(hasUnsaved()).toBe(true);
+    await user.tab();
+    await user.click(note); // coming back once more doesn't forget it
+    expect(hasUnsaved()).toBe(true);
+  });
+
   it('text left in a closed dialog was sent or dropped', () => {
     const form = (open: boolean) => (
       <dialog open={open}>

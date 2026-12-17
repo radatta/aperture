@@ -285,6 +285,7 @@ export function CheckinForm({
                 id={noteId}
                 rows={2}
                 autogrow
+                className="scroll-mb-12" // scrolled to, it brings "Save note" under it clear of the dock
                 value={note}
                 disabled={disabled}
                 maxLength={BODY_LIMITS.note}

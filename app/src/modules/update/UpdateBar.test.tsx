@@ -349,4 +349,25 @@ describe('the tap', () => {
     await wait(1000);
     expect(page.reload).not.toHaveBeenCalled();
   });
+
+  it.each(['lands', 'fails'])(
+    'Later during the wait drops the tap, also if the app is left and come back to before the save %s',
+    async (how) => {
+      const s = save();
+      await open();
+      press('Update now');
+      await wait(1000);
+      press('Later');
+      hideAndReturn();
+      if (how === 'lands') s.resolve();
+      else s.reject(new Error('down'));
+      await wait(QUIET_MS + 100);
+      expect(page.reload).not.toHaveBeenCalled();
+      expect(says()).toBe('A new version is ready.');
+      await wait(ARM_MS);
+      press('Update now'); // and the next tap works
+      await wait(QUIET_MS);
+      expect(page.reload).toHaveBeenCalledTimes(1);
+    },
+  );
 });

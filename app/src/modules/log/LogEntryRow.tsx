@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { LogEntry } from '@aperture/shared';
 import { cx } from '../../lib/cx';
@@ -51,6 +51,15 @@ export function LogEntryRow({
     setEditing(true);
   }
 
+  // Enter and Escape close the editor with the focus still in it: the row takes it, not <body>. A tap away has
+  // already put it somewhere.
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (editing || !refocus.current) return;
+    refocus.current = false;
+    if (document.activeElement === document.body) row.current?.focus({ preventScroll: true });
+  }, [editing]);
+
   function commit(enter: boolean) {
     const value = draft.trim();
     setEditing(false);
@@ -65,8 +74,11 @@ export function LogEntryRow({
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
+      if (e.repeat) return; // held down, it would open the row it just closed and send the edit again
+      refocus.current = true;
       commit(true);
     } else if (e.key === 'Escape') {
+      refocus.current = true;
       setEditing(false);
     }
   }

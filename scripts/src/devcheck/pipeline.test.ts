@@ -343,6 +343,7 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
   const forwarded: string[] = []; // the calls a forwarding intercept sent on before answering
   const answered: string[] = []; // fetch, then fulfil: the order a route saw
   let fetchFails = false;
+  let pageGone = false; // a step left the page: Playwright refuses to answer its requests
   const call = async (method: string): Promise<number | 'real' | 'dropped'> => {
     const url = `https://dev.aperture.rahuldatta.dev/api/${method}`;
     const hit = [...routes].reverse().find((x) => x.match(new URL(url))); // Playwright: last registered wins
@@ -373,6 +374,7 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
         for (const l of failedListeners) l(failed);
       },
       fulfill: async ({ status, body }) => {
+        if (pageGone) throw new Error('route.fulfill: the request is gone');
         answered.push('fulfill');
         out = status;
         injectedBodies.push(body);
@@ -942,6 +944,7 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
     forwarded,
     answered,
     failFetch: () => void (fetchFails = true),
+    leavePage: () => void (pageGone = true),
     routes,
     gotos,
     api,
@@ -2476,6 +2479,18 @@ describe('runPipeline', () => {
     })(w);
     expect((await runPipeline(deps(w, [sc]))).status).toBe('PASS');
     expect(took).toBeGreaterThan(50);
+  });
+
+  it('a held answer whose page is gone by then ends quietly', async () => {
+    const w = world();
+    const sc = scenario(async (x, ctx) => {
+      const i = await ctx.intercept('createLogEntry', { status: 500, times: 1, delayMs: 20 });
+      const held = x.call('createLogEntry');
+      x.leavePage();
+      await expect(held).resolves.toBe('real'); // never answered, and nothing thrown
+      await i.release();
+    })(w);
+    expect((await runPipeline(deps(w, [sc]))).status).toBe('PASS');
   });
 
   it('a forwarding intercept sends the real call on, then answers with its status', async () => {

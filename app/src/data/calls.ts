@@ -8,13 +8,13 @@ let started = 0;
 let failed = 0;
 
 export function countCalls<T extends object>(client: T): T {
-  const wrapped = new Map<PropertyKey, unknown>(); // one wrapper per method, so `api.x` keeps its identity
+  const wrapped = new Map<unknown, unknown>(); // one wrapper per function, so `api.x` keeps its identity
   return new Proxy(client, {
     get(target, key) {
       const value: unknown = Reflect.get(target, key, target);
       if (typeof value !== 'function') return value;
-      if (!wrapped.has(key))
-        wrapped.set(key, (...args: unknown[]) => {
+      if (!wrapped.has(value))
+        wrapped.set(value, (...args: unknown[]) => {
           const out: unknown = value.apply(target, args);
           if (!(out instanceof Promise)) return out;
           open++;
@@ -29,13 +29,13 @@ export function countCalls<T extends object>(client: T): T {
           );
           return out;
         });
-      return wrapped.get(key);
+      return wrapped.get(value);
     },
   });
 }
 
 const POLL_MS = 50;
-export const QUIET_MS = 300; // longer than the gap between two steps of a chain
+export const QUIET_MS = 300; // longer than the gap between two steps of a chain, a retry's backoff aside
 export const QUIET_CAP_MS = 5000;
 
 // quiet: nothing in flight for QUIET_MS, and nothing failed meanwhile. failed: it went quiet, but something
@@ -43,8 +43,8 @@ export const QUIET_CAP_MS = 5000;
 // slow one only costs a question.
 export type Settled = 'quiet' | 'failed' | 'busy';
 
-// The mutation count is read as well: a mutation paused offline, or an attachment's upload to S3, makes no
-// `api` call while it waits.
+// React Query's own counts are read as well, for the waits that make no `api` call: a mutation paused offline, an
+// attachment's upload to S3, and a failed read waiting up to ~2 s to try again, maybe in the middle of a chain.
 export function whenQuiet(qc: QueryClient): Promise<Settled> {
   const failedBefore = failed;
   let mutationFailed = false;
@@ -57,7 +57,7 @@ export function whenQuiet(qc: QueryClient): Promise<Settled> {
     let quiet = 0;
     const timer = setInterval(() => {
       waited += POLL_MS;
-      const busy = open > 0 || started !== seen || qc.isMutating() > 0;
+      const busy = open > 0 || started !== seen || qc.isMutating() > 0 || qc.isFetching() > 0;
       seen = started;
       quiet = busy ? 0 : quiet + POLL_MS;
       if (quiet >= QUIET_MS) finish(failed !== failedBefore || mutationFailed ? 'failed' : 'quiet');

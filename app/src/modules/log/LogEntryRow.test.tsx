@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { LogEntry } from '@aperture/shared';
 import { LogEntryRow } from './LogEntryRow';
@@ -136,6 +136,30 @@ describe('LogEntryRow edit over a changed entry', () => {
     await userEvent.type(editor(), 'c{Escape}');
     expect(screen.getByText('ab')).toBeTruthy();
     expect(screen.getByText('Not saved yet')).toBeTruthy();
+    expect(onSave.mock.calls).toEqual([['ab']]);
+  });
+
+  it.each(['{Enter}', '{Escape}'])('%s hands the focus to the row', async (key) => {
+    setup({ text: 'a' });
+    await tapRow();
+    await userEvent.type(editor(), `b${key}`);
+    expect(document.activeElement).toBe(screen.getByTitle('Edit this entry'));
+  });
+
+  it('a tap away leaves the focus where it went', async () => {
+    setup({ text: 'a' });
+    await tapRow();
+    await userEvent.type(editor(), 'b');
+    await userEvent.click(screen.getByRole('button', { name: 'Private entry' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Private entry' }));
+  });
+
+  it('Enter held down sends an edit once', async () => {
+    const { onSave } = setup({ text: 'a' });
+    await tapRow();
+    await userEvent.type(editor(), 'b{Enter}');
+    await tapRow(); // what the held key does next: it presses the row the focus went to
+    fireEvent.keyDown(editor(), { key: 'Enter', repeat: true });
     expect(onSave.mock.calls).toEqual([['ab']]);
   });
 

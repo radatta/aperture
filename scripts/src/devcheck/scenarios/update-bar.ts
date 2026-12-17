@@ -89,6 +89,17 @@ const expectShell = (ctx: Ctx, build: string) =>
     .waitFor({ state: 'attached', timeout: 15_000 });
 
 const comeBack = (ctx: Ctx) => ctx.page.evaluate(`void window.dispatchEvent(new Event('focus'))`);
+async function raiseBar(ctx: Ctx): Promise<void> {
+  await comeBack(ctx);
+  await bar(ctx).waitFor({ timeout: 15_000 });
+}
+
+// Where the step before left the page: a fresh Home whose last check read its own build. Loading it again would only
+// cost dev another dozen calls.
+const onFreshHome = (ctx: Ctx) =>
+  ctx.page.evaluate<boolean>(`location.pathname === '/' &&
+    document.querySelector('[data-dock] [data-shell-build]')?.dataset.shellBuild ===
+      document.querySelector('meta[name="aperture-build"]')?.content`);
 
 // Runs the tap and waits for a new document. The shell is still the stand-in, so the reloaded page shows the bar
 // again: the document is what changes.
@@ -109,8 +120,9 @@ async function reloads(ctx: Ctx, tap: () => Promise<void>): Promise<void> {
   await homeSettled(ctx);
 }
 
+// `run` starts on that Home, the bar not up yet: a load (openHome) or a return (raiseBar) brings it.
 async function withOtherShell(ctx: Ctx, run: () => Promise<void>): Promise<void> {
-  await openHome(ctx);
+  if (!(await onFreshHome(ctx))) await openHome(ctx);
   const build = await served(ctx);
   const restore = async () => {
     // A step that died mid-navigation leaves no page to run this in: load one and try again.
@@ -141,7 +153,7 @@ export const updateBar: Scenario = {
   id: 'update-bar',
   title: 'The app says when a new version is ready, and one tap loads it',
   tiers: ['full'],
-  order: 385,
+  order: 382,
   rows: [
     {
       id: 'current',
@@ -183,12 +195,7 @@ export const updateBar: Scenario = {
       id: 'stuck-save',
       entry: 'ui',
       kind: 'edge',
-      what: 'A save still going after 5 seconds: the tap asks first',
-      offDev: {
-        file: 'app/src/modules/update/UpdateBar.test.tsx',
-        test: 'asks when a save is still going at the cap, and goes on once told',
-        why: 'same path as unfinished-save (proven on dev): the same question, reached at the cap instead of by the failure',
-      },
+      what: 'A save still going after 5 seconds: the tap asks first, and nothing reloads',
     },
     {
       id: 'later',
@@ -302,8 +309,7 @@ export const updateBar: Scenario = {
       title: 'Tap with a line typed in the capture field: it asks; Show me, then Update anyway',
       async run(ctx) {
         await withOtherShell(ctx, async () => {
-          await openHome(ctx);
-          await bar(ctx).waitFor({ timeout: 15_000 });
+          await raiseBar(ctx);
           const field = ctx.page.getByLabel('Capture log', { exact: true });
           await field.fill('update bar check, never sent');
           const asks = ctx.page.getByText(/What you entered here may not be saved/);
@@ -330,12 +336,12 @@ export const updateBar: Scenario = {
       title: 'Tap while a line is being saved and the save fails: it asks, and the line is back',
       async run(ctx) {
         await withOtherShell(ctx, async () => {
-          await openHome(ctx);
-          await bar(ctx).waitFor({ timeout: 15_000 });
+          await raiseBar(ctx);
           const line = `update bar check ${ctx.nonce}`;
           const field = ctx.page.getByLabel('Capture log', { exact: true });
-          // Held long enough for the tap to land while it is under way; nothing reaches dev's log.
-          const save = await ctx.intercept('createLogEntry', { status: 500, delayMs: 3_000 });
+          // Held long enough for the tap to land while it is under way, and short enough that the day's re-read
+          // after it ends inside the tap's 5 s wait. Nothing reaches dev's log.
+          const save = await ctx.intercept('createLogEntry', { status: 500, delayMs: 2_000 });
           try {
             await field.fill(line);
             await field.press('Enter');
@@ -348,6 +354,39 @@ export const updateBar: Scenario = {
             if (!save.hits()) fail('the save was never sent');
             const back = await field.inputValue();
             if (back !== line) fail(`the line is not back in its field: ${back}`);
+          } finally {
+            await save.release();
+          }
+        });
+      },
+    },
+    {
+      id: 'stuck-save',
+      entry: 'ui',
+      proves: ['stuck-save'],
+      title: 'Tap while a save hangs past the 5 s wait: it asks, naming the save, and stays',
+      async run(ctx) {
+        await withOtherShell(ctx, async () => {
+          await raiseBar(ctx);
+          const line = `update bar check ${ctx.nonce} slow`;
+          const field = ctx.page.getByLabel('Capture log', { exact: true });
+          const save = await ctx.intercept('createLogEntry', { status: 500, delayMs: 7_000 });
+          try {
+            await ctx.page.evaluate(`void (window.__sameDocument = true)`);
+            await field.fill(line);
+            await field.press('Enter');
+            await button(ctx, 'Update now').click();
+            await ctx.page
+              .getByText(/The app is still saving or loading\./)
+              .waitFor({ timeout: 10_000 });
+            await ctx.shot('stuck-save');
+            if (!(await ctx.page.evaluate<boolean>(`window.__sameDocument === true`)))
+              fail('the page reloaded over a save under way');
+            // Then the save fails and the line comes back: nothing is still under way when the step leaves.
+            for (let i = 0; i < 50 && (await field.inputValue()) !== line; i++)
+              await new Promise((r) => setTimeout(r, 200));
+            if ((await field.inputValue()) !== line) fail('the line never came back to its field');
+            if (save.hits() !== 1) fail(`the save was sent ${save.hits()} times`);
           } finally {
             await save.release();
           }
@@ -369,8 +408,7 @@ export const updateBar: Scenario = {
             return `field top ${Math.round(box?.y ?? -1)}, height ${Math.round(box?.height ?? -1)}, scroll ${scroll}`;
           };
           const before = await place();
-          await comeBack(ctx);
-          await bar(ctx).waitFor({ timeout: 15_000 });
+          await raiseBar(ctx);
           await ctx.ui.settle();
           const after = await place();
           if (before !== after) fail(`the bar moved the page: ${before} → ${after}`);
@@ -380,8 +418,7 @@ export const updateBar: Scenario = {
           await bar(ctx).waitFor({ state: 'hidden', timeout: 15_000 });
 
           await stampShell(ctx, OTHER);
-          await comeBack(ctx);
-          await bar(ctx).waitFor({ timeout: 15_000 });
+          await raiseBar(ctx);
           await button(ctx, 'Later').click();
           await bar(ctx).waitFor({ state: 'hidden', timeout: 5_000 });
           const kept = await ctx.page.evaluate<boolean>(
@@ -424,8 +461,7 @@ export const updateBar: Scenario = {
       title: 'With Add to today open, the point over "Update now" is not the bar’s',
       async run(ctx) {
         await withOtherShell(ctx, async () => {
-          await openHome(ctx);
-          await bar(ctx).waitFor({ timeout: 15_000 });
+          await raiseBar(ctx);
           await button(ctx, 'Add to today').click();
           const dialog = ctx.page.getByRole('dialog', { name: 'Add to today' });
           await dialog.getByLabel('Find a task').waitFor({ timeout: 15_000 });
