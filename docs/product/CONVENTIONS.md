@@ -86,8 +86,10 @@ can only show up in a local run, and only when vitest's workers happen to pair t
   the `isolated` project in `app/vitest.config.ts` and in its mirror, `PACKAGES[].projects` in
   `scripts/src/gate/rules.ts`.
 - **A test that runs out of time stops there.** Vitest only reports it; `app/src/test/stopCutOff.ts` closes its open
-  `act()` and waits and refuses its next touch of React, so it can't break the tests after it. Hence the app's 20 s
-  `testTimeout`: a slow test should fail in its own 3 s wait, not halfway. Wait on the event, or on a fake clock.
+  `act()` and waits, and for up to 1 s refuses its next touch of React, so it doesn't break the tests after it. Not
+  stopped: a body still in a plain `await` after that second, or anything it does outside React. Import `act` from
+  Testing Library, never from `react` (lint refuses it). Hence the app's 20 s `testTimeout`: a slow test should fail
+  in its own 3 s wait, not halfway. Wait on the event, or on a fake clock.
 - **File order is shuffled every run.** A failure that comes and goes is order-dependence; the seed is
   printed — reproduce with `--sequence.seed=<n>`.
 
@@ -195,7 +197,7 @@ focus without the ring (only Tab counts as keyboard navigation). If you add anot
 collapse-in-place control, use `useDisclosure` rather than a bare `useState` — except a Settings
 section, which is always open-able and remembered (below), so it has its own shell. A failed read's
 Retry (`LoadError`) goes as the read does: inside a Settings section focus stays on the card it was in
-(`lib/focusHome`), unless it has already moved on. When the focused
+(`lib/focusHome`; no scroll, the card is already on screen), unless it has already moved on. When the focused
 element itself disappears (a banner that clears, a list row that re-renders), a page can install
 `lib/useFocusRescue` as the backstop: a frame later, if focus fell to `<body>`, it goes to the page's
 chosen fallback. Move focus with `lib/focus` `revealFocus`, which scrolls the target clear of the dock

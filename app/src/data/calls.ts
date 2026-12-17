@@ -6,9 +6,8 @@ import type { QueryClient } from '@tanstack/react-query';
 let open = 0;
 let started = 0;
 let failed = 0;
-// Only a test's reset moves these two: a call from before it counts for nothing, a watcher from before it is ended.
-let round = 0;
-const watchers = new Set<() => void>();
+let round = 0; // only a test's reset moves it: a call from before it counts for nothing
+const watchers = new Set<() => void>(); // the whenQuiet() waits under way; a test's reset ends them
 
 export function countCalls<T extends object>(client: T): T {
   const wrapped = new Map<unknown, unknown>(); // one wrapper per function, so `api.x` keeps its identity

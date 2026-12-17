@@ -36,8 +36,9 @@ describe('reminder health lines', () => {
     expect(pollerLines(p, at(10, 44), at(10, 39))[0]!.text).toMatch(
       /^Reminders on · checked 5 min ago/,
     );
-    expect(pollerLines(p, at(10, 49), at(10, 39))).toEqual([
-      { tone: 'muted', text: 'Reminders were on at 10:39am · not checked since · last sent 9am' },
+    // The time is the check's, not the poller's run it found: nothing was checked after 10:43.
+    expect(pollerLines(p, at(10, 49), at(10, 43))).toEqual([
+      { tone: 'muted', text: 'Reminders were on at 10:43am · not checked since · last sent 9am' },
     ]);
     expect(pollerLines(p, at(10, 49), at(10, 45))[0]).toEqual({
       tone: 'danger',

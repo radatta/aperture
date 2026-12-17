@@ -159,14 +159,14 @@ export function SettingsSection({
     writeOpen(id, next);
   }
 
-  // A Retry leaves with its focus: keep it on the card it was in, or on the content if that went too. Decided once
-  // React is done, and only if nothing else has focus by then.
+  // A Retry leaves with its focus: keep it on the card it was in, or on the content if it had none or that went too.
+  // Decided once React is done, and only if nothing else has focus by then.
   const focusHome = useCallback<FocusHome>((leaving) => {
     const content = contentRef.current;
-    const card = [...(content?.children ?? [])].find((c) => c.contains(leaving));
+    const card = leaving.closest<HTMLElement>('[data-card]'); // the nearest: a list's cards sit in a wrapper
     queueMicrotask(() => {
       if (document.activeElement && document.activeElement !== document.body) return;
-      const to = card instanceof HTMLElement && card.isConnected ? card : content;
+      const to = card?.isConnected && content?.contains(card) ? card : content;
       if (to?.isConnected) holdFocus(to);
     });
   }, []);

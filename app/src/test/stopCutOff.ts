@@ -2,9 +2,11 @@ import React from 'react';
 
 // Vitest only reports a test that ran out of time: its body, its waits and its act() scope all run on into the tests
 // after it, where an act() that overlaps the next one breaks React for the rest of the worker (one slow test once
-// failed 80). So each test has a record, and once the test is over nothing of it goes any further:
+// failed 80). So each test has a record, and once the test is over:
 // - an act() it left open is closed, and a wait it left open never answers, so the body stays parked there;
-// - a body in a plain await runs on, so the next time it touches React it is refused, which ends it.
+// - a body in a plain await runs on, so its next touch of React is refused, which ends it.
+// Not covered: a plain await longer than REFUSE_MS, a body that catches the refusal and goes on, what a body does
+// outside React, and an `act` imported from 'react' itself (lint refuses that one).
 // A test that ends in time pays nothing. Pinned by cutOff.test.tsx. setup.ts imports this before Testing Library,
 // which takes React.act once, as it loads.
 interface Run {

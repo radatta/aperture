@@ -1012,16 +1012,15 @@ describe('the overlay on a LeetCode problem', () => {
 
     it('a Start on the next problem never takes the last one’s answer', async () => {
       const { ext, p } = await promptOn(false, false);
-      const t0 = Date.now();
-      p.tap('start'); // looks for the button until t0 + 1.5 s
-      await settle(200);
+      p.tap('start'); // looks for the button for 1.5 s
+      await settle(700);
       expect(p.phase()).toBe('starting');
       (p.w.document.querySelector('[data-fake=next]') as HTMLElement).click();
       await until(() => p.phase() === 'prompt', 1000);
-      p.tap('start'); // at t0 + 0.2 s or later, so its own answer comes after t0 + 1.7 s
-      await settle(t0 + 1600 - Date.now());
-      expect(p.phase()).toBe('starting');
-      await until(() => p.phase() === 'failed', 3000);
+      const t1 = Date.now();
+      p.tap('start');
+      await until(() => p.phase() === 'failed', 8000);
+      expect(Date.now() - t1).toBeGreaterThan(1400); // its own wait, not the rest of the last one's
       expect(p.text()).toContain(SIGN_IN);
       expect(messages(ext, 'start')).toHaveLength(0);
     }, 20_000);

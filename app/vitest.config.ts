@@ -4,9 +4,9 @@ import { lcExtensionVersion } from './pwa/extensionVersion.ts';
 
 // Three files run alone in an isolated worker: auth.test.tsx rebuilds the module registry (vi.resetModules),
 // actEnv.test.tsx reads the act() flag as it loads, which in the shared jsdom an earlier file's test would already
-// have set, and cutOff.test.tsx runs tests out of time on purpose. Every other file shares one jsdom and one module graph per worker — the per-file jsdom was ~60% of the
-// suite on CI's single worker. CI runs the suite as two --shard halves (ci.yml), each on one worker. setup.ts resets
-// the shared state between tests.
+// have set, and cutOff.test.tsx runs tests out of time on purpose. Every other file shares one jsdom and one module
+// graph per worker — the per-file jsdom was ~60% of the suite on CI's single worker. CI runs the suite as two
+// --shard halves (ci.yml), each on one worker. setup.ts resets the shared state between tests.
 const RUNS_ALONE = [
   'src/auth/auth.test.tsx',
   'src/test/actEnv.test.tsx',

@@ -81,6 +81,25 @@ export default tseslint.config(
     },
   },
 
+  // React's own act() import skips the guard that ends a test that ran out of time (app/src/test/stopCutOff.ts).
+  {
+    files: ['app/**/*.test.{ts,tsx}', 'app/src/test/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'react',
+              importNames: ['act'],
+              message: 'Import act from @testing-library/react.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+
   // Tests + test utilities aren't hot-reloaded — the fast-refresh rule doesn't apply.
   {
     files: ['**/*.test.{ts,tsx}', 'app/src/test/**'],

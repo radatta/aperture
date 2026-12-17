@@ -36,7 +36,7 @@ export function pollerLines(p: PushPollerHealth, now: number, askedAt: number): 
   else if (now - p.lastRunAt > PUSH_STALE_MS)
     lines.push({
       tone: 'muted',
-      text: `Reminders were on at ${fmtWhen(p.lastRunAt, now)} · not checked since${sent}`,
+      text: `Reminders were on at ${fmtWhen(askedAt, now)} · not checked since${sent}`,
     });
   else
     lines.push({

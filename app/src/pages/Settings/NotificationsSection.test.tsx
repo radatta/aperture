@@ -829,7 +829,7 @@ describe('Settings › Notifications: a read that got old', () => {
     });
     await show('visible');
     expect(read.mock.calls.length).toBe(before + 1);
-    expect(line()).toBe('Reminders were on at 10:38am · not checked since');
+    expect(line()).toBe('Reminders were on at 10:39am · not checked since');
     await act(async () => land());
     await pass(0);
     expect(line()).toBe('Reminders on · checked just now');
@@ -840,7 +840,7 @@ describe('Settings › Notifications: a read that got old', () => {
     read.mockRejectedValue(new Error('getPushStatus failed (503)'));
     await pass(6 * 60_000);
     expect(screen.getByText('Couldn’t refresh reminder status.')).toBeTruthy();
-    expect(line()).toBe('Reminders were on at 10:38am · not checked since');
+    expect(line()).toBe('Reminders were on at 10:39am · not checked since');
   });
 
   it('a poller that really stopped reads paused, and still does once reads fail too', async () => {
