@@ -11,7 +11,7 @@ import {
 } from './dates';
 import { encodeTime, isUlid } from './ulid';
 
-// Shared so the stub and the Lambda materialize IDENTICAL occurrences on getDay() (lazy recurrence).
+// Shared so the stub and the Lambda make IDENTICAL occurrences (getDay on both; on the Lambda the poller too, D10).
 // Model and decisions: docs/areas/tasks/recurring.md.
 
 export const SERIES_OFFSET_ERROR = 'Due offset must be a whole number of days, 0 or more';

@@ -491,7 +491,7 @@ describe('mcp tools — tasks', () => {
     await expect(call('delete_task', { id: 'nope' })).rejects.toThrow(/Not found/);
   });
 
-  it('delete_task refuses a recurring occurrence (the series would respawn it)', async () => {
+  it('delete_task refuses a recurring occurrence (drop it, or stop the series)', async () => {
     const { call, doc } = makeEnv();
     const t = (await call('create_task', { title: 'daily lc' })) as Task;
     await new Repo(doc, liveWrites(doc), 'local').putTask({ ...t, seriesId: 'series-1' });

@@ -14,7 +14,8 @@
 // The third: `push`, the reminder poller's (reminders.md). `user#<uid>` lists who has a device to ping
 // (written on the first subscribe, removed with the last unsubscribe — the poller runs per user without a
 // fixed user id), `series#<uid>` is when that user's repeating tasks are next made (seriesTick.ts; written by the
-// BFF for anyone with a series, devices or none), and `health` is the poller's heartbeat. Derived, never client-set, never exported.
+// BFF for anyone with a series, devices or none), and `health` is the poller's heartbeat. Derived, never
+// client-set, never exported.
 //
 // The fourth: `catalog#leetcode`, the full LeetCode catalog (catalog/store.ts) — stage-wide public metadata, no
 // user's data: `meta` (the live slot and the import's state), `classes` (every class given), `stage` and

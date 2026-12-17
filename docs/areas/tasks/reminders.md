@@ -50,9 +50,10 @@ Flux's) is about the day, not a task: never batched, never caught up, and its ta
   - **Reopening:** done and cancelled are terminal (`machines.ts`), so no BFF path reopens a task, and a
     finished task's plans can't fire again. If a reopen path is ever added, the task re-arms on its own write,
     and that path must re-arm the task's plans too (`backend.push.test.ts` pins the terminal states).
-  - **Series:** a series' task and plan for a day are created on that day's first `getDay`
-    ([recurring.md](recurring.md) §2), so a first open after 09:00 means that plan was made after its fire
-    time — no planned ping that day. An occurrence due later (`dueOffsetDays`) still pings at 09:00 on its
+  - **Series:** a series' task and plan for a day are made at the day's start by this same poller, after the
+    reminders ([recurring.md](recurring.md) D10), so its planned ping goes out with the app unopened. Made after
+    09:00 instead (a series saved that day, an outage), that plan came after its fire time — no planned ping that
+    day. An occurrence due later (`dueOffsetDays`) still pings at 09:00 on its
     due day: that deadline was set before it fires — or, with a series due time, at that minute (`timed`).
     A timed occurrence due after its day is planned on that day like an untimed task, so it also gets the
     `planned` ping there (`timeDecidesDay`, recurring.md D8); any other timed task never does.

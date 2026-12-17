@@ -3,7 +3,7 @@
 // module. Two things are deliberately faithful so this validates the product, not a toy:
 //   - the WRITES-OBJECT seam: every mutation funnels through `writes` (single audit point), mirroring
 //     the Lambda rule that guarantees no stray side effects.
-//   - LAZY recurrence: due series occurrences materialize on getDay(), exactly like the Lambda will.
+//   - LAZY recurrence: due series occurrences materialize on getDay(), like the Lambda's backup path (no poller here: D10).
 //   - LAZY stale sweep: getDay() also returns planned tasks with no plan row on/after the day to backlog.
 
 import {

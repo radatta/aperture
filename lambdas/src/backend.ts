@@ -2921,7 +2921,7 @@ export class BackendClient implements ApiClient {
   // An occurrence is spawned once per (series, day) — identity by seriesDay (seriesHasOccurrence), so an
   // unplanned occurrence isn't respawned (recurring.md D4). Stub parity. Spawns go through the repo's
   // putTaskIfAbsent/putPlanIfAbsent like every other task write (their item shapes are the repo's). The id is fixed
-  // (occurrenceId): of two racing spawners one put lands, and only that one plans the task and makes its event;
+  // (occurrenceId): of two racing spawners one put lands, and only that one makes its event;
   // a deleted occurrence's tombstone refuses it too. Planned with a row
   // unless it's a same-day timed one; a timed one makes its calendar event like any timed task, inside
   // the bulk budget so a getDay with several never nears the Lambda timeout (D8).

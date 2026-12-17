@@ -27,7 +27,8 @@ export interface PushDispatchProps {
 }
 
 // The reminder poller (lambdas/src/pushDispatch.ts, reminders.md): every minute, EventBridge Scheduler
-// invokes it to send what's due as Web Push. No Function URL — it never serves HTTP — and no user id in
+// invokes it to send what's due as Web Push, then to make each repeating task due at its user's day start
+// (seriesTick.ts, recurring.md D10). No Function URL — it never serves HTTP — and no user id in
 // its input: it ticks over the push registry. The only holder of the VAPID private key. Cost bound
 // (INFRA §11, reminders.md §5): steady ≈ 43,200 × ~0.3 s × 0.25 GB a month (free tier; ≈ $0.04/mo, mostly
 // DynamoDB); a tick stuck at its timeout every minute ≈ 7,200 GB-s ≈ $0.12/day of compute (≈ $0.15/day with
@@ -73,7 +74,8 @@ export class PushDispatch extends Construct {
     this.fn.configureAsyncInvoke({ retryAttempts: 0, maxEventAge: Duration.minutes(1) });
 
     // Exactly what a tick does: point reads (consistent), conditional puts, begins_with + GSI1 queries, and
-    // deletes (a gone device, swept dedup rows, a sent test). No UpdateItem / BatchWrite. GSI1 is named.
+    // deletes (a gone device, swept dedup rows, a sent test). The series pass reads and puts the user's tasks,
+    // plans and series with the same four. No UpdateItem / BatchWrite. GSI1 is named.
     this.fn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Query', 'dynamodb:DeleteItem'],
@@ -87,7 +89,8 @@ export class PushDispatch extends Construct {
     );
     // The habit nudges' calendar hold (reminders.md → §2b) reads busy time as the BFF does: the Google
     // client creds and each account's refresh token, read only — the client writes SSM only at connect and
-    // remove, which stay the BFF's. So this role can read every connected account's refresh token (INFRA).
+    // remove, which stay the BFF's. The series pass makes a timed occurrence's calendar event with the same
+    // reads (an insert is an HTTPS call, no AWS grant). So this role can read every connected account's refresh token (INFRA).
     this.fn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['ssm:GetParameter'],
