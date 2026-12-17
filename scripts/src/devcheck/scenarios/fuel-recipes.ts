@@ -10,19 +10,8 @@
 // Order 387: after fuel (380) and fuel-body (385), whose profile rows this one's allergen tag replaces.
 import { fuelEntryId, type DevFoodEntry } from '../api';
 import type { DevMcpFuelDay } from '../mcp/fuel';
-import { laDay, noConsoleErrors, type Ctx, type Scenario } from '../scenario';
-
-interface Shared {
-  addDays(day: string, n: number): string;
-  ulid(): string;
-}
-const SHARED_SRC = new URL('../../../../packages/shared/src/', import.meta.url);
-let sharedP: Promise<Shared> | undefined;
-export const SHARED_DISH_NAMES = ['addDays', 'ulid'] as const;
-export const shared = (): Promise<Shared> =>
-  (sharedP ??= Promise.all(
-    ['dates.ts', 'ulid.ts'].map((f) => import(new URL(f, SHARED_SRC).href) as Promise<object>),
-  ).then((mods) => Object.assign({}, ...mods) as Shared));
+import { noConsoleErrors, type Ctx, type Scenario } from '../scenario';
+import { appDay, shared } from './fuel-body';
 
 const TAG = 'devcheck_allergen'; // a synthetic allergen tag — never a real one
 
@@ -65,8 +54,7 @@ let made = { ...blank };
 async function ready(ctx: Ctx, ...needs: ('pot' | 'dish' | 'mix')[]) {
   if (made.nonce !== ctx.nonce) {
     const S = await shared();
-    const { dayStartHour } = await ctx.api.reads.getSettings();
-    const today = laDay(new Date(Date.now() - dayStartHour * 3_600_000));
+    const today = await appDay(ctx);
     made = {
       ...blank,
       nonce: ctx.nonce,
@@ -647,7 +635,8 @@ export const fuelRecipes: Scenario = {
           sumsUp(e);
           return { r, e };
         };
-        const start = (await ctx.mcp.reads.getFuelDay({ day: made.day })).totals.cal;
+        // From a write's answer, which a plain read could trail.
+        const start = (await patched({ fractionEaten: 1 })).r.day.totals.cal;
         const share = await patched({ fractionEaten: 0.8 });
         expect(
           near(share.e.cal, 370) && near(share.r.day.totals.cal, start - 370 * 0.2),
@@ -724,7 +713,10 @@ export const fuelRecipes: Scenario = {
           'sent again, it logs nothing',
           again.created,
         );
-        const kept = await apiEntry(ctx, made.day, id);
+        const kept = await poll(
+          () => apiEntry(ctx, made.day, id),
+          (e) => near(e.cal, 680),
+        );
         expect(near(kept.cal, 680), 'the refused patches changed nothing', kept);
       },
     },
