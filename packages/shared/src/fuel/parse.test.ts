@@ -37,6 +37,24 @@ const lib = (inputs: FoodInput[]): Food[] =>
 
 const foods = resolveFoods(lib(fuelFoodFixtures()));
 
+it('grams of a dish: scaled with a cooked weight, else a sentence and no number', () => {
+  const bowl = {
+    ...fuelFoodFixtures()[0]!,
+    name: 'Demo breakfast bowl',
+    kind: 'combo' as const,
+    servingSize: null,
+    servingUnit: null,
+    components: [{ foodId: 'F0', amount: 2, unit: 'serving' as const }],
+  };
+  const read = (f: FoodInput) =>
+    parseFoodText('350 g demo breakfast bowl', resolveFoods(lib([fuelFoodFixtures()[0]!, f])))
+      .items[0]!;
+  const none = read(bowl);
+  expect(none.macros).toBeNull();
+  expect(none.assumptions.join(' ')).toContain('has no cooked weight: log it in servings');
+  expect(read({ ...bowl, cookedWeightG: 700 }).macros!.cal).toBe(200);
+});
+
 describe('parse_food pieces', () => {
   it('amount words keep the amount and drop the name', () => {
     expect(amountWords('lentils 2 cups', 'lentils')).toBe('2 cups');

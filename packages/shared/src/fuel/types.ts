@@ -2,6 +2,7 @@
 // "cal" in every label; amounts are stored metric (g, ml). A food day is the app day (dayStartHour).
 import type { BaseEntity } from '../types';
 import type { BodyDayView } from './bodyTypes';
+import type { EntryIngredient, IngredientPatch, LogIngredient } from './dishTypes';
 
 export type FoodBasis = 'per_serving' | 'per_100g' | 'per_100ml';
 // The enums a caller sends are value lists first, so the type and the runtime check (checkEnum) are one list.
@@ -30,8 +31,9 @@ export interface Macros {
 
 export interface FoodComponent {
   foodId: string;
-  amount: number;
+  amount: number; // in the whole batch
   unit: FoodUnit;
+  name?: string; // its food's, filled on read; never stored
 }
 
 export interface Food extends BaseEntity, Macros {
@@ -57,6 +59,10 @@ export interface Food extends BaseEntity, Macros {
   defaultAmount: number | null; // in the basis's unit: g, ml, or servings
   archived: boolean;
   components: FoodComponent[] | null; // a combo, one level deep; its macros are derived on read
+  // A dish's batch (recipes.md): how many servings its components make (null or absent = 1), and what the cooked
+  // batch weighs (null or absent = it can't be logged by weight).
+  batchServings?: number | null;
+  cookedWeightG?: number | null;
 }
 
 export interface FoodEntry extends BaseEntity, Macros {
@@ -76,6 +82,9 @@ export interface FoodEntry extends BaseEntity, Macros {
   transactionId: string | null;
   note: string;
   allergens: string[] | null; // the food's tags at log time
+  // A dish's ingredients; absent or null = a single line. The entry's macros are always their sum, so every total
+  // reads the entry and never the lines.
+  ingredients?: EntryIngredient[] | null;
 }
 
 export interface FoodDay {
@@ -201,6 +210,7 @@ export interface LogFoodItem {
   meal?: FuelMeal;
   note?: string;
   allergens?: string[];
+  ingredients?: LogIngredient[];
 }
 
 export interface LogFoodInput {
@@ -223,8 +233,10 @@ export interface FoodEntryPatch {
   note?: string;
   eatenAt?: number | null;
   meal?: FuelMeal | null;
-  // Re-scale the snapshot from the linked food at the new amount (the "re-estimate" action).
+  // Re-scale the snapshot from the linked food at the new amount (the "re-estimate" action). On a dish: back to
+  // its recipe, dropping one-time changes.
   rescale?: boolean;
+  ingredients?: IngredientPatch;
 }
 
 export interface FoodDayPatch {
@@ -262,6 +274,8 @@ export interface FoodInput {
   defaultAmount?: number | null;
   archived?: boolean;
   components?: FoodComponent[] | null;
+  batchServings?: number | null;
+  cookedWeightG?: number | null;
 }
 
 export interface FoodSearch {
@@ -354,7 +368,8 @@ export const FUEL_LIMITS = {
   note: 500,
   stepsMax: 200_000,
   fluxGoalMax: 7, // Flux days a week
-  components: 12,
+  components: 20, // in a saved dish, and ingredients in a logged one
+  dishLinesPerDay: 200, // ingredients over a day's live entries
   allergens: 30,
   allergenTag: 40,
   macroMax: 20_000,

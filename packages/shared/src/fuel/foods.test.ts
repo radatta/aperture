@@ -102,6 +102,21 @@ describe('fuel foods', () => {
     expect(searchFoodList(list, { query: 'yog' }).map((f) => f.id)).toEqual(['2']);
   });
 
+  it('a dish’s numbers are per serving of its batch; a missing batch size is one', () => {
+    const part = food({ id: 'A', basis: 'per_100g', cal: 100 });
+    const dish = food({
+      id: 'D',
+      components: [{ foodId: 'A', amount: 800, unit: 'g' }],
+      servingSize: 999, // never read once the cooked weight gives one
+    });
+    const read = (p: Partial<Food>) =>
+      resolveFoods([part, { ...dish, ...p }]).find((f) => f.id === 'D')!;
+    for (const batchServings of [undefined, null, 1]) expect(read({ batchServings }).cal).toBe(800);
+    const pot = read({ batchServings: 4, cookedWeightG: 1000 });
+    expect(pot).toMatchObject({ cal: 200, servingSize: 250, servingUnit: 'g' });
+    expect(pot.components![0]!.name).toBe(part.name);
+  });
+
   it('a combo’s allergen facts: a component that is gone counts as not published', () => {
     const c = (foodId: string) => ({ foodId, amount: 1, unit: 'serving' as const });
     const known = new Map([['a', { allergens: ['allergen_x'] }]]);
@@ -177,6 +192,13 @@ describe('fuel foods', () => {
     expect(() => combo({ foodId: 'f1', amount: 1, unit: 'oz' })).toThrow('unit must be one of');
     expect(() => combo({ foodId: 'f1', amount: 1e300, unit: 'g' })).toThrow('A combo component');
     expect(() => combo({ foodId: 'f1', amount: 50, unit: 'g' })).not.toThrow();
+    const many = (n: number) =>
+      Array.from({ length: n }, () => ({ foodId: 'f1', amount: 50, unit: 'g' as const }));
+    expect(() => checkFoodInput({ ...food, components: many(20) })).not.toThrow();
+    expect(() => checkFoodInput({ ...food, components: many(21) })).toThrow('at most 20');
+    for (const k of ['batchServings', 'cookedWeightG'] as const)
+      for (const v of [0, -1, NaN, Infinity])
+        expect(() => checkFoodInput({ ...food, components: many(1), [k]: v })).toThrow(k);
     const now = 1_780_000_000_000;
     expect(() => checkEatenAt(1_780_000_000, now)).toThrow('epoch milliseconds');
     expect(() => checkEatenAt(now + 2 * 86_400_000, now)).toThrow('epoch milliseconds');

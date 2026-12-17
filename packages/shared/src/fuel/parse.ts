@@ -4,7 +4,7 @@
 import type { Food, FoodUnit, FuelConfidence, ParsedFoodItem, ParseFoodResult } from './types';
 import { FUEL_LIMITS } from './types';
 import type { AllergenFacts } from './foods';
-import { allergenWarnings, normText, scaleFood, wordsOf } from './foods';
+import { allergenWarnings, noCookedWeight, normText, scaleFood, wordsOf } from './foods';
 import { UNIT_PATTERN, toMetric } from './units';
 
 const NUM_WORDS: Record<string, number> = {
@@ -305,7 +305,9 @@ export function parseFoodText(
       continue;
     }
     const scaled = scaleFood(m.food, p.usual && p.amount == null ? null : p.amount, p.unit);
-    assumptions.push(...scaled.assumptions);
+    // A dish logged by weight with no cooked weight is refused: the preview says so and shows no number.
+    const refused = scaled.noSize && !!m.food.components?.length;
+    assumptions.push(...(refused ? [noCookedWeight(m.food.name)] : scaled.assumptions));
     if (p.fraction !== 1) assumptions.push(`ate ${Math.round(p.fraction * 100)}%`);
     let confidence = lower(m.confidence, m.food.confidence);
     if (scaled.low) confidence = lower(confidence, 'low');
@@ -318,7 +320,7 @@ export function parseFoodText(
       unit: scaled.unit,
       amountText: amountWords(part, p.name),
       fractionEaten: p.fraction,
-      macros: scaled.macros,
+      macros: refused ? null : scaled.macros,
       confidence,
       assumptions,
       allergens: m.food.allergens,

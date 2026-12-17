@@ -115,7 +115,7 @@ export function allergenWarnings(
   return out;
 }
 
-// A combo's macros per serving: the sum of its components, each scaled at its amount. Components that are
+// A combo's macros for its whole batch: the sum of its components, each scaled at its amount. Components that are
 // missing, deleted or combos themselves count as zero (one level deep).
 export function comboMacros(
   food: Pick<Food, 'components'>,
@@ -134,15 +134,26 @@ export function comboMacros(
   return sum;
 }
 
-// A combo with its macros and allergens filled in; any other food as it is. One unpublished component makes the
+// A combo with its macros (one serving: the batch over its servings), allergens and component names filled in; any
+// other food as it is. A cooked weight gives the serving its size, so grams scale. One unpublished component makes the
 // combo's allergens null: a partial list would read as the whole one. So warnings take allergenFacts from the
 // STORED row: on this one, a null has already dropped the known tags.
 export function resolveFood(f: Food, byId: ReadonlyMap<string, Food>): Food {
   if (!f.components?.length) return f;
   const a = allergenFacts(f, byId);
+  const m = comboMacros(f, byId);
+  const n = f.batchServings ?? 1;
   return {
     ...f,
-    ...comboMacros(f, byId),
+    cal: m.cal / n,
+    proteinG: m.proteinG / n,
+    fatG: m.fatG / n,
+    carbsG: m.carbsG / n,
+    ...(f.cookedWeightG != null && { servingSize: f.cookedWeightG / n, servingUnit: 'g' as const }),
+    components: f.components.map((c) => {
+      const name = byId.get(c.foodId)?.name;
+      return name ? { ...c, name } : c;
+    }),
     basis: 'per_serving',
     allergens: a.unpublished ? null : a.tags,
   };
@@ -157,15 +168,26 @@ export function resolveFoods(foods: readonly Food[]): Food[] {
 const basisUnit = (f: Pick<Food, 'basis'>): 'g' | 'ml' | 'serving' =>
   f.basis === 'per_100g' ? 'g' : f.basis === 'per_100ml' ? 'ml' : 'serving';
 
+export interface Scaled {
+  macros: Macros;
+  amount: number;
+  unit: FoodUnit;
+  assumptions: string[];
+  low: boolean;
+  factor: number; // the macros' multiple of the basis
+  noSize: boolean; // mass or volume of a per-serving food with no serving size, counted as one serving
+}
+
 // A food's macros at an amount, with what was assumed. `amount` null → the food's default, else one serving
 // (or 100 g / ml). Mass against a volume basis (or the reverse) scales 1:1 and says so.
 export function scaleFood(
   f: Pick<Food, 'basis' | 'servingSize' | 'servingUnit' | 'defaultAmount' | 'name'> & Macros,
   amount: number | null | undefined,
   unit: FoodUnit | null | undefined,
-): { macros: Macros; amount: number; unit: FoodUnit; assumptions: string[]; low: boolean } {
+): Scaled {
   const assumptions: string[] = [];
   let low = false;
+  let noSize = false;
   const bu = basisUnit(f);
   let amt = amount ?? null;
   let u: FoodUnit | null = unit ?? null;
@@ -197,6 +219,7 @@ export function scaleFood(
       factor = amt / f.servingSize;
     } else {
       factor = 1;
+      noSize = true;
       assumptions.push(`no serving size known, counted as one serving`);
       low = true;
     }
@@ -232,8 +255,14 @@ export function scaleFood(
     unit: u,
     assumptions,
     low,
+    factor,
+    noSize,
   };
 }
+
+// The refusal (and quick add's preview) for a saved dish logged by weight with nothing to weigh it against.
+export const noCookedWeight = (name: string): string =>
+  `${name} has no cooked weight: log it in servings, or save its cooked weight`;
 
 export function fmtAmount(n: number, unit: FoodUnit): string {
   const v = Math.round(n * 10) / 10;
@@ -281,7 +310,7 @@ export const listUsualFoods = (foods: readonly Food[]): Food[] =>
 
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 const macroOk = (n: unknown) => finite(n) && n >= 0 && n <= FUEL_LIMITS.macroMax;
-const CONF: readonly FuelConfidence[] = ['high', 'medium', 'low'];
+export const CONF: readonly FuelConfidence[] = ['high', 'medium', 'low'];
 // A model can send any string: every enum field is checked against its values before it is stored or scaled.
 const ENUMS = {
   unit: FOOD_UNITS,
@@ -345,6 +374,11 @@ export function checkFoodInput(f: FoodInput): void {
         `A combo component needs a foodId and an amount from above 0 to ${FUEL_LIMITS.amountMax}`,
       );
     checkEnum('unit', c.unit);
+  }
+  for (const k of ['batchServings', 'cookedWeightG'] as const) {
+    const v = f[k];
+    if (v != null && !(finite(v) && v > 0 && v <= FUEL_LIMITS.amountMax))
+      throw new Error(`${k} must be above 0 and at most ${FUEL_LIMITS.amountMax}`);
   }
   checkTags(f.allergens);
 }
