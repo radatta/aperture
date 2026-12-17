@@ -128,27 +128,46 @@ function useDayOrFail(today: string) {
   return { data: dayQ.data, failed, retry };
 }
 
+const INTENT_INPUT = {
+  placeholder: 'One line to aim the day…',
+  'aria-label': 'Day intent',
+  className: 'w-full bg-transparent text-ink outline-none placeholder:text-ink-muted',
+};
+
 // Morning: one optional line to aim the day — never scored.
 function IntentCard() {
   const { data: settings } = useSettings();
   const today = todayKey(settings?.dayStartHour ?? 4);
   const { data: day, failed, retry } = useDayOrFail(today);
+  return (
+    <HomeCard title="Intent">
+      {failed && <LoadError onRetry={retry}>Couldn’t load today’s intent.</LoadError>}
+      {/* Disabled until it loads: typing over an intent you were never shown would overwrite it. */}
+      {day ? (
+        <IntentField today={today} stored={day.intent ?? ''} />
+      ) : (
+        <input disabled {...INTENT_INPUT} />
+      )}
+    </HomeCard>
+  );
+}
+
+function IntentField({ today, stored }: { today: string; stored: string }) {
   const api = useApi();
   const setIntent = useSetIntent();
   const reread = useReread();
   const field = useFieldSave<string>({
     id: 'day:intent',
     scope: today,
-    stored: day?.intent ?? '',
+    stored,
     parse: (text) => ({ value: text.trim(), text: text.trim() }),
     save: (intent) => setIntent.mutateAsync({ day: today, intent }),
     reread: async () => (await reread<Day>(qk.day(today), () => api.getDay(today))).intent ?? '',
   });
   return (
-    <HomeCard title="Intent">
-      {failed && <LoadError onRetry={retry}>Couldn’t load today’s intent.</LoadError>}
+    <>
       <input
-        disabled={!day} // typing over an intent you were never shown would overwrite it
+        {...INTENT_INPUT}
         value={field.text}
         onChange={(e) => field.onChange(e.target.value)}
         onBlur={field.onBlur}
@@ -157,10 +176,7 @@ function IntentCard() {
           field.saveNow();
           e.currentTarget.blur();
         }}
-        placeholder="One line to aim the day…"
-        aria-label="Day intent"
         aria-describedby={field.error ? 'intent-error' : undefined}
-        className="w-full bg-transparent text-ink outline-none placeholder:text-ink-muted"
       />
       {field.error && (
         <SaveError
@@ -170,7 +186,7 @@ function IntentCard() {
           className="mt-2"
         />
       )}
-    </HomeCard>
+    </>
   );
 }
 

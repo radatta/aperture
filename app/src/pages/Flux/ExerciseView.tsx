@@ -104,7 +104,7 @@ function Stage({ id }: { id: ExerciseId }) {
   const start = () => {
     // Remember the count for next time — only a change, so an untouched stepper never writes.
     if (settings && sets !== storedSets)
-      updateSettings.mutate({ fluxSets: { ...settings.fluxSets, [id]: sets } });
+      updateSettings.mutate((now) => ({ fluxSets: { ...now.fluxSets, [id]: sets } }));
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (video && canvas) void engine.start({ video, canvas });

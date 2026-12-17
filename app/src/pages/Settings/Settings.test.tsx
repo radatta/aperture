@@ -637,6 +637,30 @@ describe('settings fields: typed text is saved or said, untouched text is neithe
     await user.click(screen.getByRole('menuitem', { name: 'Make non-work…' }));
     await user.click(screen.getByRole('button', { name: 'Just going forward' }));
     await oneAlert(/Couldn.t save that change/);
+    cleanup();
+
+    renderApp({ api, path: '/settings' });
+    await user.click(await screen.findByLabelText('Move Homework down'));
+    await oneAlert(/Couldn.t save that change/);
+    cleanup();
+
+    renderApp({ api, path: '/settings' });
+    await user.click(await screen.findByLabelText('More actions for Homework'));
+    await user.click(screen.getByRole('menuitem', { name: 'Retire…' }));
+    await user.click(screen.getByRole('button', { name: 'Retire' }));
+    await oneAlert(/Couldn.t save that change/);
+    cleanup();
+
+    api.setCategoryArea = boom;
+    renderApp({ api, path: '/settings' });
+    await user.click(await screen.findByLabelText('More actions for Homework'));
+    await user.click(screen.getByRole('menuitem', { name: 'Area…' }));
+    await user.click(screen.getByRole('button', { name: 'School' }));
+    await oneAlert(/Couldn.t save that change/);
+    cleanup();
+
+    renderApp({ api, path: '/settings' });
+    await screen.findByLabelText('More actions for Homework');
     await user.click(screen.getByLabelText('More actions for Homework'));
     await user.click(screen.getByRole('menuitem', { name: 'Delete…' }));
     await user.click(screen.getByRole('button', { name: 'Delete' }));

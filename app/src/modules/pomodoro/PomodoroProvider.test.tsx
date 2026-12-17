@@ -454,6 +454,15 @@ describe('stopWork', () => {
     expect(m.pomo().stale).toEqual([]);
   });
 
+  it('stopWork stops a timer long on done, crediting only what was left to its target', async () => {
+    const m = await mounted((s) => [aged(s, 0.5, 25.5)]);
+    expect(m.pomo().timers[0]?.done).toBe(true);
+    m.api.listRunningSessions = async () => [aged(m.s0, 10, 25.5)]; // ten minutes on, its row looks stale
+    await act(async () => expect(await m.pomo().stopWork('task-1')).toBe(true));
+    expect(m.calls).toEqual(['stop:0']);
+    expect(m.pomo().stale).toEqual([]);
+  });
+
   it('stopWork stops a fresh timer this page never adopted, with no more than is left to its target', async () => {
     const m = await mounted(
       (s) => [aged(s, 1, 24), { ...s, id: 'other', taskId: 'task-2' }],

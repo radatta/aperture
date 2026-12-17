@@ -3,8 +3,8 @@ import { useEffect, useReducer, useState } from 'react';
 // The one way a field saves when you leave it (docs/product/CONVENTIONS.md → Fields that save on blur).
 // Untouched, it shows the stored value and writes nothing, so leaving it can't put an old value back over a newer
 // one. Typed, the text stays on screen until it is stored: a save that fails says so and keeps it. Leaving the page
-// doesn't drop it: it still goes when the connection is back, and coming back to the field shows it with its error.
-// Closing the app does.
+// doesn't drop it: a save that failed still goes when the connection is back, and coming back to the field shows the
+// text with its error. Closing the app does.
 
 type Parsed<T> = { value: T; text: string } | { error: string }; // text: the value as the field shows it
 
@@ -23,7 +23,7 @@ interface Edit {
   over: string; // the stored value it was typed over
   state: 'typing' | 'invalid' | 'saving' | 'saved' | 'failed';
   as: string | null; // what it was sent as, once sent
-  problem: { invalid: string } | { offline: boolean } | null;
+  problem: { invalid: string } | { offline: boolean } | { left: true } | null; // left: the page closed mid-typing
 }
 
 interface Send {
@@ -44,7 +44,7 @@ interface Field<T> {
 }
 type Left = Pick<Field<unknown>, 'edit' | 'online'>;
 const left = new Map<string, Left>(); // fields whose page closed with their text unsaved
-const unsaved = (f: Left) => f.edit?.state === 'saving' || f.edit?.state === 'failed';
+const unsaved = (f: Left) => f.edit !== null && f.edit.state !== 'saved';
 const runLeft = () => left.forEach((f) => f.online());
 function keep(id: string, f: Left) {
   if (!left.size) window.addEventListener('online', runLeft);
@@ -126,7 +126,7 @@ export function useFieldSave<T>(opts: Options<T>): FieldSave {
     if (!newest && text === stored) return set(null); // back to what is stored: nothing to write
     const over = typed.scope === scope && newest ? typed.over : stored;
     // A failed save's line stays up until this one settles, with its Try again still under the finger.
-    const problem = typed.problem && 'offline' in typed.problem ? typed.problem : null;
+    const problem = typed.problem && !('invalid' in typed.problem) ? typed.problem : null;
     const next: Edit = { ...typed, scope, over, problem, state: 'saving', as: text };
     set(next);
     if (newest?.text === text) {
@@ -187,9 +187,16 @@ export function useFieldSave<T>(opts: Options<T>): FieldSave {
   f.online = () => {
     const x = f.edit;
     // With the page closed the stored value here stopped being updated: only the fresh read can say it moved.
-    if (x?.state !== 'failed' || x.scope !== f.opts.scope || (f.render && moved(x))) return;
+    if (
+      x?.state !== 'failed' ||
+      (x.problem && 'left' in x.problem) ||
+      x.scope !== f.opts.scope ||
+      (f.render && moved(x))
+    )
+      return;
     f.opts.reread().then(
       (stored) => {
+        if (f.edit === x && x.as === stored) return set(null); // it had landed; only its answer was lost
         if (f.edit !== x || x.over !== stored || x.scope !== f.opts.scope) return f.render?.();
         f.opts = { ...f.opts, stored };
         submit();
@@ -206,6 +213,11 @@ export function useFieldSave<T>(opts: Options<T>): FieldSave {
     return () => {
       window.removeEventListener('online', run);
       f.render = null;
+      // Gone with no blur (the browser's Back): nobody finished this text, so it waits for a person.
+      const x = f.edit;
+      if (x?.state === 'typing')
+        f.edit =
+          x.text === f.opts.stored ? null : { ...x, state: 'failed', problem: { left: true } };
       if (unsaved(f)) keep(id, f);
     };
   }, [id, f]);
@@ -218,7 +230,7 @@ export function useFieldSave<T>(opts: Options<T>): FieldSave {
       shown && problem
         ? message(problem, shown.state === 'failed' ? why(shown, opts) : null)
         : null,
-    canRetry: problem !== null && 'offline' in problem,
+    canRetry: problem !== null && !('invalid' in problem),
     onChange,
     onBlur,
     saveNow,
@@ -236,6 +248,7 @@ const why = (x: Edit, now: { scope?: string; stored: string }) =>
 function message(problem: NonNullable<Edit['problem']>, changed: string | null): string {
   if ('invalid' in problem) return problem.invalid;
   if (changed) return changed;
+  if ('left' in problem) return 'Not saved: you left before this was saved. Try again to save it.';
   return problem.offline
     ? 'Not saved: you’re offline. It saves when you’re back, if you keep the app open.'
     : 'Not saved. Check your connection and try again.';

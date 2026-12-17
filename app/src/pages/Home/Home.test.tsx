@@ -49,6 +49,43 @@ describe('home mode switch', () => {
 });
 
 describe('the day’s intent', () => {
+  // Once the day has loaded: until then the box is there but disabled.
+  const openLine = () =>
+    waitFor(() => {
+      const line = screen.getByLabelText<HTMLInputElement>('Day intent');
+      expect(line.disabled).toBe(false);
+      return line;
+    });
+
+  it('back on Home before the day has loaded, an unsaved line isn’t called changed elsewhere, or dropped', async () => {
+    const api = createStubClient({ seed: false, storageKey: `intent-${Math.random()}` });
+    const day = todayKey(4);
+    await api.setDayIntent(day, 'old line');
+    api.setDayIntent = () => Promise.reject(new Error('503'));
+    const user = userEvent.setup();
+    const { router, client } = renderApp({ api });
+    await user.click(screen.getByRole('button', { name: 'Morning' }));
+    await user.clear(await openLine()); // emptied: what an unread day would look like too
+    await user.keyboard('{Enter}');
+    await screen.findByRole('alert');
+    await act(() => router.navigate('/rolls'));
+
+    const read = api.getDay.bind(api);
+    let load!: () => void;
+    const held = new Promise<void>((r) => (load = r));
+    api.getDay = async (d) => {
+      await held;
+      return read(d);
+    };
+    client.removeQueries({ queryKey: qk.day(day) });
+    await act(() => router.navigate('/'));
+    expect((await screen.findByLabelText<HTMLInputElement>('Day intent')).disabled).toBe(true);
+    expect(screen.queryByText(/changed somewhere else/)).toBeNull();
+    act(() => load());
+    expect((await openLine()).value).toBe('');
+    expect(screen.getByRole('alert').textContent).toContain('Not saved. Check');
+  });
+
   it('a failed save says so and keeps the line; Try again saves it', async () => {
     const api = createStubClient({ seed: false, storageKey: `intent-${Math.random()}` });
     const real = api.setDayIntent.bind(api);
@@ -56,8 +93,7 @@ describe('the day’s intent', () => {
     const user = userEvent.setup();
     renderApp({ api });
     await user.click(screen.getByRole('button', { name: 'Morning' }));
-    const line = await screen.findByLabelText<HTMLInputElement>('Day intent');
-    await waitFor(() => expect(line.disabled).toBe(false));
+    const line = await openLine();
     await user.type(line, 'ship the fix{Enter}');
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('Not saved');

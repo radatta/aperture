@@ -341,7 +341,14 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
   const stopWork = useCallback(
     async (taskId: string) => {
       const onTask = (s: PomodoroSession) => s.kind === 'work' && s.taskId === taskId;
-      const running = (await api.listRunningSessions()).filter(onTask);
+      // Through the query client for its read retries; its own key, or it could join the page's older read.
+      const running = (
+        await qc.fetchQuery({
+          queryKey: [...qk.runningSessions(), 'stop'],
+          queryFn: () => api.listRunningSessions(),
+          staleTime: 0,
+        })
+      ).filter(onTask);
       const { sessions: live, targetFor: tf, settings: known } = beatRef.current;
       const mine = live.filter(onTask);
       const others = running.filter(
@@ -362,7 +369,7 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
       }
       return mine.length + fresh.length > 0;
     },
-    [api, stop, stopCapped, upsert],
+    [api, qc, stop, stopCapped, upsert],
   );
 
   const keepStale = useCallback(

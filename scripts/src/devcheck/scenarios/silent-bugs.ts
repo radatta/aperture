@@ -331,12 +331,7 @@ export const silentBugs: Scenario = {
       id: 'reconnect-newer',
       entry: 'ui',
       kind: 'edge',
-      what: 'Back online, a failed save never goes over a value changed elsewhere meanwhile',
-      offDev: {
-        file: HOOK,
-        test: 'a reconnect never saves over a newer value',
-        why: 'same path as offline-save (proven on dev); which value wins is the hook’s own decision',
-      },
+      what: 'Offline, a typed Break; another device changes it → back online nothing is saved, the text stays and it says why',
     },
     {
       id: 'reconnect-next-day',
@@ -478,6 +473,38 @@ export const silentBugs: Scenario = {
             'Break 18 on the server from another page',
             async () => (await settingsNow(ctx)).pomodoroBreakMin === 18,
           );
+        });
+      },
+    },
+    {
+      id: 'reconnect-newer',
+      entry: 'ui',
+      proves: ['reconnect-newer'],
+      title: 'Offline, 16 typed; the API sets another Break; back online → no save, 16 kept, said',
+      async run(ctx) {
+        await borrowing(ctx, ['pomodoroBreakMin'], async (prior) => {
+          await ctx.ui.openSettings('preferences');
+          const box = field(ctx, 'Break (min)');
+          await shows(box, String(prior.pomodoroBreakMin), 'Break');
+          const newer = prior.pomodoroBreakMin === 26 ? 27 : 26;
+          const drop = await ctx.intercept('updateSettings', { abort: true });
+          try {
+            await network(ctx, false);
+            await box.fill('16');
+            await box.press('Tab');
+            await alert(ctx, 'you’re offline').waitFor({ timeout: 15_000 });
+            await ctx.api.writes.updateSettings({ pomodoroBreakMin: newer });
+          } finally {
+            await drop.release();
+          }
+          await expectCalls(ctx, 'updateSettings', 0, async () => {
+            await network(ctx, true);
+            await alert(ctx, 'changed somewhere else').waitFor({ timeout: 15_000 });
+          });
+          await keeps(box, '16', 'back online over a newer value');
+          await ctx.shot('reconnect-newer');
+          if ((await settingsNow(ctx)).pomodoroBreakMin !== newer)
+            throw new Error('the typed value was saved over the newer one');
         });
       },
     },
@@ -797,23 +824,27 @@ export const silentBugs: Scenario = {
       title: 'D open, then the API starts its timer; Mark done with 30 stops it, the actual is 30',
       async run(ctx) {
         const t = made.D!;
-        await ctx.ui.goto('/tasks?lens=backlog');
-        await field(ctx, 'Search tasks').fill(t.title);
-        await ctx.page.getByRole('button', { name: t.title, exact: true }).click();
-        const dialog = ctx.page.getByRole('dialog', { name: `Task: ${t.title}` });
-        await dialog.getByLabel('Actual (min)').waitFor({ timeout: 15_000 });
-        await withTimer(ctx, t, async (id) => {
-          await dialog.getByLabel('Actual (min)').fill('30');
-          await dialog.getByRole('button', { name: 'Mark done' }).click();
-          await dialog.waitFor({ state: 'hidden', timeout: 15_000 });
-          await expectStopped(ctx, t, id);
-        });
-        await until('D done at 30', async () => {
-          const now = await ctx.api.reads.getTask(t.id);
-          return now?.status === 'done' && now.actualAccruedMin === 30;
-        });
-        await ctx.ui.goto('/tasks?lens=backlog');
-        await field(ctx, 'Search tasks').fill(''); // the search is kept: leave it clear for the next scenario
+        try {
+          await ctx.ui.goto('/tasks?lens=backlog');
+          await field(ctx, 'Search tasks').fill(t.title);
+          await ctx.page.getByRole('button', { name: t.title, exact: true }).click();
+          const dialog = ctx.page.getByRole('dialog', { name: `Task: ${t.title}` });
+          const actual = dialog.getByLabel('Actual (min)', { exact: true });
+          await actual.waitFor({ timeout: 15_000 });
+          await withTimer(ctx, t, async (id) => {
+            await actual.fill('30');
+            await dialog.getByRole('button', { name: 'Mark done', exact: true }).click();
+            await dialog.waitFor({ state: 'hidden', timeout: 15_000 });
+            await expectStopped(ctx, t, id);
+          });
+          await until('D done at 30', async () => {
+            const now = await ctx.api.reads.getTask(t.id);
+            return now?.status === 'done' && now.actualAccruedMin === 30;
+          });
+        } finally {
+          await ctx.ui.goto('/tasks?lens=backlog');
+          await field(ctx, 'Search tasks').fill(''); // the search is kept: leave it clear for the next scenario
+        }
       },
     },
     {

@@ -74,7 +74,11 @@ export function renderWithProviders(
 // Used for routing + home-mode integration tests.
 export function renderApp(
   opts: { api?: ApiClient; path?: string; seed?: boolean; routes?: RouteObject[] } = {},
-): RenderResult & { api: ApiClient; router: ReturnType<typeof createMemoryRouter> } {
+): RenderResult & {
+  api: ApiClient;
+  router: ReturnType<typeof createMemoryRouter>;
+  client: QueryClient;
+} {
   const api =
     opts.api ??
     createStubClient({ seed: opts.seed ?? true, storageKey: `app-test-${Math.random()}` });
@@ -94,5 +98,5 @@ export function renderApp(
     </QueryClientProvider>,
   );
   noteAdopt(client);
-  return Object.assign(result, { api, router });
+  return Object.assign(result, { api, router, client });
 }

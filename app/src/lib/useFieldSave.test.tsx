@@ -224,7 +224,12 @@ describe('useFieldSave', () => {
     h.type('ship it');
     h.blur();
     await h.sent[0]!.fail();
-    h.show({ stored: '', scope: 'tue' });
+    let answer!: (stored: string) => void;
+    h.reread.mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    await h.online();
+    h.show({ stored: '', scope: 'tue' }); // the day rolls over while the re-read is out
+    await act(async () => answer(''));
+    expect(h.sent).toHaveLength(1);
     await h.online();
     h.blur();
     expect(h.sent).toHaveLength(1);
@@ -335,6 +340,47 @@ describe('useFieldSave', () => {
       h.show({ stored: '3' });
       h.back();
       expect(h.f().text).toBe('3');
+    });
+
+    it('a save that landed with its answer lost is settled by the re-read', async () => {
+      const h = field({ stored: '5' });
+      h.type('9');
+      h.blur();
+      await h.sent[0]!.fail();
+      h.leave();
+      h.elsewhere('9'); // it had landed
+      await h.online();
+      expect(h.sent).toHaveLength(1);
+      h.show({ stored: '4' }); // changed on another device since
+      h.back();
+      expect(h.f()).toMatchObject({ text: '4', error: null });
+    });
+
+    it('a page left mid-typing keeps the text and says so, and only a person sends it', async () => {
+      const h = field({ stored: '5' });
+      h.type('9'); // the browser's Back: no blur
+      h.leave();
+      await h.online();
+      expect(h.sent).toEqual([]);
+      h.back();
+      expect(h.f()).toMatchObject({ text: '9', canRetry: true });
+      expect(h.f().error).toContain('you left before');
+      h.enter();
+      expect(texts(h)).toEqual(['9']);
+    });
+
+    it('a value that doesn’t parse comes back with its reason; one typed back to the stored value doesn’t', async () => {
+      const h = field({ stored: '5' });
+      h.type('bad');
+      h.blur();
+      h.leave();
+      h.back();
+      expect(h.f()).toMatchObject({ text: 'bad', error: 'Not that.', canRetry: false });
+      h.type('5');
+      h.leave();
+      h.show({ stored: '6' });
+      h.back();
+      expect(h.f()).toMatchObject({ text: '6', error: null });
     });
   });
 });

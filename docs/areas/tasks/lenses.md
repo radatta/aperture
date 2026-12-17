@@ -93,14 +93,15 @@ deadline occurrence, which is planned like an untimed task (D13's exception, [re
   with no row tomorrow. **Tomorrow** adds a row for tomorrow (today's stays as history; a started task
   stays started). **Backlog** takes it off today, started or not (the locked estimate and logged time
   stay; a running focus timer on it is stopped first — if the unplan then fails, the timer is restarted,
-  the status put back, and the row says so; the stopped minutes stay on the task). Which timers run is asked
-  of the server at the press (`stopWork`, as Mark done and Split do), so one started on another device stops
-  too; if that can't be read, nothing changes and the row says so. A timer left behind long ago isn't stopped:
-  its own prompt asks about it. **Leave** hides it for the session; the next
-  morning's stale sweep handles it. No count, no red. A **timed** row (D13) shows its time and offers
-  Tomorrow — the same clock a day on (`setTaskDue`, so its calendar block moves with it) — and Leave;
-  no Backlog, since a timed task isn't planned. A timed part whose Tomorrow would end it after its
-  parent's deadline (`endsAfterParent`) offers Leave only.
+  the status put back, and the row says so; the stopped minutes stay on the task). Which timers run is
+  asked of the server at the press (`stopWork`, as Mark done and Split do), so one started on another
+  device stops too; if that can't be read, nothing changes and the row says so. A timer on another
+  device that hasn't reported for 90 seconds (that phone is locked, say) isn't stopped: its own prompt
+  asks about it. **Leave** hides it for the session; the next morning's stale sweep handles it. No
+  count, no red. A **timed** row (D13) shows its time and offers Tomorrow — the same clock a day on
+  (`setTaskDue`, so its calendar block moves with it) — and Leave; no Backlog, since a timed task isn't
+  planned. A timed part whose Tomorrow would end it after its parent's deadline (`endsAfterParent`)
+  offers Leave only.
 - **D9 — the idle Focus control docks in the capture panel.** It used to float above the panel and sit
   over right-aligned content while scrolling.
 - **D10 — Week is flat, soonest due first (2026-10-05).** Week holds only what's due within 7 days plus
