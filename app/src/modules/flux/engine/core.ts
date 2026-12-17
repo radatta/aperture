@@ -167,11 +167,11 @@ export class FluxCore {
       if (this.stillSec >= AUTO_CAL_STILL_SEC && !this.pauseRecal) {
         // A re-set keeps the ROM too (shifted onto the new neutral): a quiet correction, not a Calibrate.
         if (this.neutral) {
-          const old = this.neutral;
+          const moved = relativeTo(this.lastSmoothed, this.neutral); // read before the neutral moves
           this.neutral = { ...this.lastSmoothed };
-          this.rom.pitch.shift(old.pitch - this.neutral.pitch);
-          this.rom.yaw.shift(old.yaw - this.neutral.yaw);
-          this.rom.roll.shift(old.roll - this.neutral.roll);
+          this.rom.pitch.shift(-moved.pitch);
+          this.rom.yaw.shift(-moved.yaw);
+          this.rom.roll.shift(-moved.roll);
           this.pauseRecal = true;
         } else this.calibrate();
         autoCalibrated = { ...this.lastSmoothed };

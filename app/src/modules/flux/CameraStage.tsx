@@ -105,8 +105,8 @@ export function CameraStage({
                 </Text>
               )}
               <Text as="p" size="sm" className="max-w-xs">
-                Sit facing the camera at arm&apos;s length. Nothing leaves your device — all
-                tracking runs locally.
+                Sit facing the camera at arm&apos;s length, looking straight ahead. Nothing leaves
+                your device — all tracking runs locally.
               </Text>
               <div className="flex flex-wrap items-center justify-center gap-2">
                 {status === 'idle' && startAccessory}

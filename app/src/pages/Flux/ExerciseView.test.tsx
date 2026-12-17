@@ -84,7 +84,9 @@ describe('Flux exercise stage', () => {
   it('a deep link renders the idle stage; an unknown id says so', async () => {
     const s = await stage('/flux/cervical-rotation');
     expect(screen.getByText('Neck Rotation')).toBeTruthy();
-    expect(screen.getByText(/Sit facing the camera/)).toBeTruthy();
+    expect(
+      screen.getByText(/Sit facing the camera at arm's length, looking straight ahead/),
+    ).toBeTruthy();
     renderApp({ api: s.api, path: '/flux/nope' });
     expect(await screen.findByText('No such exercise.')).toBeTruthy();
   });

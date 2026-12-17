@@ -207,6 +207,31 @@ export const fluxHistory: Scenario = {
         why: 'needs a camera, and the decision is engine math — the test runs the real core on both exercises',
       },
     },
+    {
+      id: 'tilted-camera',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'From a phone propped 30° below the face, a rotation set reads the same reps, peak and range as from a level one, with no off-plane warning',
+      offDev: {
+        file: 'app/src/modules/flux/engine/core.test.ts',
+        test: 'a rotation set from a camera 30° below counts the same reps, peak and range as a level one, with no off-plane warning',
+        why: 'dev’s headless browser has no camera or face; the test runs the real core on the matrices such a camera gives',
+      },
+    },
+    {
+      id: 'tilted-iphone',
+      entry: 'ios',
+      kind: 'nominal',
+      what: 'The same turn reads within about 5° with the iPhone at eye height and propped low, with no tilt on a clean turn',
+      needsYou: 'a real face and camera: the camera check, docs/areas/flux → §7 item 2',
+    },
+    {
+      id: 'tilted-mac',
+      entry: 'ui',
+      kind: 'nominal',
+      what: 'The same on Mac Safari, with the lid upright and tilted well back',
+      needsYou: 'a real face and camera: the camera check, docs/areas/flux → §7 item 2',
+    },
   ],
   steps: [
     {

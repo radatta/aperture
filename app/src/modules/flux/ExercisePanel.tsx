@@ -13,13 +13,13 @@ import { cx } from '../../lib/cx';
 import { romHoldDeg } from './engine/evaluate';
 import type { Sample } from './engine/protocol';
 import { HoldRing } from './HoldRing';
-import { liveReadout, repositionStep, restLine, romShort, type RestInfo } from './readout';
+import { fixed, liveReadout, repositionStep, restLine, romShort, type RestInfo } from './readout';
 
 // Live, per-kind exercise feedback derived from definition + evaluator state — flux-track's panel, with
 // its strings, restyled to Aperture's tokens. Aperture adds a finished state + Again to the two kinds
 // that had none (romReps, holdAtTarget).
 
-const fmt = (n: number) => `${n >= 0 ? '+' : ''}${n.toFixed(0)}°`;
+const fmt = (n: number) => `${fixed(n).startsWith('-') ? '' : '+'}${fixed(n)}°`;
 const start: EvalControl = { type: 'start' };
 
 export function ExercisePanel({

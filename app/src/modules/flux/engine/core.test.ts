@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getExercise } from '@aperture/shared/flux';
 import { FluxCore, recalLimitFor } from './core';
+import { times } from './headPose';
 
 // Column-major yaw rotation, as MediaPipe hands it back.
 function yaw(deg: number): number[] {
@@ -390,5 +391,127 @@ describe('FluxCore', () => {
     const started = core.control({ type: 'start' });
     expect(started?.state.phase).toBe('active');
     expect(core.control({ type: 'stop' })?.state.phase).toBe('ready');
+  });
+});
+
+// The matrix maps head → camera, so a camera's tilt multiplies in front of the head's own rotation.
+describe('FluxCore from a camera that is not level with the face', () => {
+  const LOW = pitch(-30); // 30° below the face, looking up at it: it sees the chin raised (+ is down)
+  const LOW_ROLLED = times(roll(15), pitch(-20));
+  const hold = (m: number[], n: number) => Array.from({ length: n }, () => m);
+
+  function run(core: FluxCore, cam: number[], heads: readonly number[][], t0Ms = 0) {
+    let t = t0Ms;
+    const out = heads.map((head) => core.frame(times(cam, head), (t += 1000 / 30)));
+    return { out, t, events: out.flatMap((r) => r?.events ?? []) };
+  }
+
+  // A core with its neutral set from `cam`, the head square to the room.
+  function neutralFrom(cam: number[]) {
+    const core = new FluxCore();
+    const { t } = run(core, cam, hold(yaw(0), 70));
+    expect(core.calibrated).toBe(true);
+    return { core, t };
+  }
+
+  // One rotation set, five turns a side: half a second out (a real pace, so filter lag counts), 5 s
+  // there, half a second back.
+  function rotationSet(cam: number[], deg: number) {
+    const { core, t: t0 } = neutralFrom(cam);
+    core.selectExercise('cervical-rotation', 'a');
+    const sweep = (from: number, to: number) =>
+      Array.from({ length: 15 }, (_, i) => yaw(from + ((to - from) * (i + 1)) / 15));
+    const heads = Array.from({ length: 10 }, (_, i) => (i % 2 ? -deg : deg)).flatMap((d) => [
+      ...sweep(0, d),
+      ...hold(yaw(d), 150),
+      ...sweep(d, 0),
+      ...hold(yaw(0), 25),
+    ]);
+    const { out, events } = run(core, cam, heads, t0);
+    const done = events.find((e) => e.type === 'setCompleted');
+    return { types: events.map((e) => e.type), done, rom: out.at(-1)?.sample.rom };
+  }
+
+  function expectTrueSet(set: ReturnType<typeof rotationSet>) {
+    if (set.done?.type !== 'setCompleted' || !set.rom) throw new Error('the set never completed');
+    expect(set.done.summary.count).toBe(10);
+    expect(set.done.summary.avgPeakDeg).toBeCloseTo(55, 0);
+    expect(set.types).not.toContain('postureWarning');
+    expect(Math.abs(set.rom.yaw - 110)).toBeLessThan(1);
+    expect(set.rom.roll).toBeLessThan(3);
+    expect(set.rom.pitch).toBeLessThan(3);
+  }
+
+  it('a level camera counts a rotation set: its reps, peak and range, with no off-plane warning', () => {
+    expectTrueSet(rotationSet(yaw(0), 55));
+  });
+
+  it('a rotation set from a camera 30° below counts the same reps, peak and range as a level one, with no off-plane warning', () => {
+    const low = rotationSet(LOW, 55);
+    expectTrueSet(low);
+    expect(low.types).toEqual(rotationSet(yaw(0), 55).types);
+  });
+
+  it('a 42° turn reaches "Hold" from a camera 30° below, where it read 35° and said "Further"', () => {
+    const { core, t } = neutralFrom(LOW);
+    core.selectExercise('cervical-rotation', 'a');
+    const { events } = run(core, LOW, [...hold(yaw(42), 150), ...hold(yaw(0), 40)], t);
+    const types = events.map((e) => e.type);
+    expect(types).toContain('holdEntered');
+    expect(types).toContain('repCompleted');
+    expect(types).not.toContain('stoppedShort');
+  });
+
+  it('a stretch held at its target reads the target from a low, rolled camera (scalene, both sides)', () => {
+    for (const side of ['a', 'b'] as const) {
+      const s = side === 'a' ? 1 : -1;
+      const { core, t } = neutralFrom(LOW_ROLLED);
+      core.selectExercise('scalene-stretch', side);
+      const pose = times(roll(-22 * s), times(yaw(18 * s), pitch(-10)));
+      const { out, events } = run(core, LOW_ROLLED, hold(pose, 60), t);
+      expect(events.map((e) => e.type)).toContain('positionReached');
+      const rel = out.at(-1)?.sample.rel;
+      expect(rel?.roll).toBeCloseTo(-22 * s, 0);
+      expect(rel?.yaw).toBeCloseTo(18 * s, 0);
+      expect(rel?.pitch).toBeCloseTo(-10, 0);
+    }
+  });
+
+  // One finished set, held still at the neutral, seen from `cam`.
+  function finishedSet(cam: number[]) {
+    const { core, t: t0 } = neutralFrom(cam);
+    core.selectExercise('isometric-flexion', 'a');
+    core.control({ type: 'start' });
+    let t = t0;
+    let done = false;
+    for (let i = 0; i < 30 * 240 && !done; i++) {
+      const r = core.frame(times(cam, yaw(0)), (t += 1000 / 30));
+      done = r?.events.some((e) => e.type === 'setCompleted') ?? false;
+    }
+    expect(done).toBe(true);
+    return { core, t };
+  }
+
+  it('the between-sets re-set re-keys the range by the head’s own shift, from a camera 30° below', () => {
+    const { core, t } = finishedSet(LOW);
+    const rest = run(core, LOW, hold(yaw(8), 75), t);
+    expect(rest.out.filter((r) => r?.autoCalibrated)).toHaveLength(1);
+    // Back to the old zero: 8° the other way, and one 8° range, not two.
+    const back = run(core, LOW, hold(yaw(0), 30), rest.t).out.at(-1)?.sample;
+    expect(back?.rel.yaw).toBeCloseTo(-8, 0);
+    expect(back?.rom.yaw).toBeCloseTo(8, 0);
+    expect(back?.rom.roll).toBeLessThan(1);
+  });
+
+  it('the re-set re-keys all three axes: a nod, turn and tilt apart, then back, is each axis once', () => {
+    const { core, t } = finishedSet(LOW);
+    const moved = times(roll(3), times(yaw(-4), pitch(6)));
+    const rest = run(core, LOW, hold(moved, 75), t);
+    expect(rest.out.filter((r) => r?.autoCalibrated)).toHaveLength(1);
+    const rom = run(core, LOW, hold(yaw(0), 30), rest.t).out.at(-1)?.sample.rom;
+    // Doubled if an axis shifted the wrong way; swapped if it took another's.
+    expect(rom?.pitch).toBeCloseTo(6, 0);
+    expect(rom?.yaw).toBeCloseTo(4, 0);
+    expect(rom?.roll).toBeCloseTo(3, 0);
   });
 });
