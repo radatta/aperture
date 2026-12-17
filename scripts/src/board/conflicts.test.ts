@@ -309,7 +309,7 @@ describe('check against git', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000); // about 20 git processes: over the 5 s default on a slow runner
 });
 
 function realGit(dir: string) {

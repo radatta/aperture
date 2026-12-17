@@ -446,6 +446,9 @@ export const SELF_CONTAINED: Record<string, string> = {
   'scripts/src/board/eta-cli.test.ts':
     'temp board, model and repo; spawns board/cli.ts (same area)',
   'scripts/src/board/conflicts.test.ts': 'temp repo',
+  'scripts/src/board/lane-cli.test.ts': 'temp repo and board dir',
+  'scripts/src/board/lane-table.test.ts': 'temp dir',
+  'scripts/src/board/lane-times.test.ts': 'temp dirs',
   'scripts/src/board/main-lock.test.ts': 'temp lock files',
   'scripts/src/board/merge-record.test.ts': 'temp dir',
   'scripts/src/board/ran.test.ts': 'temp dir; spawns board/cli.ts (same area) and bash/zsh',
@@ -514,6 +517,8 @@ export const MODULE_READERS: Record<string, string> = {
   'scripts/src/board/eta-cli.ts': `${RUNTIME}: board dir, git; eta-model.json (the scripts/board/ rule)`,
   'scripts/src/board/eta-fit.ts': `${RUNTIME}: board history; writes eta-model.json (the scripts/board/ rule)`,
   'scripts/src/board/eta-read.ts': `${RUNTIME}: board dir, /proc, git; eta-model.json (the scripts/board/ rule)`,
+  'scripts/src/board/lane-eta.ts': `${RUNTIME}: board dir, usage dir, git`,
+  'scripts/src/board/lane-table.ts': `${RUNTIME}: the board dir`,
   'scripts/src/board/retro-read.ts': `${RUNTIME}: board dir, usage dir, lane notes, gh; writes localNotes/retro; limits.json (the scripts/board/ rule)`,
   'scripts/src/claude-edit/git.ts': `${RUNTIME}: git`,
   'scripts/src/board/main-lock.ts': `${RUNTIME}: a flock file`,

@@ -52,6 +52,7 @@ export interface Deps {
   log: (s: string) => void;
   env: Env;
   syncMain: () => string; // board/sync-main.ts: the main checkout to origin/main, the tower restarted if stale; throws
+  laneTimes: () => string; // `pnpm usage lane-times` from the main checkout: the merged lane's measured time; throws
   lock: <T>(fn: () => T) => T; // board/main-lock.ts: git writes in the main checkout, one session at a time; throws busy
 }
 
@@ -63,6 +64,25 @@ export function syncMainSoft(d: Deps): void {
     d.log(d.syncMain());
   } catch (err) {
     d.log(`warning: sync-main failed (retry: pnpm board sync-main): ${(err as Error).message}`);
+  }
+}
+
+export const LANE_TIMES_TIMEOUT_MS = 120_000;
+export const LANE_TIMES_BUSY = 75; // flock's exit when the lock isn't free in time
+// `end` records the merged lane's time the same soft way: the next run picks up what this one missed.
+export function laneTimesSoft(d: Deps): void {
+  try {
+    d.log(d.laneTimes());
+  } catch (err) {
+    // its stdout says what it did and what waits; the error's own message only names the command
+    const e = err as { stdout?: unknown; status?: unknown; message: string };
+    const said =
+      e.status === LANE_TIMES_BUSY
+        ? 'another one is running, and may not have this lane'
+        : String(e.stdout ?? '').trim();
+    d.log(
+      `warning: lane-times did not finish (retry: pnpm usage lane-times): ${said || e.message}`,
+    );
   }
 }
 

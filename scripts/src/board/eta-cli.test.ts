@@ -1,15 +1,28 @@
 // The eta verbs end to end (eta-cli.ts, through cli.ts's entry block): each spawned on a temp board, an invented
 // model file and a temp repo, so nothing reads the live board or rewrites the shipped model.
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { INVENTED, writeInvented } from './eta-fixture.ts';
 import { loadModel } from './eta-read.ts';
+import { history } from './lane-fixtures.ts';
+import { predict } from './lane-predict.ts';
+import { SID, assistantRow, bash } from '../usage/fixtures.ts';
+import { PREDICTIONS, TIMES, append, readPredictions } from './lane-table.ts';
 
 const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url));
+const USAGE = fileURLToPath(new URL('../usage/cli.ts', import.meta.url));
 // the spawned CLI reads the real clock: no daytime multiplier, so an exact ETA holds at any hour
 const CLOCKLESS = {
   ...INVENTED,
@@ -183,4 +196,148 @@ describe('eta-refit', () => {
     expect(r.model!.classes).toEqual(CLOCKLESS.classes); // no rows: every class kept as it was
     expect(readdirSync(root).filter((f) => f.includes('.tmp'))).toEqual([]);
   });
+});
+
+describe('eta-lane and eta-score', () => {
+  const laneFile = (branch: string, o: object) => {
+    mkdirSync(join(board, 'lanes'), { recursive: true });
+    const f = {
+      v: 1,
+      branch,
+      session: branch,
+      step: null,
+      updatedAt: new Date().toISOString(),
+      ...o,
+    };
+    writeFileSync(join(board, 'lanes', `${branch}.json`), JSON.stringify(f));
+  };
+  const basis = { holds: 0, ui: false, ios: false, infra: false, stacked: false, reached: 'build' };
+
+  it('a lane about to start, from the tables alone; nothing is written', () => {
+    expect(run(['eta-lane', '--files', '12']).out).toMatch(/^no prediction: 0 finished lanes/);
+    append(join(board, TIMES), history(60));
+    const r = run(['eta-lane', '--files', '12', '--holds', '1', '--ios']);
+    expect(r.out).toMatch(/^PR ~.* usually \d+ min, range \d+–\d+ .*held \d+% of \d+ past lanes\n/);
+    expect(r.out).toMatch(/12 files, 1 dev hold, ios recorded, not used by the rule$/);
+    const j = JSON.parse(run(['eta-lane', '--files=12', '--holds=1', '--json']).out);
+    expect(j.prediction.total.point).toBeGreaterThan(0);
+    expect(readPredictions(board)).toEqual([]);
+  });
+
+  // a few CLI starts each: slow when the machine is busy
+  const SPAWNS = 30_000;
+  it(
+    'takes a running lane’s own minutes off, and knows the lane from its branch',
+    { timeout: SPAWNS },
+    () => {
+      execFileSync('git', ['init', '-q', '-b', 'lane-a', repo]);
+      append(join(board, TIMES), history(60));
+      laneFile('lane-a', { phase: 'build', files: 12, basis });
+      const left = () => JSON.parse(run(['eta-lane', '--json']).out).left.work as number;
+      const fresh = left();
+      const dir = join(root, 'projects', '-workspace--claude-worktrees-lane-a');
+      mkdirSync(dir, { recursive: true });
+      const t0 = Date.now() - 60 * 60e3;
+      const calls = Array.from({ length: 5 }, (_, i) =>
+        assistantRow({
+          id: `msg_${i}`,
+          ts: new Date(t0 + i * 5 * 60e3).toISOString(),
+          tools: i ? [] : [bash('pnpm board lane build')],
+        }),
+      );
+      writeFileSync(join(dir, `${SID}.jsonl`), calls.join('\n') + '\n');
+      const env = {
+        ...process.env,
+        APERTURE_USAGE_DIR: join(root, 'usage'),
+        APERTURE_USAGE_PROJECTS: join(root, 'projects'),
+        APERTURE_CGROUP_DIR: join(root, 'cgroup'),
+        APERTURE_BOARD_DIR: board,
+      };
+      execFileSync('node', [USAGE, 'scan'], { env, cwd: repo });
+      expect(left()).toBeLessThan(fresh);
+      const text = run(['eta-lane']).out;
+      expect(text).toMatch(/^lane-a · build: PR ~/);
+      // its last call was 40 min ago, where the cache ends: the time since is not called waiting
+      expect(text).toMatch(/so far: working 20 min; waiting 0 .* nobody working 0$/m);
+      expect(text).toMatch(/the usage cache ends at/);
+      expect(text).toMatch(/^no list of merged PRs, so the time so far may include/m);
+      const json = () => JSON.parse(run(['eta-lane', '--json']).out);
+      expect(json()).toMatchObject({ prsFetchedAt: null, earlier: false });
+      const fetchedAt = t0;
+      const prs = { fetchedAt, since: '2026-11-04', prs: [], limited: null };
+      writeFileSync(join(root, 'usage', 'cache', 'prs.json'), JSON.stringify(prs));
+      expect(json()).toMatchObject({ prsFetchedAt: fetchedAt, earlier: false });
+      const ended = { v: 1, lane: 'lane-a', ts: new Date(t0 + 60e3).toISOString(), from: 'pr' };
+      writeFileSync(
+        join(root, 'usage', 'phase-log.jsonl'),
+        JSON.stringify({ ...ended, to: 'merged' }) + '\n',
+      );
+      expect(json()).toMatchObject({ earlier: true });
+    },
+  );
+
+  it('a running lane by name; refuses what it cannot answer', { timeout: SPAWNS }, () => {
+    append(join(board, TIMES), history(60));
+    laneFile('lane-a', { phase: 'build', files: 12, basis });
+    laneFile('lane-b', { phase: 'merged', files: 12, basis });
+    laneFile('lane-c', { phase: 'build', files: null, basis });
+    expect(run(['eta-lane', 'lane-a']).out).toMatch(/^lane-a · build: PR ~/);
+    expect(JSON.parse(run(['eta-lane', 'lane-a', '--json']).out)).toMatchObject({
+      reached: 'build',
+    });
+    expect(run(['eta-lane', 'lane-b']).out).toBe('lane-b is merged: its PR has opened');
+    laneFile('lane-b', { phase: 'parked', files: 12, basis: { ...basis, reached: 'merged' } });
+    expect(run(['eta-lane', 'lane-b']).out).toBe('lane-b is parked: its PR has opened');
+    expect(JSON.parse(run(['eta-lane', 'lane-b', '--json']).out).reached).toBe('merged');
+    laneFile('lane-d', { phase: 'dev', files: 12, basis, pr: 41 });
+    expect(run(['eta-lane', 'lane-d']).out).toBe(
+      'lane-d · dev: PR 41 has opened, so there is no PR time left to predict',
+    );
+    expect(run(['eta-lane', 'lane-c']).err).toMatch(
+      /has no file count: pnpm board lane build --files/,
+    );
+    expect(run(['eta-lane', 'nope']).err).toMatch(/no lane file for nope/);
+    expect(run(['eta-lane', 'lane-a', '--files', '3']).err).toMatch(
+      /a branch or --files, not both/,
+    );
+    expect(run(['eta-lane', 'lane-a', '--holds', '1']).err).toMatch(/--holds goes with --files/);
+    expect(run(['eta-lane', '--files', 'x']).err).toMatch(/--files wants a number/);
+  });
+
+  it(
+    'eta-score: the score, the backtest, and --check exiting 1 on a gap',
+    { timeout: SPAWNS },
+    () => {
+      append(join(board, TIMES), history(60));
+      expect(run(['eta-score']).out).toMatch(/none scored yet$/);
+      expect(run(['eta-score', '--backtest']).out).toMatch(/one number for every lane/);
+      expect(run(['eta-score', '--check'])).toMatchObject({ code: 0, out: 'lane times: no gaps' });
+      laneFile('lane-a', { phase: 'review', files: 12, basis });
+      expect(run(['eta-score', '--check'])).toMatchObject({
+        code: 1,
+        out: expect.stringMatching(/^gap: lane-a: no PR time predicted \(phase review\)/),
+      });
+      expect(existsSync(join(board, PREDICTIONS))).toBe(false);
+      expect(existsSync(join(root, 'usage'))).toBe(false); // no scan
+      laneFile('lane-a', { phase: 'lunch' });
+      expect(run(['eta-score', '--check'])).toMatchObject({
+        code: 1,
+        out: expect.stringMatching(/^gap: lanes\/lane-a\.json: unreadable/),
+      });
+      // predicted, its file gone, and no phase log to say when
+      rmSync(join(board, 'lanes'), { recursive: true });
+      const p = predict(history(60), { files: 12, dev: false })!;
+      const inputs = { files: 12, holds: 0, ui: false, ios: false, infra: false, stacked: false };
+      append(join(board, PREDICTIONS), [
+        { lane: 'lane-a', at: Date.now() - 60e3, phase: 'plan', ...inputs, ...p },
+      ]);
+      mkdirSync(join(root, 'usage', 'cache'), { recursive: true });
+      const prs = { fetchedAt: Date.now(), since: '2026-11-04', prs: [], limited: null };
+      writeFileSync(join(root, 'usage', 'cache', 'prs.json'), JSON.stringify(prs));
+      expect(run(['eta-score', '--check'])).toMatchObject({
+        code: 1,
+        out: expect.stringMatching(/^gap: lane-a: no lane file, and the phase log doesn't say/),
+      });
+    },
+  );
 });

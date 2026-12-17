@@ -50,6 +50,18 @@
       "lo": "2026-11-08T06:25:00Z",
       "hi": "2026-11-08T07:05:00Z"
     },
-    "source": "guess"
+    "source": "guess",
+    "left": {
+      "work": 40,
+      "wait": 5
+    }
+  },
+  "basis": {
+    "holds": 1,
+    "ui": true,
+    "ios": false,
+    "infra": false,
+    "stacked": false,
+    "reached": "review"
   }
 }

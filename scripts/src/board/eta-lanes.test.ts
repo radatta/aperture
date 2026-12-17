@@ -3,6 +3,8 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { history } from './lane-fixtures.ts';
+import { PREDICTIONS, TIMES, append } from './lane-table.ts';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { LaneFile } from './tower/lanes.ts';
 import type { Entry } from '../usage/ledger.ts';
@@ -101,6 +103,17 @@ describe('laneLine', () => {
   });
 });
 
+it('shows the working and waiting minutes left beside a predicted PR time, never beside a late one', () => {
+  const eta = { ...lane().eta!, left: { work: 40, wait: 5 } };
+  const h = { at: null, full: false };
+  expect(laneLine(lane({ eta }), est, h, NOW)).toContain(
+    'PR ~23:00–01:00 · ~40 min working + 5 waiting left · ',
+  );
+  expect(laneRow(lane({ eta }), est, h, NOW).left).toEqual({ work: 40, wait: 5 });
+  const late = { ...eta, pr: { lo: NOW - 2 * H, hi: NOW - H } };
+  expect(laneLine(lane({ eta: late }), est, h, NOW)).not.toMatch(/waiting left/);
+});
+
 describe('lanesView', () => {
   it('lists the unfinished lanes by name under the burn header, and writes nothing', () => {
     const board = mkdtempSync(join(tmpdir(), 'eta-lanes-'));
@@ -121,16 +134,41 @@ describe('lanesView', () => {
     file('alpha', 'build');
     file('done', 'merged');
     const v = lanesView(board, { m: null, entries: [] }, NOW).split('\n');
+    expect(v.at(-2)).toMatch(/^PR times: no prediction: 0 finished lanes measured, 20 needed/);
     expect(v[0]).toBe('BURN unknown (no meter readings)');
     expect(v[1]).toMatch(/no meter readings: nothing flagged/);
     expect(v.filter((l) => l.startsWith('  ')).map((l) => l.trim().split(' ')[0])).toEqual([
       'alpha',
       'zeta',
     ]);
+    append(join(board, TIMES), history(40));
+    expect(lanesView(board, { m: null, entries: [] }, NOW)).toMatch(
+      /^PR times: predicted from 40 finished lanes; none scored yet$/m,
+    );
+    expect(lanesJson(board, { m: null, entries: [] }, NOW).score).toMatchObject({ lanes: 0 });
     expect(lanesJson(board, { m: null, entries: [] }, NOW).lanes.map((l) => l.branch)).toEqual([
       'alpha',
       'zeta',
     ]);
+  });
+
+  it('an unreadable table costs the score, never the lanes', () => {
+    const none = { m: null, entries: [] };
+    for (const table of [TIMES, PREDICTIONS]) {
+      const board = mkdtempSync(join(tmpdir(), 'eta-lanes-'));
+      mkdirSync(join(board, 'lanes'));
+      mkdirSync(join(board, table)); // a folder where the table goes: reading it throws
+      const f = { v: 1, branch: 'alpha', phase: 'build', updatedAt: new Date(NOW).toISOString() };
+      writeFileSync(join(board, 'lanes', 'alpha.json'), JSON.stringify(f));
+      const v = lanesView(board, none, NOW);
+      expect(v).toMatch(/^ {2}alpha /m);
+      expect(v).toMatch(/^PR times: score not read \(.*EISDIR/m);
+      expect(lanesJson(board, none, NOW)).toMatchObject({
+        lanes: [{ branch: 'alpha' }],
+        score: null,
+        scoreProblem: expect.stringMatching(/EISDIR/),
+      });
+    }
   });
 
   it("puts the usage CLI's own header first, a lane's ledger estimate on its row, a torn lane file as a problem", () => {

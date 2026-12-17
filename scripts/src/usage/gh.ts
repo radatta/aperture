@@ -13,16 +13,17 @@ export interface PR {
   title: string;
   branch: string;
   mergedAt: number; // epoch ms
+  createdAt?: number; // when it was opened; a row cached before 2026-12-16 has none until backfillCreated
   changedFiles: number;
   additions: number;
   deletions: number;
   files: string[];
 }
 
-export type GhText = (args: string[]) => Promise<string>;
-export const ghText: GhText = (args) =>
+export type GhText = (args: string[], timeoutMs?: number) => Promise<string>;
+export const ghText: GhText = (args, timeoutMs = 90_000) =>
   new Promise((resolve, reject) =>
-    execFile('gh', args, { timeout: 90_000, maxBuffer: 64 << 20 }, (err, out, errOut) =>
+    execFile('gh', args, { timeout: timeoutMs, maxBuffer: 64 << 20 }, (err, out, errOut) =>
       err
         ? reject(new Error(String(errOut).trim().split('\n')[0] || err.message.split('\n')[0]))
         : resolve(out),
@@ -49,7 +50,7 @@ export const prArgs = (since: string, from = searchFrom(since)) => [
   '--limit',
   String(PR_LIMIT),
   '--json',
-  'number,title,headRefName,mergedAt,changedFiles,additions,deletions,files',
+  'number,title,headRefName,createdAt,mergedAt,changedFiles,additions,deletions,files',
 ];
 
 export function parsePRs(text: string): PR[] {
@@ -64,12 +65,14 @@ export function parsePRs(text: string): PR[] {
     )
       return [];
     const n = (x: unknown) => (typeof x === 'number' ? x : 0);
+    const createdAt = Date.parse(String(r.createdAt));
     return [
       {
         number: r.number as number,
         title: typeof r.title === 'string' ? r.title : '',
         branch: r.headRefName,
         mergedAt,
+        ...(Number.isFinite(createdAt) ? { createdAt } : {}),
         changedFiles: n(r.changedFiles),
         additions: n(r.additions),
         deletions: n(r.deletions),
@@ -97,7 +100,8 @@ const DAY_MS = 86_400_000;
 
 export async function mergedPRs(
   cache: string,
-  o: { since: string; refresh?: boolean; now: number; gh?: GhText },
+  // incrementalMs: the time limit when the fetch only adds to the cached list; a full one keeps the default
+  o: { since: string; refresh?: boolean; now: number; gh?: GhText; incrementalMs?: number },
 ): Promise<{ prs: PR[]; note: string | null; stale: Stale | null; fetchedAt: number }> {
   const path = join(cache, 'prs.json');
   // an unreadable file is no cache: the full fetch below rewrites it
@@ -128,7 +132,8 @@ export async function mergedPRs(
   const args = prArgs(keep, from);
   try {
     // one retry: a big query with files now and then fails upstream and works the second time
-    const got = parsePRs(await gh(args).catch(() => gh(args)));
+    const ask = () => gh(args, base ? o.incrementalMs : undefined);
+    const got = parsePRs(await ask().catch(ask));
     const byNumber = new Map((base ?? []).map((p) => [p.number, p]));
     for (const p of got) byNumber.set(p.number, p);
     const prs = [...byNumber.values()].sort((a, b) => a.mergedAt - b.mergedAt);
@@ -179,4 +184,32 @@ export function cachedPRs(
   } catch {
     return null;
   }
+}
+
+// Opening times for cached PRs that have none (cached before gh.ts asked, or by a checkout that doesn't): one light
+// query, merged by number. Returns the PRs, or throws with the cache as it was.
+export async function backfillCreated(cache: string, gh: GhText = ghText): Promise<PR[]> {
+  const path = join(cache, 'prs.json');
+  const c = cachedPRs(cache);
+  if (!c) return [];
+  const bare = c.prs.filter((p) => p.createdAt === undefined);
+  if (!bare.length) return c.prs;
+  const oldest = Math.min(...bare.map((p) => p.mergedAt));
+  const from = new Date(oldest - DAY_MS).toISOString().slice(0, 10);
+  const args = prArgs(from, from);
+  args[args.length - 1] = 'number,createdAt';
+  const raw = JSON.parse(await gh(args).catch(() => gh(args)));
+  if (!Array.isArray(raw)) throw new Error('gh pr list: not an array');
+  const at = new Map<number, number>();
+  for (const r of raw as { number?: unknown; createdAt?: unknown }[]) {
+    const t = Date.parse(String(r?.createdAt));
+    if (typeof r?.number === 'number' && Number.isFinite(t)) at.set(r.number, t);
+  }
+  const now = cachedPRs(cache) ?? c; // another run may have refreshed it since
+  const prs = now.prs.map((p) => {
+    const createdAt = p.createdAt ?? at.get(p.number);
+    return createdAt === undefined ? p : { ...p, createdAt };
+  });
+  writeAtomic(path, JSON.stringify({ ...now, prs }));
+  return prs;
 }

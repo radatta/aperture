@@ -338,6 +338,53 @@ describe('lane end: the nominal run', () => {
     expect(t.out().trimEnd().endsWith('tower: restart not needed (serving aaaaaaa)')).toBe(true);
   });
 
+  it("measures the lane's time before its window closes; a failure only warns", () => {
+    for (const failure of [null, 'timed out after 60 s']) {
+      const w = world();
+      lane(w);
+      const t = deps(w, script());
+      t.times.fail = failure;
+      expect(end(t.d, args())).toBe(0);
+      expect(t.times.calls).toBe(1);
+      expect(t.times.ran).toContain(`git worktree remove .claude/worktrees/${B}`);
+      expect(t.times.ran.join()).not.toMatch(/kill-window|run-shell/);
+      expect(effects(t.calls)).toContain('tmux kill-window -t @9');
+      expect(t.out()).toMatch(
+        failure
+          ? /warning: lane-times did not finish \(retry: pnpm usage lane-times\): timed out/
+          : /lane-times: 1 new/,
+      );
+    }
+  });
+
+  it('a measuring that failed part way says what it printed; a busy one says so', () => {
+    const said = (o: object) => {
+      const w = world();
+      lane(w);
+      const t = deps(w, script());
+      const d = {
+        ...t.d,
+        laneTimes: () => {
+          throw Object.assign(new Error('Command failed: flock'), o);
+        },
+      };
+      expect(end(d, args())).toBe(0);
+      return t.out();
+    };
+    expect(said({ status: 1, stdout: "lane-times: 1 new\n  GitHub didn't answer\n" })).toMatch(
+      /did not finish .*: lane-times: 1 new\n {2}GitHub didn't answer/,
+    );
+    expect(said({ status: 75, stdout: '' })).toMatch(/did not finish .*: another one is running/);
+  });
+
+  it('an abandoned lane has no PR to measure', () => {
+    const w = world();
+    lane(w);
+    const t = deps(w, script());
+    expect(end(t.d, args({ abandon: 'dropped' }))).toBe(0);
+    expect(t.times.calls).toBe(0);
+  });
+
   it('a sync-main failure only warns: exit 0, the lane still ended', () => {
     const w = world();
     lane(w);

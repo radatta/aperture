@@ -15,7 +15,7 @@ import {
   type Board,
   type MainSync,
 } from './stale.ts';
-import { STEP_PHASES, type LaneFile, type LaneProblem, type Needs, type Range } from './lanes.ts';
+import { STEP_PHASES, type LaneEta, type LaneFile, type LaneProblem, type Needs } from './lanes.ts';
 import { conflictsOf, type LaneConflicts, type Lock, type TowerState } from './model.ts';
 import { CTX_STALE_MS, ctxOf, ctxView, type CtxFile, type CtxView } from './ctx.ts';
 import { mergedFromLog, mergedNumbers, REUSE_MS, type MainMerge } from './mergelog.ts';
@@ -61,7 +61,7 @@ export type LaneRow = {
   phase: string | null; // where on the track plan › build › gate › review › local › dev › pr › merged it is
   // the lane file's step plan (TOWER.md → Lane files): each step's estimate and time spent so far, live
   steps: LaneStep[] | null;
-  eta: { next: Range | null; pr: Range | null; source: string; late: boolean } | null;
+  eta: (LaneEta & { late: boolean }) | null;
   ctx: number | null; // its session's context use, % (ctx.ts; amber ≥ 40, red ≥ 50), while ctx.json is fresh
   conflicts: LaneConflicts | null; // what git can't merge it with (overlap.json; TOWER.md → Conflicts): amber only
 };

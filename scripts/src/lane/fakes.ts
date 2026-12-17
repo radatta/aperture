@@ -84,6 +84,7 @@ export function deps(w: World, answers: [string, Answer][], over: Partial<Deps['
     ran: [] as string[],
     logged: [] as string[],
   };
+  const times = { calls: 0, fail: null as string | null, ran: [] as string[] };
   const d: Deps = {
     run,
     fs: realFs,
@@ -110,6 +111,12 @@ export function deps(w: World, answers: [string, Answer][], over: Partial<Deps['
       if (sync.fail !== null) throw new Error(sync.fail);
       return 'main checkout: already at aaaaaaa\ntower: restart not needed (serving aaaaaaa)';
     },
+    laneTimes: () => {
+      times.calls++;
+      times.ran = calls.map((c) => c.line);
+      if (times.fail !== null) throw new Error(times.fail);
+      return 'lane-times: 1 new';
+    },
     lock: <T>(fn: () => T): T => {
       if (lock.depth) return fn();
       if (lock.busy) throw new MainBusy('main checkout busy: held for 120 s');
@@ -125,7 +132,7 @@ export function deps(w: World, answers: [string, Answer][], over: Partial<Deps['
   };
   // a calm, fresh pace file unless the test wrote its own: every start passes the pace gate by default
   if (!realFs.exists(paceFile(d.env))) writeFileSync(paceFile(d.env), pace(clock.now()));
-  return { d, calls, logs, clock, sync, lock, out: () => logs.join('\n') };
+  return { d, calls, logs, clock, sync, times, lock, out: () => logs.join('\n') };
 }
 
 // A /proc/<pid>/stat whose start tick is field 22 (the 20th after the `)`).

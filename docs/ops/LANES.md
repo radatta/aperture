@@ -210,15 +210,18 @@ Then:
    to this lane's archive, never an older same-name lane's.
 2. Writes `mac-cleanup.txt` (the Mac line) and `lane-end.txt` (PR, merge sha, or the abandon reason) into the archive.
 3. Runs `git worktree remove` (never forced; a refusal stops here, and a rerun resumes).
-4. Closes the window **by its recorded id only**, before the record that names it goes. That happens only when the
+4. Records the lane's measured time (`pnpm usage lane-times`, one at a time, 2 min at most, a wait of up to 30 s for
+   another included; `docs/ops/BOARD-ETA.md` → _Lane time_), so give `end` a 600 s timeout or run it in the background.
+   A failure only warns: the next run picks the lane up. Skipped for an abandoned lane.
+5. Closes the window **by its recorded id only**, before the record that names it goes. That happens only when the
    tmux server's pid and start time match the record and the window still carries the lane's name. Otherwise it
    closes nothing and says why; a failed close is reported, never a failed end. A window is never looked up by name.
    It closes at once only when the command provably runs in another window; in the lane's own window, or when it
    can't tell (no `TMUX_PANE`), the close is delayed 90 s (`tmux run-shell -d 90`), so the kill can't cut the run off
    and the session can still send `[merged]`.
-5. Clears the board lane and the lifecycle record.
-6. **Prints the maintainer's Mac line, never runs it** (below).
-7. Runs sync-main in-process (`docs/ops/TOWER.md` → _Run it_): `/workspace` to `origin/main`, and the tower restarted
+6. Clears the board lane and the lifecycle record.
+7. **Prints the maintainer's Mac line, never runs it** (below).
+8. Runs sync-main in-process (`docs/ops/TOWER.md` → _Run it_): `/workspace` to `origin/main`, and the tower restarted
    when its code changed. A failure only warns. It runs last, so the delayed close in the lane's own window can cut
    only this short; a cut mid-restart can leave the tower stopped (`board.sh tower start`).
 

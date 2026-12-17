@@ -11,6 +11,7 @@ import {
   EXIT,
   archivePath,
   hubName,
+  laneTimesSoft,
   lifecyclePath,
   lifecycleText,
   nameProblem,
@@ -303,7 +304,10 @@ export function end(d: Deps, a: EndArgs): number {
     }
   } else if (!dest) d.log('no worktree and no archive recorded for this lane: nothing archived');
 
-  // 4. The window, by its recorded id only, before the record that names it goes.
+  // 4. The lane's measured time, before the window goes: in the lane's own, a later step can be cut off.
+  if (a.abandon === null) laneTimesSoft(d);
+
+  // 5. The window, by its recorded id only, before the record that names it goes.
   let closed: string;
   if ('why' in win) closed = `window not closed (${win.why}): close it yourself`;
   else {
@@ -335,7 +339,7 @@ export function end(d: Deps, a: EndArgs): number {
     }
   }
 
-  // 5. Board lane and the lifecycle record.
+  // 6. Board lane and the lifecycle record.
   try {
     d.lanes.clear(b);
   } catch (err) {
@@ -343,7 +347,7 @@ export function end(d: Deps, a: EndArgs): number {
   }
   d.fs.rm(lc);
 
-  // 6. The maintainer's line: printed, never run. Relay it by SendMessage or point at mac-cleanup.txt.
+  // 7. The maintainer's line: printed, never run. Relay it by SendMessage or point at mac-cleanup.txt.
   d.log(`lane ${b}: ended (${why})`);
   if (!line) d.log(`nothing for the Mac: ${NOTHING}`);
   else
@@ -360,7 +364,7 @@ export function end(d: Deps, a: EndArgs): number {
   if (adm.kind === 'unknown')
     d.log('  (dev admission unknown: the line removes it by name if there is one)');
   d.log(closed);
-  // 7. Main to origin/main (the merge just landed) and the tower restarted if stale. Last: in the lane's own window
+  // 8. Main to origin/main (the merge just landed) and the tower restarted if stale. Last: in the lane's own window
   // the delayed kill can only cut this off, never the record removal or the line.
   syncMainSoft(d);
   return EXIT.ok;

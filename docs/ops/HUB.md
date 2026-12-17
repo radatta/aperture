@@ -78,7 +78,7 @@ A feature session sends one short `SendMessage` to the hub at each of these.
 Each checkpoint, and each phase change between them, is also `pnpm board lane <phase> …` from the worktree
 (`docs/ops/TOWER.md` → _Lane files_): the web tower reads those files, never the messages. An `[ask-maintainer]`
 or `[blocked]` is also `--needs` with the command or link, so the tower's NEEDS YOU shows it. The lane file also carries the
-lane's step plan and ETA ranges (`--plan`, `--files`, `--eta-next`, `--eta-pr`), updated at every phase change, so
+lane's inputs, step plan and ETA ranges (`--files`, `--holds`, `--plan`, `--eta-next`, `--eta-pr`), updated at every phase change, so
 status needs no extra message (`docs/ops/FEATURE-WORKFLOW.md` → _Lane status and checkpoints_).
 
 A lane whose change touches `.github/` leads its `[kickoff]` with that, before the what:
@@ -319,6 +319,10 @@ acting lane's pane: actions on live state, with no whole diff to show, no undo a
   `pnpm usage score --lane <branch> --void "<why>"`. At `[merged]`, `pnpm usage score --lane <branch>` gives the
   actual beside the estimate: provisional until the merge's 6 h window has passed, then final. The numbers stay in
   the hub's own notes and messages, never in a PR or tracked text (`docs/ops/PUBLIC-CONTENT.md`).
+- **Lane times** (`docs/ops/BOARD-ETA.md` → _Lane time_). Any time the hub quotes for a lane comes from
+  `pnpm board eta-lane` — `--files <n> --holds <n>` before it starts, `<branch>` while it runs — as the usual minutes
+  and the range, with parked time said apart. Never add phase ranges up: the sum runs
+  hours past what lanes take. `pnpm board eta-score --check` (exit 1 on a gap) goes beside the estimate check above.
 - **Lens gaps.** The hub alone writes `/workspace/localNotes/review-gaps.md` from the `lens-gap:` lines lanes send
   in `[pr-open]`; a second gap of the same lens and kind becomes a `followups[]` entry to widen that lens — an
   `.claude/agents/` edit, so the lane that takes it sends a patch the hub applies on the user's go (_Approval_ →
