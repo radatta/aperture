@@ -236,8 +236,10 @@ paused and resumed on reconnect (`resumePausedMutations`), and lost if the app c
 browser notices, or at an offline launch, fails and takes its error path. Direct `api.*` writes (Pomodoro) aren't
 held. **The settings, category, Google connect, hours and intent writes run `'always'`**: offline they fail at once and
 the page says so, because a held write looks saved. **Writes to one row take turns** (`data/inOrder.ts`): the server puts
-the whole row back, so two at once could undo each other. Settings is one such row, a day (hours, intent, reflection)
-another. A settings save that changes a list takes a function of the row, worked out when its turn comes, so two quick
+the whole row back, so two at once could undo each other. Settings is one such row (Disconnect in Calendar writes it
+too), a day (hours, intent, reflection) another. The fresh read before a resend takes a turn as well, as a request of
+its own: a query's read can be cancelled by a write and then answers with the old row. A turn never waits for another
+on its row. A settings save that changes a list takes a function of the row, worked out when its turn comes, so two quick
 ticks both stay.
 
 **Fields that save on blur go through `lib/useFieldSave`.** Not yet on it: a log entry's row, Places and the Fuel day
@@ -246,9 +248,9 @@ field shows the stored value, follows a newer one and writes nothing: saving wha
 value back over a newer one. Typed, the text stays until it is stored. A save that fails shows "Not saved" with Try
 again (`components/SaveError`, and the section's `SectionFlag` in Settings); so does a value that doesn't parse, with
 its reason and no Try again. Back online it goes by itself, after a fresh read and only over the value it was typed
-over; a day's text is never sent to the next day by itself. Leaving the page doesn't drop it: it is kept under the
-field's `id` (one of a kind in the app) until it is stored, and coming back shows it. Only a save that was tried is
-sent again from there; text left mid-typing or that doesn't parse waits for you. Closing the app does drop it, and
-nothing says "Not saved" while you are on another page. Mount the field only once its stored value has loaded: a blank
+over; a day's text is never sent to the next day by itself. Leaving the page doesn't drop a save that was tried: it is
+kept under the field's `id` (one of a kind in the app) until it is stored, still goes back online, and coming back
+shows it. Text that was never sent (left mid-typing, or it doesn't parse) goes with the page. Closing the app drops
+both, and nothing says "Not saved" while you are on another page. Mount the field only once its stored value has loaded: a blank
 stand-in reads as a change made elsewhere. A test that nothing was sent waits first (`realWait`): a mutation starts a
 tick after the blur.

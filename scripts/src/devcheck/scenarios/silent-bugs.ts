@@ -126,6 +126,7 @@ const backlogButton = (ctx: Ctx, t: DevTask) =>
   nightRow(ctx, t).getByRole('button', { name: 'Backlog', exact: true });
 
 const HOOK = 'app/src/lib/useFieldSave.test.tsx';
+const FLUX = 'app/src/pages/Flux/ExerciseView.test.tsx';
 const SETTINGS_HOOK = 'app/src/data/hooks/useSettings.test.tsx';
 const SETTINGS = 'app/src/pages/Settings/Settings.test.tsx';
 const PROVIDER = 'app/src/modules/pomodoro/PomodoroProvider.test.tsx';
@@ -332,6 +333,56 @@ export const silentBugs: Scenario = {
       entry: 'ui',
       kind: 'edge',
       what: 'Offline, a typed Break; another device changes it → back online nothing is saved, the text stays and it says why',
+    },
+    {
+      id: 'reconnect-race',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'Another save landing while a reconnect reads the row fresh never lets old text over a newer value',
+      offDev: {
+        file: SETTINGS,
+        test: 'back online, a save landing during the fresh read can’t send kept text over a newer value',
+        why: 'needs two responses in a set order',
+      },
+    },
+    {
+      id: 'rename-race',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'The same for a category’s name, with another category’s save landing',
+      offDev: {
+        file: SETTINGS,
+        test: 'a category change landing during the rename’s fresh read doesn’t send the old name over a newer one',
+        why: 'needs two responses in a set order',
+      },
+    },
+    {
+      id: 'disconnect-turn',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'A calendar ticked right after Disconnect doesn’t bring the removed account’s calendars back',
+      offDev: {
+        file: SETTINGS_HOOK,
+        test: 'Disconnect waits its turn, and a calendar ticked meanwhile doesn’t bring the removed account’s calendars back',
+        why: 'dev’s test user has no Google account',
+      },
+    },
+    {
+      id: 'flux-sets-both',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'Two exercises’ changed set counts saved back to back are both kept',
+      offDev: {
+        file: FLUX,
+        test: 'two exercises’ counts saved back to back are both kept',
+        why: 'needs two responses in a set order',
+      },
+    },
+    {
+      id: 'half-number-left',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'Half a number left in Hours, then another page and back → the stored hours show, and a click in and out keeps them',
     },
     {
       id: 'reconnect-next-day',
@@ -673,7 +724,7 @@ export const silentBugs: Scenario = {
     {
       id: 'day',
       entry: 'ui',
-      proves: ['capacity-untouched', 'capacity-typed', 'intent-fails'],
+      proves: ['capacity-untouched', 'capacity-typed', 'half-number-left', 'intent-fails'],
       title: 'Hours set by the API stay; typed, then emptied; a Day intent that fails, then saves',
       async run(ctx) {
         const date = await today(ctx);
@@ -691,6 +742,21 @@ export const silentBugs: Scenario = {
           await box.fill('3.5');
           await box.press('Enter');
           await until('3.5 hours on the server', async () => (await hours()) === 3.5);
+
+          // "-" reads as '' from a number box, as an emptied one does. Back: the field goes with no blur.
+          await expectCalls(ctx, 'setDayCapacity', 0, async () => {
+            await ctx.page.getByRole('link', { name: 'Home', exact: true }).first().click();
+            await ctx.page.getByRole('link', { name: 'Tasks', exact: true }).first().click();
+            await shows(box, '3.5', 'Hours');
+            await box.click();
+            await box.press('-');
+            await ctx.page.goBack();
+            await box.waitFor({ state: 'hidden', timeout: 15_000 });
+            await ctx.page.getByRole('link', { name: 'Tasks', exact: true }).first().click();
+            await shows(box, '3.5', 'Hours');
+            await inAndOut(box);
+          });
+          if ((await hours()) !== 3.5) throw new Error('half a number cleared the hours');
           await box.fill('');
           await box.press('Tab');
           await until('the hours to clear', async () => (await hours()) === null);
