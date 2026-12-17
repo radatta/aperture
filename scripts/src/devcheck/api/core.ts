@@ -321,6 +321,11 @@ export interface DevAttachment {
 export interface DevSettings extends Required<DevReminderSettings> {
   dayStartHour: number;
   pomodoroWorkMin: number;
+  // silent-bugs changes these behind an open Settings page, and puts each back in its step's `finally`.
+  pomodoroBreakMin: number;
+  theme: 'auto' | 'light' | 'dark';
+  financeBudgetCents: number;
+  financePaymentDay: number;
   fluxSets: Record<string, number>;
   leetcodeRollId?: string | null; // the lc-sittings scenario links its own roll, and unlinks it after
   // The coach's AI pick (absent = on). Every run turns it off after the sweep (pipeline.ts) so no other scenario's

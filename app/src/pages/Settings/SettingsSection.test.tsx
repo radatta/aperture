@@ -6,6 +6,7 @@ import { createStubClient } from '../../data/stubClient';
 import { Text } from '../../components/Text';
 import { renderApp, renderWithProviders } from '../../test/utils';
 import { expectSectionFlagsMatch } from '../../test/settingsSections';
+import { realWait } from '../../test/realWait';
 import { SectionFlag, SETTINGS_SECTIONS, sectionOpenKey, SettingsSection } from './SettingsSection';
 import type { SettingsSectionId } from './SettingsSection';
 
@@ -155,6 +156,7 @@ describe('Settings sections: a collapse never loses work', () => {
     act(() => field.focus());
     fireEvent.click(header('preferences')!);
     expect(document.activeElement).toBe(header('preferences'));
+    await realWait(50); // a save starts a tick after its blur
     expect(update).not.toHaveBeenCalled();
   });
 
