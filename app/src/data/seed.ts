@@ -57,6 +57,15 @@ export function seedStore(store: Store, nowMs: number, ulid: () => string): void
     deletedAt: null,
   });
 
+  // When a row of past activity happened: about `hoursBack` hours before now, `daysBack` logical days ago. The sample
+  // reads the same whatever hour the app is opened: today's row never falls before the day's start (opened at 5am, "3
+  // hours ago" is yesterday), and a past day's sits in its afternoon or later, so its own start is that day too.
+  const dayStartMs = localEpochFromDayTime(dayKey(nowMs, START_HOUR), `0${START_HOUR}:00`);
+  const past = (daysBack: number, hoursBack: number): number =>
+    daysBack === 0
+      ? Math.max(nowMs - hoursBack * HOUR, dayStartMs)
+      : Math.max(nowMs, dayStartMs + 12 * HOUR) - daysBack * DAY - hoursBack * HOUR;
+
   // Categories — the starting set (deep work · admin · learning · health · people), each with its life
   // area (areas.ts) so the Backlog has an Aperture group to fold away.
   const catDefs: { label: string; isWork: boolean; area: Area }[] = [
@@ -136,7 +145,7 @@ export function seedStore(store: Store, nowMs: number, ulid: () => string): void
   ];
 
   for (let d = 13; d >= 0; d--) {
-    const t = nowMs - d * DAY - 3 * HOUR; // roughly the same time of day, d days ago
+    const t = past(d, 3);
     const day = dayKey(t, START_HOUR);
 
     store.logEntries.push({ ...mk(t), day, text: snippets[d % snippets.length]! });
@@ -211,7 +220,7 @@ export function seedStore(store: Store, nowMs: number, ulid: () => string): void
   // Parent + parts (parts.ts). Yesterday's lit review ran long, so it was split: the parent holds the
   // deliverable and the whole job's baseline (the lock frozen when Part 1 started), Part 1 is done, Part 2
   // waits in the backlog.
-  const litDone = nowMs - DAY - 2 * HOUR;
+  const litDone = past(1, 2);
   const litCat = byLabel(workCats[0]!);
   const partBase = {
     categoryId: litCat.id,
@@ -514,7 +523,7 @@ export function seedStore(store: Store, nowMs: number, ulid: () => string): void
   store.habits.push(read, workout, call);
 
   const check = (habit: Habit, d: number) => {
-    const t = nowMs - d * DAY - 3 * HOUR;
+    const t = past(d, 3);
     store.habitChecks.push({ ...mk(t), habitId: habit.id, date: dayKey(t, START_HOUR) });
   };
   [1, 3, 5, 8, 10, 12].forEach((d) => check(read, d));
@@ -566,7 +575,7 @@ export function seedStore(store: Store, nowMs: number, ulid: () => string): void
 
   // One done rep = one filled cell. `seq` offsets a second rep on the same day so a cell can read "2".
   const rep = (roll: Roll, dAgo: number, seq = 0): Task => {
-    const completedAt = nowMs - dAgo * DAY - (2 + seq) * HOUR;
+    const completedAt = past(dAgo, 2 + seq);
     const est = roll.estimateMin ?? 30;
     const actual = Math.round(est * factors[dAgo % factors.length]!);
     const startedAt = completedAt - actual * 60_000;
@@ -869,7 +878,7 @@ export function seedStore(store: Store, nowMs: number, ulid: () => string): void
     minute: number,
     set: Omit<FluxSet, keyof BaseEntity | 'day' | 'completedAt'>,
   ) => {
-    const t = nowMs - dAgo * DAY - 3 * HOUR + minute * 60_000;
+    const t = past(dAgo, 3) + minute * 60_000;
     store.fluxSets.push({ ...mk(t), day: dayKey(t, START_HOUR), completedAt: t, ...set });
   };
   const fluxBase = {
@@ -1032,8 +1041,8 @@ export function seedStore(store: Store, nowMs: number, ulid: () => string): void
   ];
   for (const [d, kind, partner, code, solve] of mockDefs)
     store.mocks.push({
-      ...mk(nowMs - d * DAY),
-      day: dayKey(nowMs - d * DAY, START_HOUR),
+      ...mk(past(d, 0)),
+      day: dayKey(past(d, 0), START_HOUR),
       status: 'done',
       kind,
       partner,
