@@ -3,10 +3,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PULL_THROTTLE_MS } from '@aperture/shared';
 import type { GetCalendarBusyInput, InsertCalendarEventInput, Task } from '@aperture/shared';
 import { useApi } from '../api-context';
+import { inOrder } from '../inOrder';
 import { qk } from '../queryKeys';
 import { putTasks } from '../taskCache';
 import { invalidateTaskData } from './invalidate';
-import { useSettings } from './useSettings';
+import { readSettings, useSettings } from './useSettings';
 
 // Per-account connection health — drives the Settings account list and Home's connect/reconnect prompt.
 export function useGoogleStatus() {
@@ -49,12 +50,18 @@ export function useConnectGoogle() {
   });
 }
 
+// It takes the account's calendars out of the settings row, so it takes a settings turn and ends with the row as it is
+// now: a calendar ticked right after works from that one. A failed read isn't a failed Disconnect.
 export function useDisconnectGoogleAccount() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
     networkMode: 'always',
-    mutationFn: (accountSub: string) => api.disconnectGoogleAccount(accountSub),
+    mutationFn: (accountSub: string) =>
+      inOrder(qc, 'settings', async () => {
+        await api.disconnectGoogleAccount(accountSub);
+        await readSettings(qc, api).catch(() => {});
+      }),
     onSettled: () => {
       for (const key of ['googleStatus', 'googleCalendars', 'calendarBusy', 'settings']) {
         qc.invalidateQueries({ queryKey: [key] });

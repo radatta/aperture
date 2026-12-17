@@ -185,6 +185,7 @@ describe('night: still open — when?', () => {
     api.listRunningSessions = () => Promise.reject(new Error('503'));
     await user.click(row('lab report').getByRole('button', { name: 'Backlog' }));
     await screen.findByText("Couldn't save that — try again.");
+    row('lab report').getByText("Couldn't save that — try again."); // on its own row, however long the list
     expect((await api.getTask(lab.id))?.status).toBe('in_progress');
   });
 

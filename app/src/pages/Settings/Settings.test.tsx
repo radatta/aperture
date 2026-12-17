@@ -495,6 +495,24 @@ describe('settings fields: typed text is saved or said, untouched text is neithe
     expect(value('Break (min)')).toBe('9');
   });
 
+  it('Try again by keyboard: once it saves, the focus goes back to the field', async () => {
+    const api = stub();
+    const real = api.updateSettings.bind(api);
+    const update = vi.spyOn(api, 'updateSettings').mockRejectedValue(new Error('503'));
+    const user = userEvent.setup();
+    renderApp({ api, path: '/settings' });
+    const field = await screen.findByLabelText('Break (min)');
+    await user.clear(field);
+    await user.type(field, '9');
+    await user.tab();
+    const alert = await oneAlert(/Not saved/);
+    update.mockImplementation(real);
+    within(alert).getByRole('button', { name: 'Try again' }).focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(said()).toEqual([]));
+    expect(document.activeElement).toBe(field);
+  });
+
   it('a field nobody typed in writes nothing and follows a newer stored value', async () => {
     const api = stub();
     const user = userEvent.setup();
@@ -573,6 +591,67 @@ describe('settings fields: typed text is saved or said, untouched text is neithe
     }
     act(() => void window.dispatchEvent(new Event('online')));
     await waitFor(async () => expect((await api.getSettings()).pomodoroBreakMin).toBe(9));
+  });
+
+  // Another save's answer drops the page's own reads of the row: the fresh read before a resend must not be one.
+  it('back online, a save landing during the fresh read can’t send kept text over a newer value', async () => {
+    const api = stub();
+    const save = api.updateSettings.bind(api);
+    const read = api.getSettings.bind(api);
+    const user = userEvent.setup();
+    renderApp({ api, path: '/settings' });
+    const box = await screen.findByLabelText('Break (min)');
+    api.updateSettings = () => Promise.reject(new TypeError('Load failed'));
+    await user.clear(box);
+    await user.type(box, '9');
+    await user.tab();
+    await oneAlert(/Not saved/);
+
+    await save({ pomodoroBreakMin: 12 }); // another device
+    const sent = vi.fn(save);
+    api.updateSettings = sent;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    api.getSettings = () => held.then(read);
+    act(() => void window.dispatchEvent(new Event('online')));
+    await user.selectOptions(screen.getByLabelText('Theme'), 'dark');
+    await realWait(50);
+    act(() => release());
+    await waitFor(async () => expect((await read()).theme).toBe('dark'));
+    await realWait(50);
+    expect(sent.mock.calls).toEqual([[{ theme: 'dark' }]]);
+    expect((await read()).pomodoroBreakMin).toBe(12);
+    expect(value('Break (min)')).toBe('9');
+    await oneAlert(/changed somewhere else/);
+  });
+
+  it('a category change landing during the rename’s fresh read doesn’t send the old name over a newer one', async () => {
+    const { api, hw } = await twoCats();
+    const save = api.upsertCategory.bind(api);
+    const read = api.listCategories.bind(api);
+    const user = userEvent.setup();
+    renderApp({ api, path: '/settings' });
+    const name = await screen.findByLabelText('Rename Homework');
+    api.upsertCategory = () => Promise.reject(new TypeError('Load failed'));
+    await user.clear(name);
+    await user.type(name, 'Psets');
+    await user.tab();
+    await oneAlert(/Not saved/);
+
+    await save({ id: hw.id, label: 'Problem sets' }); // another device
+    api.upsertCategory = save;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    api.listCategories = () => held.then(read);
+    act(() => void window.dispatchEvent(new Event('online')));
+    await user.type(screen.getByLabelText('New category'), 'Errands');
+    await user.click(screen.getByRole('button', { name: 'Add' }));
+    await waitFor(async () => expect(await read()).toHaveLength(3));
+    await realWait(50);
+    act(() => release());
+    await realWait(50);
+    expect((await read()).find((c) => c.id === hw.id)?.label).toBe('Problem sets');
+    await oneAlert(/changed somewhere else/);
   });
 
   it('two calendars ticked before the first save returns are both kept', async () => {

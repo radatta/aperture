@@ -6,7 +6,6 @@ import {
   rollupParts,
   todayKey,
 } from '@aperture/shared';
-import type { Day } from '@aperture/shared';
 import { Button, ButtonLink } from '../../components/Button';
 import { DeltaBar } from '../../components/DeltaBar';
 import { EmptyState } from '../../components/EmptyState';
@@ -16,16 +15,13 @@ import { SaveError } from '../../components/SaveError';
 import { Text } from '../../components/Text';
 import { fmtDuration, fmtTime } from '../../lib/format';
 import { useFieldSave } from '../../lib/useFieldSave';
-import { useApi } from '../../data/api-context';
 import { useBacklog } from '../../data/hooks/useBacklog';
 import { useHabits } from '../../data/hooks/useHabits';
 import { useLog } from '../../data/hooks/useLog';
 import { useSettings } from '../../data/hooks/useSettings';
 import { useFuelToday } from '../../data/hooks/useFuel';
 import { useAllTasks } from '../../data/hooks/useTasks';
-import { useDay, useSetIntent, useSetReflection } from '../../data/hooks/useDay';
-import { useReread } from '../../data/hooks/useReread';
-import { qk } from '../../data/queryKeys';
+import { useDay, useRereadDay, useSetIntent, useSetReflection } from '../../data/hooks/useDay';
 import { useHomeMode } from '../../modules/home/home-context';
 import { RollPicker } from '../../modules/rolls/RollPicker';
 import { rollupLabel } from '../../modules/calibration/calibration';
@@ -153,16 +149,15 @@ function IntentCard() {
 }
 
 function IntentField({ today, stored }: { today: string; stored: string }) {
-  const api = useApi();
   const setIntent = useSetIntent();
-  const reread = useReread();
+  const reread = useRereadDay();
   const field = useFieldSave<string>({
     id: 'day:intent',
     scope: today,
     stored,
     parse: (text) => ({ value: text.trim(), text: text.trim() }),
     save: (intent) => setIntent.mutateAsync({ day: today, intent }),
-    reread: async () => (await reread<Day>(qk.day(today), () => api.getDay(today))).intent ?? '',
+    reread: async () => (await reread(today)).intent ?? '',
   });
   return (
     <>

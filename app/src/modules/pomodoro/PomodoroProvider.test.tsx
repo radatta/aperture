@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import type { ApiClient, PomodoroSession } from '@aperture/shared';
 import { renderApp, renderWithProviders, timersAdopted } from '../../test/utils';
 import { usePomodoro, type RunningTimer } from './pomodoro-context';
+import { ApiError, retryQuery } from '../../data/retry';
 import { createStubClient } from '../../data/stubClient';
 
 beforeEach(() => globalThis.localStorage?.clear());
@@ -429,10 +430,10 @@ describe('stopWork', () => {
       ctx.current = usePomodoro();
       return null;
     }
-    renderWithProviders(<Probe />, { api });
+    const { client } = renderWithProviders(<Probe />, { api });
     await timersAdopted();
     api.listRunningSessions = read;
-    return { api, calls, s0, pomo: () => ctx.current! };
+    return { api, calls, s0, client, pomo: () => ctx.current! };
   }
   const aged = (s: PomodoroSession, min: number, activeMinutes = s.activeMinutes) => ({
     ...s,
@@ -481,6 +482,18 @@ describe('stopWork', () => {
     await act(async () => expect(await m.pomo().stopWork('task-1')).toBe(false));
     expect(m.calls).toEqual([]);
     expect(m.pomo().stale.map((s) => s.id)).toEqual([m.s0.id]);
+  });
+
+  it('a 5xx on the stop’s read is retried, and the timer still stops', async () => {
+    const m = await mounted((s) => [s]);
+    m.client.setDefaultOptions({ queries: { retry: retryQuery, retryDelay: 1 } }); // the app's own rule
+    const read = m.api.listRunningSessions;
+    let reads = 0;
+    m.api.listRunningSessions = () =>
+      ++reads === 1 ? Promise.reject(new ApiError('503', 503)) : read();
+    await act(async () => expect(await m.pomo().stopWork('task-1')).toBe(true));
+    expect(reads).toBe(2);
+    expect(m.calls).toHaveLength(1);
   });
 
   it('stopWork rejects when the check or the stop fails; a timer it couldn’t stop shows with the error', async () => {

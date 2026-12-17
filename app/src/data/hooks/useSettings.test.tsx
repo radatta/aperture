@@ -4,8 +4,11 @@ import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react
 import type { ReactNode } from 'react';
 import type { ApiClient, Settings } from '@aperture/shared';
 import { ApiContext } from '../api-context';
+import { qk } from '../queryKeys';
 import { createStubClient } from '../stubClient';
+import { realWait } from '../../test/realWait';
 import { useSettingChoices } from '../../pages/Settings/useSettingChoices';
+import { useDisconnectGoogleAccount } from './useCalendar';
 import { useSettings, useUpdateSettings } from './useSettings';
 
 const stub = () => createStubClient({ seed: true, storageKey: `settings-hook-${Math.random()}` });
@@ -17,7 +20,7 @@ function hook<T>(api: ApiClient, use: () => T) {
       <ApiContext value={api}>{children}</ApiContext>
     </QueryClientProvider>
   );
-  return renderHook(use, { wrapper });
+  return { client, ...renderHook(use, { wrapper }) };
 }
 
 describe('useUpdateSettings', () => {
@@ -64,5 +67,59 @@ describe('useUpdateSettings', () => {
       expect(result.current.stored).toMatchObject({ pomodoroBreakMin: 9, nudgeMorning: false }),
     );
     expect(sent).toHaveLength(2);
+  });
+
+  // Disconnect puts the settings row back whole too, and takes the account's calendars out of it.
+  it('Disconnect waits its turn, and a calendar ticked meanwhile doesn’t bring the removed account’s calendars back', async () => {
+    const api = stub();
+    const save = api.updateSettings.bind(api);
+    const read = api.getSettings.bind(api);
+    const before = await read();
+    const gone = before.calendarShapeRefs[0]!.accountSub;
+    const disconnect = vi.spyOn(api, 'disconnectGoogleAccount');
+    const { result } = hook(api, () => ({
+      stored: useSettings().data,
+      update: useUpdateSettings(),
+      tick: useUpdateSettings(),
+      disconnect: useDisconnectGoogleAccount(),
+    }));
+    await waitFor(() => expect(result.current.stored).toBeTruthy());
+
+    let release!: () => void;
+    let held = new Promise<void>((r) => (release = r));
+    api.updateSettings = (patch) => held.then(() => save(patch));
+    act(() => result.current.update.mutate({ pomodoroBreakMin: 9 }));
+    act(() => result.current.disconnect.mutate(gone));
+    await realWait(30);
+    expect(disconnect).not.toHaveBeenCalled();
+
+    act(() => release());
+    held = new Promise<void>((r) => (release = r));
+    api.updateSettings = save;
+    api.getSettings = () => held.then(read);
+    await waitFor(() => expect(disconnect).toHaveBeenCalledTimes(1));
+    const other = { accountSub: 'other', calendarId: 'c', summary: 'Other' };
+    act(() =>
+      result.current.tick.mutate((now) => ({
+        calendarShapeRefs: [...now.calendarShapeRefs, other as (typeof now.calendarShapeRefs)[0]],
+      })),
+    );
+    await realWait(30);
+    act(() => release());
+    await waitFor(() => expect(result.current.tick.isSuccess).toBe(true));
+    const after = await read();
+    expect(after.pomodoroBreakMin).toBe(9);
+    expect(after.calendarShapeRefs.map((r) => r.accountSub)).not.toContain(gone);
+    expect(after.calendarShapeRefs.map((r) => r.accountSub)).toContain('other');
+  });
+
+  it('a function-form save that changes the budget re-reads the finance overview', async () => {
+    const { client, result } = hook(stub(), useUpdateSettings);
+    const stale = () => client.getQueryState(qk.finance())?.isInvalidated;
+    client.setQueryData(qk.finance(), {});
+    await act(() => result.current.mutateAsync(() => ({ pomodoroBreakMin: 9 })));
+    expect(stale()).toBe(false);
+    await act(() => result.current.mutateAsync(() => ({ financeBudgetCents: 4200 })));
+    expect(stale()).toBe(true);
   });
 });

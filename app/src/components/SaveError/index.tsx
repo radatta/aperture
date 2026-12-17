@@ -1,8 +1,10 @@
+import { useLayoutEffect, useRef } from 'react';
 import { Button } from '../Button';
 import { Text } from '../Text';
 
 // The line under a field whose text isn't stored (useFieldSave), as an alert. Try again is there for the keyboards
-// with no Enter (an iPhone's number pad).
+// with no Enter (an iPhone's number pad). Reached by keyboard it holds the focus, which goes back to the field (the one
+// this line describes) when the save goes through and the line leaves.
 export function SaveError({
   id,
   error,
@@ -14,8 +16,16 @@ export function SaveError({
   onRetry?: () => void;
   className?: string;
 }) {
+  const line = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const at = line.current;
+    return () => {
+      if (!id || !at?.contains(document.activeElement)) return;
+      document.querySelector<HTMLElement>(`[aria-describedby="${CSS.escape(id)}"]`)?.focus();
+    };
+  }, [id]);
   return (
-    <div role="alert" className={className}>
+    <div ref={line} role="alert" className={className}>
       <div className="flex flex-wrap items-center gap-2">
         <Text id={id} size="xs" tone="danger">
           {error}

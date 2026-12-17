@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { AREA_LABEL, AREAS, areaOf, COACH_PARAMS } from '@aperture/shared';
 import type {
   Area,
@@ -24,7 +25,6 @@ import { useFieldSave } from '../../lib/useFieldSave';
 import { ArrowDownIcon, ArrowUpIcon } from '../../components/icons';
 import { useApi } from '../../data/api-context';
 import { qk } from '../../data/queryKeys';
-import { useReread } from '../../data/hooks/useReread';
 import { BUILD_SHA, LC_EXTENSION_VERSION } from '../../shared/env';
 import {
   useCategories,
@@ -227,7 +227,7 @@ function CategoryRow({
   const setWork = useSetCategoryWork();
   const setAreaWrite = useSetCategoryArea();
   const del = useDeleteCategory();
-  const reread = useReread();
+  const qc = useQueryClient();
   const writes = useWrites();
   const errorId = useId();
   const [panel, setPanel] = useState<RowPanel>(null);
@@ -249,10 +249,12 @@ function CategoryRow({
       return label ? { value: label, text: label } : { error: 'A category needs a name.' };
     },
     save: (label) => upsert.mutateAsync({ id: cat.id, label }),
-    reread: async () =>
-      (await reread<Category[]>(qk.categories(), () => api.listCategories())).find(
-        (c) => c.id === cat.id,
-      )?.label ?? '',
+    // Its own request: a read of the list can be dropped by another category's save and answer with the old names.
+    reread: async () => {
+      const fresh = await api.listCategories();
+      void qc.invalidateQueries({ queryKey: qk.categories() });
+      return fresh.find((c) => c.id === cat.id)?.label ?? '';
+    },
   });
   const others = cats.filter((c) => c.id !== cat.id);
   const [reassignTo, setReassignTo] = useState(

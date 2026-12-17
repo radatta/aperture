@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { useFieldSave } from './useFieldSave';
+import { hasKeptText, useFieldSave } from './useFieldSave';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -356,31 +356,110 @@ describe('useFieldSave', () => {
       expect(h.f()).toMatchObject({ text: '4', error: null });
     });
 
-    it('a page left mid-typing keeps the text and says so, and only a person sends it', async () => {
-      const h = field({ stored: '5' });
-      h.type('9'); // the browser's Back: no blur
-      h.leave();
-      await h.online();
-      expect(h.sent).toEqual([]);
-      h.back();
-      expect(h.f()).toMatchObject({ text: '9', canRetry: true });
-      expect(h.f().error).toContain('you left before');
-      h.enter();
-      expect(texts(h)).toEqual(['9']);
+    it('the page closed: only a tried save is kept, and typed or unparsed text goes', async () => {
+      const start = async (first: 'fails' | 'in flight' | 'none') => {
+        const h = field({ stored: '5' });
+        if (first === 'none') return h;
+        h.type('9');
+        h.blur();
+        if (first === 'fails') await h.sent[0]!.fail();
+        return h;
+      };
+      const reopen = (h: Awaited<ReturnType<typeof start>>) => {
+        h.leave();
+        h.back();
+        return h.f();
+      };
+
+      const typing = await start('none');
+      typing.type('7'); // the browser's Back: no blur
+      expect(reopen(typing)).toMatchObject({ text: '5', error: null });
+      typing.blur();
+      await typing.online();
+      expect(typing.sent).toEqual([]);
+      typing.leave();
+
+      const unparsed = await start('none');
+      unparsed.type('bad');
+      unparsed.blur();
+      expect(reopen(unparsed)).toMatchObject({ text: '5', error: null });
+      unparsed.leave();
+
+      // Over a failed save, the newer text goes and the save that was tried stays.
+      for (const newer of ['7', 'bad']) {
+        const over = await start('fails');
+        over.type(newer);
+        if (newer === 'bad') over.blur();
+        expect(reopen(over)).toMatchObject({ text: '9', canRetry: true });
+        over.enter();
+        expect(texts(over)).toEqual(['9', '9']);
+        await over.sent[1]!.ok();
+        over.leave();
+      }
+
+      // Typed back to the stored value, not finished: the save on its way still counts.
+      const back = await start('in flight');
+      back.type('5');
+      back.leave();
+      await back.sent[0]!.fail();
+      back.back();
+      expect(back.f()).toMatchObject({ text: '9', canRetry: true });
+
+      // Finished: the failed save was given up by a person.
+      back.type('5');
+      back.blur();
+      expect(reopen(back)).toMatchObject({ text: '5', error: null });
+      await back.online();
+      expect(back.sent).toHaveLength(1);
+      back.leave();
     });
 
-    it('a value that doesn’t parse comes back with its reason; one typed back to the stored value doesn’t', async () => {
+    it('hasKeptText is true only while a closed page’s tried save isn’t stored', async () => {
       const h = field({ stored: '5' });
-      h.type('bad');
+      h.type('9');
       h.blur();
+      await h.sent[0]!.fail();
+      expect(hasKeptText()).toBe(false); // still on screen
       h.leave();
+      expect(hasKeptText()).toBe(true);
+      await h.online();
+      await h.sent[1]!.ok();
+      expect(hasKeptText()).toBe(false);
       h.back();
-      expect(h.f()).toMatchObject({ text: 'bad', error: 'Not that.', canRetry: false });
-      h.type('5');
-      h.leave();
-      h.show({ stored: '6' });
-      h.back();
-      expect(h.f()).toMatchObject({ text: '6', error: null });
+      h.type('12');
+      h.leave(); // never sent
+      expect(hasKeptText()).toBe(false);
     });
+  });
+
+  it('back online while newer text is typed: the failed save goes, the typed text stays unsent', async () => {
+    const h = field({ stored: '5' });
+    h.type('9');
+    h.blur();
+    await h.sent[0]!.fail();
+    h.type('12');
+    await h.online();
+    expect(texts(h)).toEqual(['9', '9']);
+    expect(h.f().text).toBe('12');
+    await h.sent[1]!.ok();
+    h.show({ stored: '9' });
+    expect(h.f()).toMatchObject({ text: '12', error: null });
+    h.blur();
+    expect(texts(h)).toEqual(['9', '9', '12']);
+  });
+
+  it('two reconnects in a row resend once', async () => {
+    const h = field({ stored: '5' });
+    h.type('9');
+    h.blur();
+    await h.sent[0]!.fail();
+    const answers: ((stored: string) => void)[] = [];
+    h.reread.mockImplementation(() => new Promise((r) => answers.push(r)));
+    await h.online();
+    await h.online();
+    await act(async () => answers[0]!('5'));
+    await h.sent[1]!.ok();
+    await act(async () => answers[1]!('5')); // read before the resend landed
+    expect(h.sent).toHaveLength(2);
   });
 });

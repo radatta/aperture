@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addDays, todayKey } from '@aperture/shared';
 import { renderApp } from '../../test/utils';
@@ -65,6 +65,34 @@ describe('/tasks lenses', () => {
     await user.type(await screen.findByLabelText('Hours available today'), '5{Enter}');
     expect((await screen.findByRole('alert')).textContent).toContain('Not saved');
     expect(screen.getByLabelText<HTMLInputElement>('Hours available today').value).toBe('5');
+  });
+
+  // A number box reads half a number ("-", "1e") as '', which is also what emptying it reads.
+  it('half a number left in the hours box is gone on return, and a click in and out saves nothing', async () => {
+    const { api } = await seeded();
+    await api.setDayCapacity(today(), 3.5);
+    const write = vi.spyOn(api, 'setDayCapacity');
+    const user = userEvent.setup();
+    const { router } = renderApp({ api, path: '/tasks' });
+    const box = () => screen.findByLabelText<HTMLInputElement>('Hours available today');
+    for (const blurred of [false, true]) {
+      const hours = await box();
+      await waitFor(() => expect(hours.value).toBe('3.5'));
+      await user.type(hours, '-');
+      expect(hours.value).toBe('');
+      if (blurred) {
+        Object.defineProperty(hours, 'validity', { value: { badInput: true } }); // jsdom never says so
+        await user.tab();
+        expect((await screen.findByRole('alert')).textContent).toContain('Enter hours');
+      }
+      await act(() => router.navigate('/rolls'));
+      await waitFor(() => expect(screen.queryByLabelText('Hours available today')).toBeNull());
+      await act(() => router.navigate('/tasks'));
+      await user.click(await box());
+      await user.tab();
+      expect((await box()).value).toBe('3.5');
+      expect(write).not.toHaveBeenCalled();
+    }
   });
 
   it('Week is flat and soonest-first; adding to today moves the task to the Today lens', async () => {

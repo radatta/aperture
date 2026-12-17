@@ -5,21 +5,22 @@ import type { RefObject } from 'react';
 // while it runs, a failure is caught and reported (never an unhandled rejection), and — since the
 // action usually moves the row out of the list, taking the focused button with it — focus lands on
 // `fallback` instead of dropping to <body>. `explain`: the failure's own message is worth showing (a
-// shared rule's refusal, like a parent's open parts) — kept as `message`.
+// shared rule's refusal, like a parent's open parts) — kept as `message`. `failedId`: the row it failed on, for a list
+// long enough that one line for all of them can be off screen.
 export function useRowAction(fallback: RefObject<HTMLElement | null>) {
   const [busy, setBusy] = useState<Set<string>>(() => new Set());
-  const [failed, setFailed] = useState(false);
+  const [failedId, setFailedId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
   async function run(id: string, action: () => Promise<unknown>, explain = false) {
     const origin = document.activeElement;
-    setFailed(false);
+    setFailedId(null);
     setMessage(null);
     setBusy((s) => new Set(s).add(id));
     try {
       await action();
     } catch (err) {
-      setFailed(true);
+      setFailedId(id);
       if (explain && err instanceof Error) setMessage(err.message);
     } finally {
       setBusy((s) => {
@@ -43,5 +44,11 @@ export function useRowAction(fallback: RefObject<HTMLElement | null>) {
     }
   }
 
-  return { run, failed, message, isBusy: (id: string) => busy.has(id) };
+  return {
+    run,
+    failed: failedId !== null,
+    failedId,
+    message,
+    isBusy: (id: string) => busy.has(id),
+  };
 }

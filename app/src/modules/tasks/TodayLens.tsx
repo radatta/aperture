@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import { timeDecidesDay } from '@aperture/shared';
-import type { Day, Task } from '@aperture/shared';
+import type { Task } from '@aperture/shared';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { EmptyState } from '../../components/EmptyState';
@@ -13,11 +13,8 @@ import { PlusIcon } from '../../components/icons';
 import { fmtDuration } from '../../lib/format';
 import { useFieldSave } from '../../lib/useFieldSave';
 import { useRowAction } from '../../lib/useRowAction';
-import { useApi } from '../../data/api-context';
 import { useAddToDay } from '../../data/hooks/useAddToDay';
-import { useDay, useSetCapacity } from '../../data/hooks/useDay';
-import { useReread } from '../../data/hooks/useReread';
-import { qk } from '../../data/queryKeys';
+import { useDay, useRereadDay, useSetCapacity } from '../../data/hooks/useDay';
 import { doneToday } from './doneToday';
 import { GroupHeader } from './GroupHeader';
 import { TaskCard } from './TaskCard';
@@ -212,9 +209,8 @@ const CAPACITY_PRESETS = [2, 4, 6, 8];
 // Manual hours-available (v1 capacity is a number, not calendar-derived). Saves on blur/Enter, and only what was
 // typed (useFieldSave).
 function CapacityField({ day, stored }: { day: string; stored: number | null }) {
-  const api = useApi();
   const setCapacity = useSetCapacity();
-  const reread = useReread();
+  const reread = useRereadDay();
   const inputRef = useRef<HTMLInputElement>(null);
   const field = useFieldSave<number | null>({
     id: 'day:capacity',
@@ -228,8 +224,7 @@ function CapacityField({ day, stored }: { day: string; stored: number | null }) 
       return text.trim() === '' ? { value: null, text: '' } : { value: n, text: String(n) };
     },
     save: (capacityHours) => setCapacity.mutateAsync({ day, capacityHours }),
-    reread: async () =>
-      (await reread<Day>(qk.day(day), () => api.getDay(day))).capacityHours?.toString() ?? '',
+    reread: async () => (await reread(day)).capacityHours?.toString() ?? '',
   });
 
   return (
