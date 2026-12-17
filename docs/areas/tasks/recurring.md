@@ -3,8 +3,8 @@
 **Area:** tasks · **Branch:** `school-cadences` · prod tasks `01M4FJH9JZDK98QD1W607EEMRR` (cadences),
 `01M387QB2BW4TZZBGXDYM45AWC` (respawn); `series-due-time` · `01M6YNPT024NPTS0YT117JMX9W` (due time, D8).
 
-**Status: built 2026-11-04; due time (D8) built 2026-11-18; monthly on day N (D9) built 2026-12-02.** The design
-of record for recurring series: the model, the decisions D1–D9, the respawn record. Where this doc and the code disagree, fix whichever is wrong and say so here. The one-line
+**Status: built 2026-11-04; due time (D8) built 2026-11-18; monthly on day N (D9) built 2026-12-02; made on the clock (D10) built 2026-12-16.** The design
+of record for recurring series: the model, the decisions D1–D10, the respawn record. Where this doc and the code disagree, fix whichever is wrong and say so here. The one-line
 summary and the storage shape live in [TECH.md](../../arch/TECH.md) → _taskSeries_; MCP's three tools in
 [mcp/index.md](../mcp/index.md).
 
@@ -32,13 +32,13 @@ actual, its own calibration point. Four fields are new (`packages/shared/src/typ
 
 Rows from before read back `undefined` for all four → readers use `?? null` / `== null`. No migration.
 
-Materialization is still **lazy**: an occurrence exists once `getDay(today)` runs — the app's first load of the
-day, not a clock. A consequence timed reminders accept and document: a day whose first app open comes after
-the morning ping has no "planned today" reminder for that occurrence ([reminders.md](reminders.md) §2).
+An occurrence is made **at the start of the user's day**, by the every-minute poller, whether or not the app is
+opened; `getDay(today)` — every app load — makes it too, as the backup (D10). So it is planned well before the
+morning ping, which names it ([reminders.md](reminders.md) §2).
 
 The shared helpers (`packages/shared/src/recurrence.ts`) are the one rule both impls run, so the stub and the
 Lambda spawn identical occurrences: `seriesDueOn` (the rule within `[anchorDate, until]`),
-`occurrenceDueDay`, `seriesHasOccurrence` (D4), `occurrenceFields` (the spawned task's literal),
+`occurrenceDueDay`, `seriesHasOccurrence` (D4), `occurrenceId` (the task's fixed id, D10), `occurrenceFields` (the spawned task's literal),
 `occurrencePlanned` (whether it gets a plan row, D8), `seriesCadence` (the upsert's validation — a bad
 offset, `until`, time or monthly day throws before any write) and `nextSeriesDays` (the next due days, by a
 bounded scan over `seriesDueOn`, for the form's preview and a monthly row, D9).
@@ -95,18 +95,18 @@ until}`. The anchor is the user's today (`USER_TIME_ZONE`, the day boundary from
     (`SERIES_TIME_ERROR`) and needs an offset (`SERIES_TIME_NEEDS_DUE_ERROR`). The Lambda reads settings
     for the day start only when a time is asked for.
   - **Calendar** (the maintainer, 2026-11-18): each timed occurrence gets its Google Calendar event like
-    any timed task — the prep block ending at the deadline — made by `getDay` as it spawns
+    any timed task — the prep block ending at the deadline — made by whoever spawns it, `getDay` or the poller,
     (`syncCalendar(null, task)`; the Lambda's `syncCreated`, shared with `createTasks`, so several on one
-    `getDay` stay inside the bulk budget: a failure stops the rest, marked for Retry). The task read before
-    a spawn is consistent, since a duplicate spawn would now also duplicate an event. Residual race: two
-    `getDay`s at the same instant on two devices can still both spawn (a deterministic occurrence id with
-    put-if-absent closes it — a follow-up). A `getDay` for a past day can make a past-dated event, as a
+    `getDay` stay inside the bulk budget, and a pass inside what its tick has left less 10 s: a failure stops the rest,
+    marked for Retry). The task read before
+    a spawn is consistent, since a duplicate spawn would now also duplicate an event; D10's fixed id closes
+    the race that was left, and only the spawner whose put lands makes the event. A `getDay` for a past day can make a past-dated event, as a
     timed create with a past time does. Cleanup: deleting an occurrence deletes its event first.
   - The small-hours refusal is judged at write time only: a later day-start change (4 → 6 with a same-day
     05:00 series), or an offset-0 series created after its time today, spawns that occurrence already past
     due, with a past-dated event. Accepted: rare, visible as overdue, and the user's own setting.
   - Failure path: the Lambda syncs whatever spawned even when a later spawn write throws (`finally`), so
-    an occurrence never sits timed with no event and no Retry note. The steady-state task read is
+    an occurrence never sits timed with no event and no Retry note (bar a Lambda killed between the two, D10). The steady-state task read is
     eventual; only a spawn about to happen re-reads consistently.
   - Replace-all `upsertSeries`: an edit that omits `dueTime` clears it (like the offset, §7).
 - **D9. Monthly on day N** (2026-12-02, F391; a bill due on the 20th drifts under every 30 days). One new
@@ -130,8 +130,40 @@ until}`. The anchor is the user's today (`USER_TIME_ZONE`, the day boundary from
     monthly row made elsewhere shows a blank label, no crash, until its next launch; a rolled-back Lambda
     refuses a monthly save (400) and never spawns a stored monthly row, which spawns again after the
     roll-forward.
-  - Like every kind, an occurrence spawns only when something loads the app that day: a month whose day no
-    load reaches has no occurrence, and no catch-up (§7).
+  - Until D10 a month whose day no app load reached had no occurrence. The poller makes it now; only a whole day
+    with neither still leaves none (§7).
+- **D10. Made on the clock, under a fixed id** (2026-12-16; the maintainer's go). AWS makes each due occurrence at
+  the start of the user's day, and opening the app stays as the backup.
+  - **Who:** the reminder poller's second pass (`lambdas/src/seriesTick.ts`, after the reminders;
+    [INFRA](../../arch/INFRA.md) §4), so no new schedule or function. Reminders go first, each pass settles on its
+    own, and the pass starts only with 14 s of the tick left (else the next minute runs it). It needs no device and
+    no notifications set up.
+  - **What:** `openDay(day)`, the part of `getDay` that touches tasks: spawn, then the stale sweep. It writes no Day
+    row, which still means "the app was opened that day".
+  - **When:** one row per user with a series, `push / series#<userId>` (`doneDay`, `nextAt`), read in the query that
+    already lists the push users, so a minute with nothing due reads nothing more (costs:
+    [INFRA §11](../../arch/INFRA.md)). The day is the user's, as `getDay` judges it (`USER_TIME_ZONE`,
+    `dayStartHour`). The mark is written last and only over the row the pass
+    read, so a pass that fails, is killed, or overlaps a series save runs again a minute later, and repeating it
+    changes nothing. Moving the day start earlier makes the row due again (`updateSettings`), so the next
+    day's copies come at the new hour.
+  - **On the clock from:** any save of an active series (`upsertSeries`, so `create_series` too; due at the next tick, so
+    today's copy needs no app), a day start moved earlier (`updateSettings`), or a load that creates a Day row. A user whose series predate this joins at their
+    first load of a new day after the deploy; until then only the app makes theirs. Either write failing is logged
+    (`series_clock_failed`), never shown: the series is saved, and the next day's first load repairs it.
+  - **Fixed id:** `occurrenceId(seriesId, day)` — the day's midnight as a ULID's time, then the series' own random
+    part — written only if no such row exists. Two spawners can't make two, and a deleted occurrence stays
+    deleted, since its tombstone holds the id (on dev until the tombstone's TTL). The plan row goes first, under
+    the same id, so no sweep meets a planned task without its row. An occurrence from before this, under a random
+    id, still counts by `seriesDay` (D4).
+  - **Days the app isn't opened** end as if it had been opened each morning and nothing touched. An untimed daily: one
+    planned, yesterday's cancelled. A weekly or monthly one: to the backlog the next day. Weekdays, every-N and
+    deadline occurrences (offset ≥ 1): the copies the sweep sends to the backlog add up. A daily timed the same day
+    (offset 0) leaves one open task a day, each with its calendar event: the sweep never drops a timed task. Main's
+    rules, kept on purpose.
+  - **Not covered:** a whole day with no tick and no load stays missed (§7). A Lambda killed between a timed
+    occurrence's write and its calendar call leaves it with no event and no Retry note (or with an event the task
+    doesn't know of), as a BFF timeout does.
 - **D7. `deleteSeries(id)` in the contract — API only.** A tombstone of the template (occurrences stay);
   no UI or MCP surface. It exists for the dev check's cleanup by recorded id (§6): `stop_series` would
   leave one inactive row per run in the test user's partition forever.
@@ -142,7 +174,8 @@ until}`. The anchor is the user's today (`USER_TIME_ZONE`, the day boundary from
 task with that `seriesId`. Unplanning the occurrence tombstoned its plan row, so the next `getDay(today)` —
 every app load — saw no row and spawned a second occurrence, planned; the first sat in Backlog (the sweep
 had moved it). Each unplan minted another copy. Deleting an occurrence respawned it the same way (the UI
-hides Delete and MCP refuses it for that reason — both still true: a tombstoned task is not alive).
+hides Delete and MCP refuses it for that reason; since D10 a deleted one stays deleted, and both still point at
+Drop or Stop, which keep the history).
 
 **After:** `seriesHasOccurrence` asks the **tasks**: is there an alive task with this `seriesId` whose
 `seriesDay` is `day`, whatever its status or rows. Unplanned → status backlog (listed under Week while its
@@ -202,18 +235,25 @@ form save. `slowPaths` leaves out the Lambda's spawn (`backend.ts`) and the swee
 slow scenarios do: a branch that changes only those defers the past-day rows, covered off dev by the
 contract case "a monthly series spawns on its day, or the last day of a shorter month" through `handleRpc`.
 
+`scripts/src/devcheck/scenarios/recurring-clock.ts` (D10): on every full run, three `getDay`s at once make one
+occurrence with one plan row, an edit of the series makes no second, and a deleted one isn't made again. Slow
+tier (its `slowPaths`: the pass, the poller's entry, its registry): with the page blank and no `getDay`, a `create_series` and an API series each get today's
+occurrence from the poller within about two minutes, under the fixed id, and Today then lists each once. Off dev:
+the day's start itself and an outage across it (`seriesTick.test.ts`).
+_Needs you_: a timed one's Google event in the morning.
+
 Cleanup by recorded id, as every scenario: a series is ledgered from its create response (the browser's
 `upsertSeries`, `recorder.ts`; the API's; MCP's `create_series`) with the `series` ledger kind, and
-`deleteSeries` (`scripts/src/devcheck/api/tasks.ts`) deletes the occurrences the server spawned for it — `getDay` made them, so no create
-response ever named them; the series id is their record — then tombstones the series (D7). A `create_series`
+`deleteSeries` (`scripts/src/devcheck/api/tasks.ts`) stops it, deletes the occurrences the server spawned for it — `getDay` or the poller made them, so no create
+response ever named them; the series id is their record — then tombstones the series (D7) and looks once more; the
+series counts as left while it or any occurrence is, so a retry finishes the job. A `create_series`
 the server refuses as a param error resolves its `intent` with a `refused` line (nothing was written).
 
 ## 7. Deferred
 
-- A deterministic occurrence id (put-if-absent) to close D8's residual double-spawn race.
-- Catch-up for a missed day (D9): a monthly occurrence whose day no app load reached never spawns, and the
-  next month's spawn cancels an older still-planned copy as superseded. User-reachable for a monthly bill;
-  needs its own plan (spawn identity and the sweep, in both impls).
+- Catch-up for a missed day (D9, D10): an occurrence whose whole day passed with neither a tick nor an app load (the
+  poller down all day) never spawns. An outage that ends the same day is caught up.
+- Dropping the copies of a timed daily that add up on unopened days (D10).
 - Nth weekday of the month ("the second Tuesday"), and a full RRULE.
 - Editing a series' cadence from its row (the API takes `id` + the fields; MCP has no `update_series`).
   Note for whoever builds it: `upsertSeries` is replace-all — an edit sends every field, since an omitted

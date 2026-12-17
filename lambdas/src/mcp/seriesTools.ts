@@ -9,8 +9,8 @@ import type { RecurrenceRule, Settings, TaskSeries, UpsertSeriesInput } from '@a
 import { RpcParamError } from './types';
 import type { Tool } from './types';
 
-// Recurring series — the templates (docs/areas/tasks/recurring.md). Each occurrence is a real task spawned
-// when its day loads in the app (getDay), so list_tasks shows occurrences, these show what recurs. Voice:
+// Recurring series — the templates (docs/areas/tasks/recurring.md). Each occurrence is a real task the
+// poller makes at its day's start (D10; a load's getDay is the backup), so list_tasks shows occurrences, these show what recurs. Voice:
 // "weekly report every Tuesday, due Wednesday, until Nov 30" → create_series. The cadence and the end are checked
 // here, before any write, so a mistake is a param error that lands nothing.
 
@@ -88,7 +88,7 @@ export const SERIES_TOOLS: Tool[] = [
   {
     name: 'create_series',
     description:
-      'Create a recurring series. Each time the rule hits, the app spawns a planned task for that day (its own estimate and actual, so its own calibration point). dueOffsetDays is the cadence: the spawned task\'s due date is that many days after its day (0 = the same day, 1 = the next day; omit for no due date). dueTime (HH:MM, 24h) makes the deadline timed and needs dueOffsetDays: with an offset of 1 or more the task is still planned on its day and the time is its deadline ("pre-lab every Tuesday, due Wednesday 2pm" = weekly Tue, dueOffsetDays 1, dueTime "14:00"); with 0 it is a plain timed task, on that day by its time and never planned (a time before the user\'s day start is refused there). Each timed occurrence gets a calendar event like any timed task, when calendar sync is on. until is the last day it recurs (ISO date YYYY-MM-DD, inclusive; omit for open-ended) — a course series ends with the term. A course is its category: categoryId from list_categories. defaultEstimateMin is minutes. Counts from the user\'s today. The spawned task appears when the user next opens the app on that day — not at create time: list_tasks right after create_series shows none, and that is normal; never create the occurrence by hand.',
+      'Create a recurring series. Each time the rule hits, the app spawns a planned task for that day (its own estimate and actual, so its own calibration point). dueOffsetDays is the cadence: the spawned task\'s due date is that many days after its day (0 = the same day, 1 = the next day; omit for no due date). dueTime (HH:MM, 24h) makes the deadline timed and needs dueOffsetDays: with an offset of 1 or more the task is still planned on its day and the time is its deadline ("pre-lab every Tuesday, due Wednesday 2pm" = weekly Tue, dueOffsetDays 1, dueTime "14:00"); with 0 it is a plain timed task, on that day by its time and never planned (a time before the user\'s day start is refused there). Each timed occurrence gets a calendar event like any timed task, when calendar sync is on. until is the last day it recurs (ISO date YYYY-MM-DD, inclusive; omit for open-ended) — a course series ends with the term. A course is its category: categoryId from list_categories. defaultEstimateMin is minutes. Counts from the user\'s today. The server makes each task at the start of its day, whether or not the app is opened. When the rule hits today, today\'s appears within about a minute or two, not at create time: list_tasks right after create_series may show none, and that is normal; never create the occurrence by hand.',
     inputSchema: {
       type: 'object',
       properties: {

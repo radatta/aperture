@@ -616,8 +616,8 @@ export interface ApiClient {
   createIdea(text: string): Promise<Idea>;
   triageIdea(id: string, status: IdeaStatus): Promise<Idea>;
 
-  // Day (singleton per date). `day` is the client's CURRENT day: getDay lazily materializes due
-  // recurrence and sweeps stale planned tasks (no plan row on/after `day`) back to backlog — both
+  // Day (singleton per date). `day` is the client's CURRENT day: getDay makes the due
+  // occurrences not there yet and sweeps stale planned tasks (no plan row on/after `day`) back to backlog — both
   // relative to it. A day after the user's app day is refused (`FUTURE_DAY_ERROR`; a malformed key is
   // 'Invalid day'); read another day's plan with listPlansForDay. Past days are allowed.
   getDay(day: string): Promise<Day>;

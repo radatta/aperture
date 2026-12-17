@@ -7,9 +7,11 @@ import {
   isDayKey,
   isTimeKey,
   weekdayOf,
+  zonedEpoch,
 } from './dates';
+import { encodeTime, isUlid } from './ulid';
 
-// Shared so the stub and the Lambda materialize IDENTICAL occurrences on getDay() (lazy recurrence).
+// Shared so the stub and the Lambda make IDENTICAL occurrences (getDay on both; on the Lambda the poller too, D10).
 // Model and decisions: docs/areas/tasks/recurring.md.
 
 export const SERIES_OFFSET_ERROR = 'Due offset must be a whole number of days, 0 or more';
@@ -127,6 +129,15 @@ export function seriesHasOccurrence(
       (t.seriesDay == null ? plansOnDay.some((p) => p.taskId === t.id) : t.seriesDay === day),
   );
 }
+
+// The occurrence's task id, fixed by its series and day: every spawner writes it put-if-absent, so two racing
+// make one task, and a deleted one keeps its key and isn't made again. A ULID like any task's — the day as its
+// time part, the series' own random part. A series id that is no ULID (hand-written in a test) gets a plain one.
+// Stored ids never change: neither may this.
+export const occurrenceId = (seriesId: string, day: string): string =>
+  isUlid(seriesId)
+    ? encodeTime(zonedEpoch(day, '00:00', 'UTC')) + seriesId.slice(-16)
+    : `${seriesId}.${day}`;
 
 // Whether the occurrence spawns planned on its day (D8): yes, unless it's due that same day at a time —
 // then the time decides its day (lenses.md D13) and it spawns unplanned, on Today by its time.

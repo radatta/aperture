@@ -38,7 +38,7 @@ const MONTH_DAY_OPTIONS = Array.from({ length: 31 }, (_, i) => ({
 }));
 
 // Recurring tasks: each occurrence is a real task (its own estimate/actual → its own calibration
-// point), materialized lazily when its day loads. This tab creates/lists the templates.
+// point), made at its day's start (recurring.md D10). This tab creates/lists the templates.
 export function RecurringSection() {
   const seriesQ = useSeries();
   const { data: series = [] } = seriesQ;

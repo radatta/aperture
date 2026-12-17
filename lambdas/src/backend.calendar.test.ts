@@ -990,17 +990,53 @@ describe('calendar auto-sync (timed tasks)', () => {
       const { g, b, repo } = await connectedWithRepo();
       await b.upsertSeries(series('First', { dueOffsetDays: 1, dueTime: '14:00' }));
       await b.upsertSeries(series('Second', { dueOffsetDays: 1, dueTime: '15:00' }));
-      const putPlan = repo.putPlan.bind(repo);
+      const putPlan = repo.putPlanIfAbsent.bind(repo);
       let n = 0;
-      vi.spyOn(repo, 'putPlan').mockImplementation(async (p) => {
+      vi.spyOn(repo, 'putPlanIfAbsent').mockImplementation(async (p) => {
         if (++n === 2) throw new Error('throttled');
         return putPlan(p);
       });
       await expect(b.getDay(today)).rejects.toThrow('throttled');
-      const occ = (await b.listTasks()).filter((t) => t.seriesId);
-      expect(occ).toHaveLength(2); // the second's task landed before its row failed
-      expect(occ.every((t) => !!t.gcalEventId || !!t.gcalSyncError)).toBe(true);
+      const made = async () => (await b.listTasks()).filter((t) => t.seriesId);
+      expect(await made()).toHaveLength(1); // the second's plan row failed, so its task was never written
+      expect((await made())[0]!.gcalEventId).toBeTruthy();
+      expect(g.events.size).toBe(1);
+      // The next load makes the second, and only the second.
+      await b.getDay(today);
+      expect(await made()).toHaveLength(2);
       expect(g.events.size).toBe(2);
+    });
+
+    it('the poller’s pass and a load racing on one timed occurrence make one event, a repeat none', async () => {
+      const g = new InMemoryGoogle();
+      const doc = new InMemoryDoc();
+      const live = liveWrites(doc);
+      const opts = { now: () => 1_700_000_000_000, google: g, stateSecret: 'test-secret' };
+      const load = new BackendClient(new Repo(doc, live, 'local'), opts);
+      await load.completeGoogleConnect('A');
+      await load.upsertSeries(series('Pre-lab', { dueOffsetDays: 1, dueTime: '14:00' }));
+      const insert = vi.spyOn(g, 'insertEvent');
+      let raced = false;
+      const writes = {
+        ...live,
+        putIf: async (...a: Parameters<typeof live.putIf>) => {
+          if (!raced && a[0].SK.startsWith('task#')) {
+            raced = true;
+            await load.getDay(today);
+          }
+          return live.putIf(...a);
+        },
+      };
+      const poller = new BackendClient(new Repo(doc, writes, 'local'), opts);
+      await poller.openDay(today);
+      expect(raced).toBe(true);
+      await poller.openDay(today);
+      await load.getDay(today);
+      expect(insert).toHaveBeenCalledTimes(1);
+      const occ = (await load.listTasks()).filter((t) => t.seriesId);
+      expect(occ).toHaveLength(1);
+      expect(occ[0]).toMatchObject({ status: 'planned', gcalSyncError: null });
+      expect(g.events.has(occ[0]!.gcalEventId!)).toBe(true);
     });
 
     it('auto-sync off: occurrences spawn with no event and no error', async () => {

@@ -38,6 +38,10 @@ export const LOCAL_SKIPS: Record<string, { steps?: string[]; reason: string }> =
     reason:
       'local: the push-dispatch poller’s minute ticks and the push services are dev’s — runs on dev',
   },
+  'recurring-clock': {
+    steps: ['mcp-clock', 'api-clock', 'ui-once'],
+    reason: 'local: the poller’s minute schedule is dev’s — runs on dev',
+  },
   'habit-nudges-fire': {
     steps: ['chain-setup', 'flux-fire', 'log-fire'],
     reason:

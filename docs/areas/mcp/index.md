@@ -165,17 +165,17 @@ followUpEstimateMin?, followUpBufferMin?}`** ([tasks/split.md](../tasks/split.md
   the app's pickers hide it, existing tasks keep the label — and `active:true` restores it (the same as
   Settings → Retire / Restore). `isWork` here is forward-only; the app's `setCategoryWork` (backfill past sessions) stays unexposed, as does
   `deleteCategory` (reassign-everything).
-- **Stale planned tasks lag.** The stale-planned sweep runs inside `getDay`, which no tool calls (`get_day` reads the
-  stored row through `peekDay`, on purpose) — so
-  `list_tasks status=planned` / `list_backlog` still show yesterday's leftovers as planned until the app is
-  opened that day ([TECH §taskPlans](../../arch/TECH.md)). A timed task is never planned (it's on Today on
+- **Stale planned tasks can lag.** The stale-planned sweep runs inside `getDay`, which no tool calls (`get_day` reads the
+  stored row through `peekDay`, on purpose), and at the day's start for a user on the series clock
+  ([tasks/recurring](../tasks/recurring.md) D10). For anyone else, `list_tasks status=planned` / `list_backlog` still
+  show yesterday's leftovers as planned until the app is opened that day ([TECH §taskPlans](../../arch/TECH.md)). A timed task is never planned (it's on Today on
   its day, by its time): `update_task status=planned` on one is moved back to backlog by that same sweep — bar a
   recurring occurrence due after its day, planned like an untimed task ([tasks/recurring](../tasks/recurring.md) D8).
 - **`delete_task`** is a tombstone (no restore tool) that also tombstones the task's plans + attachments
   (deleting their stored bytes, as `delete_attachment` does) and **deletes its linked Google Calendar event**. It checks the id first — the backend's `deleteTask`
   is idempotent, so a typo'd id would otherwise report success — and answers the title from that read (as last read; reads are eventually consistent), so a client can confirm it deleted the right one. Refused on a recurring occurrence
-  (`seriesId` set), matching the UI — a tombstoned occurrence isn't alive, so `getDay` would respawn it
-  ([tasks/recurring](../tasks/recurring.md) §4); cancel it, or `stop_series`, instead.
+  (`seriesId` set), matching the UI: cancel it, or `stop_series`, instead, which keep the history
+  ([tasks/recurring](../tasks/recurring.md) D10 — a deleted one would stay deleted).
 - **Rename** is a new contract method, `setTaskTitle` (allowed at any status; with auto-sync on it also
   renames a linked calendar event). Exposed as `update_task.title`.
 - **Calendar** events are created **from a task only** (the schema has nowhere to pin a standalone event).

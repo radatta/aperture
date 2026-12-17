@@ -358,11 +358,13 @@ describe('createApiClient', () => {
       'deleteLogEntry',
       'deleteMock',
       'deleteNutritionTargets',
+      'deleteOccurrence',
       'deletePlace',
       'deleteSeries',
       'deleteSitting',
       'deleteStory',
       'deleteTask',
+      'editSeries',
       'finishTask',
       'importFuel',
       'lcSittingEvents',
@@ -783,6 +785,105 @@ describe('createApiClient', () => {
 
     it('a deleted object is gone at 403 (no ListBucket, so S3 hides NoSuchKey) or 404', () => {
       expect([403, 404, 200, 500].map(isGone)).toEqual([true, true, false, false]);
+    });
+  });
+
+  describe('recurring series', () => {
+    // A fake BFF with one series: the poller may spawn between any two calls while it is active.
+    const seriesBff = (over: { failDelete?: string; lateAtEnd?: boolean } = {}) => {
+      const tasks = new Map([
+        ['o1', 'S'],
+        ['o2', 'S'],
+        ['other', 'X'],
+      ]);
+      const calls: string[] = [];
+      const saved: { id?: string }[] = [];
+      let listed = true;
+      let late = true;
+      const fetch: FetchLike = async (url, init) => {
+        const method = url.split('/api/')[1]!;
+        const id = (JSON.parse(init.body as string) as { args: string[] }).args[0]!;
+        if (method === 'upsertSeries') saved.push(id as { id?: string });
+        if (method === 'listSeries') return reply(200, listed ? [{ id: 'S' }] : []);
+        if (method !== 'listTasks') calls.push(`${method} ${id}`);
+        if (method === 'listTasks')
+          return reply(
+            200,
+            [...tasks].map(([t, seriesId]) => ({ id: t, seriesId })),
+          );
+        if (method === 'getTask') return reply(200, { id, seriesId: tasks.get(id) ?? null });
+        if (method === 'deleteTask') {
+          if (id === over.failDelete) return reply(400, { error: 'throttled' });
+          tasks.delete(id);
+          // a pass under way when the series was stopped lands its copy
+          if (late) tasks.set('late', 'S');
+          late = false;
+        }
+        if (method === 'deleteSeries') {
+          listed = false;
+          if (over.lateAtEnd) tasks.set('last', 'S');
+        }
+        return reply(200, null);
+      };
+      const ledger = memLedger();
+      ledger.append({ run: 'r', op: 'created', id: 'S', via: SERIES_VIA });
+      return {
+        api: createApiClient({ fetch, token: () => 't', ledger, run: 'r' }),
+        tasks,
+        calls,
+        saved,
+      };
+    };
+
+    it('deleteSeries stops it, deletes every occurrence, a late one too, and deletes it last', async () => {
+      const { api, tasks, calls } = seriesBff();
+      await api.writes.deleteSeries('S');
+      expect(calls).toEqual([
+        'deactivateSeries S',
+        'deleteTask o1',
+        'deleteTask o2',
+        'deleteTask late',
+        'deleteSeries S',
+      ]);
+      expect([...tasks.keys()]).toEqual(['other']);
+    });
+
+    it('deleteSeries keeps the series when an occurrence won’t go, so the next sweep still finds it', async () => {
+      const { api, calls } = seriesBff({ failDelete: 'o2' });
+      await expect(api.writes.deleteSeries('S')).rejects.toThrow('throttled');
+      expect(calls).not.toContain('deleteSeries S');
+    });
+
+    it('deleteSeries finishes an occurrence left after the series went, on a second run', async () => {
+      const over = { lateAtEnd: true, failDelete: 'last' as string | undefined };
+      const { api, tasks, calls } = seriesBff(over);
+      await expect(api.writes.deleteSeries('S')).rejects.toThrow('throttled');
+      over.failDelete = undefined;
+      calls.length = 0;
+      await api.writes.deleteSeries('S'); // gone from the list: no stop, no second delete of it
+      expect(calls).toEqual(['deleteTask last']);
+      expect([...tasks.keys()]).toEqual(['other']);
+    });
+
+    it('editSeries writes only a recorded series, under its own id', async () => {
+      const { api, saved } = seriesBff();
+      const input = { title: 'x', rule: { kind: 'daily' as const } };
+      await expect(api.writes.editSeries('X', input, '2026-11-04')).rejects.toThrow();
+      await api.writes.editSeries('S', input, '2026-11-04');
+      expect(saved).toEqual([
+        expect.objectContaining({ id: 'S', title: 'x', anchorDate: '2026-11-04' }),
+      ]);
+    });
+
+    it('deleteOccurrence deletes only a task of a recorded series', async () => {
+      const { api, calls } = seriesBff();
+      await expect(api.writes.deleteOccurrence('S', 'other')).rejects.toThrow(
+        'not an occurrence of',
+      );
+      await expect(api.writes.deleteOccurrence('X', 'other')).rejects.toThrow();
+      expect(calls.filter((c) => c.startsWith('deleteTask'))).toEqual([]);
+      await api.writes.deleteOccurrence('S', 'o1');
+      expect(calls).toContain('deleteTask o1');
     });
   });
 

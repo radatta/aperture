@@ -444,7 +444,8 @@ export class Repo {
         updatedAt: Math.max(now, p.updatedAt + 1),
       });
   }
-  // The rep a sitting spawns, written only if absent: two racing Starts for one sitting make one rep.
+  // Written only if absent (a tombstone counts as there): the rep a sitting spawns, so two racing Starts make
+  // one, and a series' occurrence, so the app and the poller make one and a deleted one stays deleted.
   async putTaskIfAbsent(t: Task): Promise<boolean> {
     try {
       await this.writes.putIf(await this.taskItemArmed(t), null);
@@ -654,6 +655,11 @@ export class Repo {
     await this.writes.batchPut(await mapLimit(tasks, 8, (t) => this.taskItemArmed(t)));
     return tasks;
   }
+  // A task's row as stored, its tombstone included (getTask hides one): whether an occurrence's fixed id is taken.
+  async getTaskRow(id: string): Promise<Task | null> {
+    const it = await this.doc.get(this.p(), sk.task(id), { consistent: true });
+    return it ? toEntity<Task>(it) : null;
+  }
   // A task as the poller re-reads it, strongly, with its arm time (rows from before the stamp: updatedAt).
   async getTaskForRemind(id: string): Promise<{ task: Task; armedAt: number } | null> {
     const it = await this.doc.get(this.p(), sk.task(id), { consistent: true });
@@ -712,6 +718,14 @@ export class Repo {
       if (prevSk !== nextSk) await this.writes.delete(this.p(), prevSk);
     }
     return row;
+  }
+  // Written only if that key holds no row, a tombstone included: a spawn repeated after a kill, or two racing.
+  async putPlanIfAbsent(p: TaskPlan): Promise<void> {
+    try {
+      await this.writes.putIf(planItem(this.userId, p), null);
+    } catch (err) {
+      if (!(err instanceof ConditionFailedError)) throw err;
+    }
   }
   // A plan row by its SK (a remind-index hit carries it), strongly consistent: a plan moved or deleted a
   // moment ago must not ping. With its arm time, like getTaskForRemind.

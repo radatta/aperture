@@ -16,6 +16,7 @@ import { bodyContract } from './fuel/bodyContract';
 import { FUTURE_DAY_ERROR, TIMED_NO_PLAN_ERROR } from './machines';
 import { PULSE_GRACE_MIN, PULSE_PARENT_ERROR, PULSE_WINDOW_MIN } from './pulse';
 import {
+  occurrenceId,
   SERIES_MONTH_DAY_ERROR,
   SERIES_OFFSET_ERROR,
   SERIES_TIME_ERROR,
@@ -1869,6 +1870,32 @@ export function runApiContract(
       const occurrences = (await api.listTasks()).filter((t) => t.seriesId === s.id);
       expect(occurrences).toHaveLength(1);
       expect(await api.listPlansForDay('2026-08-05')).toHaveLength(0);
+    });
+
+    it('series: an occurrence has a fixed id, and a deleted one is not made again', async () => {
+      at('2026-08-04');
+      const s = await api.upsertSeries({
+        title: 'Water the plants',
+        categoryId: null,
+        defaultEstimateMin: 10,
+        rule: { kind: 'daily' },
+        anchorDate: '2026-08-01',
+      });
+      await api.getDay('2026-08-04');
+      const id = occurrenceId(s.id, '2026-08-04');
+      const mine = async () => (await api.listTasks()).filter((t) => t.seriesId === s.id);
+      expect((await mine()).map((t) => t.id)).toEqual([id]);
+
+      await api.deleteTask(id);
+      await api.getDay('2026-08-04');
+      await api.getDay('2026-08-04');
+      expect(await mine()).toHaveLength(0);
+      expect(await api.listPlansForDay('2026-08-04')).toHaveLength(0);
+
+      // The next day is its own occurrence.
+      at('2026-08-05');
+      await api.getDay('2026-08-05');
+      expect((await mine()).map((t) => t.id)).toEqual([occurrenceId(s.id, '2026-08-05')]);
     });
 
     it('day: a missed occurrence the series does not replace today goes to backlog', async () => {

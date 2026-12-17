@@ -57,8 +57,9 @@ impls: `LiveGoogle` (real `fetch` + SSM, rolled by hand — no `googleapis` lib)
 (testMode), `InMemoryGoogle` (stateful test fake). Both seams are switched together in `handleRpc`.
 
 **A second busy reader: the push poller.** The Log and Flux nudges' calendar hold reads busy time the Day view's way
-through the poller's own `LiveGoogle`, never a write. What holds a nudge and for how long:
-[reminders §2b](../tasks/reminders.md#log-and-flux); the grant: [INFRA §4](../../arch/INFRA.md).
+through the poller's own `LiveGoogle`. What holds a nudge and for how long:
+[reminders §2b](../tasks/reminders.md#log-and-flux); the grant: [INFRA §4](../../arch/INFRA.md). The poller writes one thing: the
+event of a timed repeating task it makes at the day's start ([recurring](../tasks/recurring.md) D10).
 
 **Blast-radius safety rule:** the `calendar.events` scope can touch any event, but Aperture only ever
 patches/deletes an event whose `eventId` it stored (`task.gcalEventId`, on `gcalAccountId` +
@@ -138,16 +139,16 @@ the event's _start_, so the phone's calendar alerts when the block starts and Ap
 deadline. A patch merges, so existing events pick it up on their next edit; there is no backfill. It is always
 on, with no toggle; reverting it is one line in `liveGoogle.ts`.
 
-| Task change                                       | Event                                                                                                                    |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| gains a time (create, edit, bulk, MCP) — no event | created                                                                                                                  |
-| a timed series occurrence spawned by `getDay`     | created, like a timed create — inside the bulk budget, the rest marked for Retry ([recurring](../tasks/recurring.md) D8) |
-| gains a time — a block already exists             | **moved** to end at the deadline (no duplicate)                                                                          |
-| day / time / estimate / title changes             | patched (`events.patch`) — **only what the event lacks** (the window moves as one)                                       |
-| untimed task with a block, renamed                | title patched; a day move leaves it (gcal owns that clock)                                                               |
-| time or day cleared                               | deleted, pointers cleared                                                                                                |
-| done                                              | left alone · cancel → delete-on-cancel (above)                                                                           |
-| a **parent** (has parts) with a time              | its **due marker**: 15 min ending at the deadline, free, graphite — moved by a due change (Parent + parts, below)        |
+| Task change                                          | Event                                                                                                                         |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| gains a time (create, edit, bulk, MCP) — no event    | created                                                                                                                       |
+| a timed series occurrence spawned (poller, `getDay`) | created, like a timed create — inside its time budget, the rest marked for Retry ([recurring](../tasks/recurring.md) D8, D10) |
+| gains a time — a block already exists                | **moved** to end at the deadline (no duplicate)                                                                               |
+| day / time / estimate / title changes                | patched (`events.patch`) — **only what the event lacks** (the window moves as one)                                            |
+| untimed task with a block, renamed                   | title patched; a day move leaves it (gcal owns that clock)                                                                    |
+| time or day cleared                                  | deleted, pointers cleared                                                                                                     |
+| done                                                 | left alone · cancel → delete-on-cancel (above)                                                                                |
+| a **parent** (has parts) with a time                 | its **due marker**: 15 min ending at the deadline, free, graphite — moved by a due change (Parent + parts, below)             |
 
 - **Timed only** — no all-day events for day-only tasks; a rename or estimate change alone never
   creates one (so an event you removed by hand isn't resurrected).

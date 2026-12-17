@@ -23,7 +23,7 @@ All rules live in one file, `packages/shared/src/parts.ts`, which both `ApiClien
 - Its estimate is the live sum of its parts; `estimateMin`/`bufferMin` stay null, and a write is refused.
 - Work it would have had of its own ("proofread + submit") is a part.
 - Only a task never worked on can become a parent (`assertParentEligible` / `canBecomeParent`: no `startedAt`, no logged time), since its logged time would have nowhere to go. A started task is split instead, which keeps that work as Part 1.
-- A roll rep or a recurring occurrence can't become a parent either. Each is one rep of a repeating thing: the roll would re-plan it onto Today, and the series would respawn it once its plan row went (review round 1). Nor is one split (D11).
+- A roll rep or a recurring occurrence can't become a parent either. Each is one rep of a repeating thing: the roll would re-plan it onto Today, and the series' sweep would cancel it for the next copy (review round 1 gave a respawn, since fixed). Nor is one split (D11).
 - **Taking its first part** (`becomeParent`): its estimate clears, its plan rows are tombstoned, and any calendar block is removed. If it was planned, the batch's first part takes its spot on the plan (same day and order, sized to the part).
 
 **D3. Marking a parent done is a hard block while any part is open.**
