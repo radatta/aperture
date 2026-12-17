@@ -20,7 +20,7 @@ Stay ambitious and productive **and** get more mindful/balanced — with a hard 
 
 ### Why earlier versions of this app failed (design against these)
 
-1. **Inconsistency, not features.** The functionality existed and still lost to habit: the task list drifted back into the user's head and the morning/night check-in lapsed. → **The #1 job of v1 is to earn a daily ritual without relying on willpower.** No guilt-streaks (they invite rebellion or bad feeling); the pull has to be that the home is genuinely worth opening.
+1. **Inconsistency, not features.** The functionality existed and still lost to habit: the task list drifted back into the user's head and the morning/night check-in lapsed. → **The #1 job of v1 is to earn a daily ritual without relying on willpower.** No guilt-streaks (they invite rebellion or bad feeling); the pull has to be that the home is genuinely worth opening. Since 2026-12, at the user's ask, two opt-out push nudges help the habits along — Log after a quiet stretch, Flux toward a daily target ([reminders §2b](../areas/tasks/reminders.md)) — within set hours, capped, held through calendar events, and worded as facts and counts, never "missed".
 2. **Bland UI.** Pre-AI, all the effort went to function, and nothing about the app invited a return. → Smooth, quiet, considered UI is a v1 requirement, not polish-later.
 
 ### Two premises that define the product
@@ -195,7 +195,7 @@ Tasks + pomodoro sessions carry a category (drives the time-budget glance + week
 7. **Offline data editing** — v1 is online-first (DynamoDB is the source of truth, so multi-device sync is automatic — laptop + phone share one store). Full offline editing + a sync-on-reconnect write queue is deferred. Since built, in part: crash-safe outboxes for capture ([quick-add](../areas/tasks/quick-add.md)) and for Flux sets ([flux](../areas/flux/index.md)).
 8. **Deeper reflection modules** — decision journal, commonplace book, intentions-as-module, values, future-self letters. The task-estimation calibration already delivers the "data about one's own overconfidence" hit in v1. Since built, in part: one optional reflection line per finished task ([reflection](../areas/tasks/reflection.md)).
 
-**Never:** XP / badges / levels · guilt-streaks · daily policing of non-work life · storing mood as a number.
+**Never:** XP / badges / levels · guilt-streaks · daily policing of non-work life · storing mood as a number · a nudge that says "missed" or "you haven't" (the habit nudges state facts and counts only).
 
 ---
 
@@ -206,6 +206,6 @@ Pointers only; each `areas/` doc owns its design and decision log. The whole map
 - **Home** — [right now + coming up](../areas/home/right-now.md) (the daytime home) · [Rolls](../areas/home/rolls.md) · the Day shape card ([calendar](../areas/calendar/index.md)).
 - **Tasks** — [due dates + times](../areas/tasks/due-dates.md) · [parent + parts](../areas/tasks/parts.md) and [split](../areas/tasks/split.md) · [recurring cadences](../areas/tasks/recurring.md) · [lenses](../areas/tasks/lenses.md) (Today · Week · Backlog · Done) · the [task editor](../areas/tasks/task-editor.md) · [notes](../areas/tasks/notes.md) · [attachments](../areas/tasks/attachments.md) · [reflection](../areas/tasks/reflection.md) · [life areas](../areas/tasks/areas.md) · [calibration integrity](../areas/calibration/integrity.md).
 - **Capture** — [quick add](../areas/tasks/quick-add.md) (Claude Sonnet parse) · [bulk add](../areas/tasks/bulk-add.md) · [private log entries](../areas/log/index.md).
-- **Out in the world** — [places](../areas/tasks/places.md) (errand lists + an iPhone Shortcut) · [reminders](../areas/tasks/reminders.md) (Web Push) · [Google Calendar](../areas/calendar/index.md), two-way.
+- **Out in the world** — [places](../areas/tasks/places.md) (errand lists + an iPhone Shortcut) · [reminders](../areas/tasks/reminders.md) (Web Push, and the Log and Flux habit nudges) · [Google Calendar](../areas/calendar/index.md), two-way.
 - **Modules** — [Fuel](../areas/fuel/index.md) · [Finances](../areas/finances/index.md) · [Flux](../areas/flux/index.md) · [Recruiting](../areas/recruiting/index.md) (LeetCode sittings + the Safari extension, the [story bank](../areas/recruiting/story-bank.md)).
 - **Reach** — the [MCP connector](../areas/mcp/index.md): Claude Code and claude.ai read and write Aperture, with voice capture and a Raycast hotkey.

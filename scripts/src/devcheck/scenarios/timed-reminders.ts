@@ -71,13 +71,16 @@ export function pushKeys(): DevSubscribePushInput['keys'] {
   };
 }
 // Every nudge the poller sends on its own clock: the rituals' and Fuel's.
+// Log and Flux are off for the whole run already (pipeline.ts); off here too, and NUDGES_ON leaves them off.
 const NUDGES_OFF = {
   nudgeMorning: false,
   nudgeNight: false,
   nudgeFuelLog: false,
   nudgeFuelProtein: false,
+  nudgeJournal: false,
+  nudgeFlux: false,
 };
-const NUDGES_ON = {
+export const NUDGES_ON = {
   nudgeMorning: true,
   nudgeNight: true,
   nudgeFuelLog: true,

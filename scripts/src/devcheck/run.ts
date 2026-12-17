@@ -58,6 +58,7 @@ import type { Scenario } from './scenario';
 import { pickSlot } from './slot';
 import {
   SCENARIOS,
+  ownRunSkip,
   probeSkip,
   selectFeature,
   selectScenarios,
@@ -276,7 +277,13 @@ async function main(): Promise<number> {
     now: Date.now,
     sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
   };
-  const skip = probeSkip(slow);
+  const probe = probeSkip(slow);
+  const ownRun = ownRunSkip(args.tier, slow, scenarios);
+  const skip = (id: string, step: { cost?: 'slow' }) => probe(id) ?? ownRun(id, step);
+  for (const s of scenarios) {
+    const owed = ownRun(s.id, { cost: 'slow' });
+    if (owed) log(`${s.id} owed — ${owed}`);
+  }
   // One deploy wait, shared by the lanes — whichever asks first waits (in serial, the iPhone lane), and neither sends a
   // step before it confirmed the build.
   let deployed: Promise<DeployRun> | undefined;

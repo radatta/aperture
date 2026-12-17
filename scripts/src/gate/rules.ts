@@ -263,6 +263,11 @@ export const INPUT_RULES: InputRule[] = [
     why: 'reads rpc.ts as text (the header names it pins)',
   },
   {
+    inputs: ['packages/shared/src/nudges.ts'],
+    tests: ['scripts/src/devcheck/api.test.ts'],
+    why: 'reads nudges.ts as text',
+  },
+  {
     inputs: ['packages/shared/src/coach.ts'],
     tests: [
       'scripts/src/devcheck/api.test.ts',

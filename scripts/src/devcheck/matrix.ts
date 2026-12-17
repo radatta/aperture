@@ -31,6 +31,7 @@ export function matrixProblems(scenarios: Scenario[], root: string, fs: MatrixFs
     if (slow.length && !sc.slowPaths?.some((g) => g.trim()))
       p(`step ${slow.map((s) => s.id).join(', ')} is slow but the scenario declares no slowPaths`);
     if (!slow.length && sc.slowPaths) p('declares slowPaths but no slow step');
+    if (!slow.length && sc.ownRun) p('is an own run but has no slow step');
     for (const s of sc.steps) {
       if (!STEP_ENTRIES.includes(s.entry))
         p(`step ${s.id} claims entry ${s.entry}, which no step can drive yet`);
@@ -39,6 +40,9 @@ export function matrixProblems(scenarios: Scenario[], root: string, fs: MatrixFs
     }
     for (const row of sc.rows) {
       const by = sc.steps.filter((s) => s.proves?.includes(row.id));
+      // A row is judged on the steps that ran, so a cheap one beside an owed one would read as a pass.
+      if (sc.ownRun && new Set(by.map((s) => s.cost)).size > 1)
+        p(`row ${row.id} is proven by both a cheap step and an own-run one — split it`);
       if (row.offDev && row.needsYou !== undefined)
         p(`row ${row.id} is both off dev and needs you`);
       if (row.needsYou !== undefined) {

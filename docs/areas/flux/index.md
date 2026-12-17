@@ -66,6 +66,9 @@ for a state the user acts on, or a tap mid-set, breaks this rule. The user set i
   CPU, the GPU-boot mark and the set outbox (`aperture.flux.outbox`) are per device (`aperture.flux.*` in `localStorage`): voices differ per OS, and
   the delegate is a property of the device.
 
+- **The Flux nudge** ([reminders §2b](../tasks/reminders.md)): a push nudge toward a daily target of sessions. A stopped-early
+  set counts toward a session: opening Flux is the habit, not each set.
+
 ## 2. Where it lives
 
 | Path                                              | What                                                                                                                                                                                                                                                                                                                                                                     |

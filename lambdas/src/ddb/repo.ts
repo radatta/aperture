@@ -12,6 +12,7 @@ import type {
   CoachDay,
   CoachFocus,
   FluxSet,
+  HabitKind,
   Day,
   Habit,
   HabitCheck,
@@ -98,6 +99,8 @@ export interface PushArmRow {
   nudgeNight?: number;
   nudgeFuelLog?: number;
   nudgeFuelProtein?: number;
+  nudgeJournal?: number;
+  nudgeFlux?: number;
   updatedAt: number;
 }
 
@@ -142,11 +145,27 @@ export interface PushQueue {
   retries: PushRetryRow[];
   misses: PushMissRow[];
 }
+// The habit nudges' state, written by the poller alone (push/habits.ts): per kind, the activity as last
+// read (a cache — activity only moves a due time later, so a quiet tick trusts it until then), a held
+// nudge and the last drop; and when the poller first saw the user, so a deploy never pings.
+export interface PushHabitKindState {
+  activityAt: number | null;
+  done: number; // Flux sessions on `doneDay`
+  doneDay: string | null;
+  hold: { dueAt: number; sendAt: number } | null;
+  dropAt: number | null;
+}
+export interface PushHabitState {
+  firstSeen: number;
+  kinds: Partial<Record<HabitKind, PushHabitKindState>>;
+  updatedAt: number;
+}
 // What one poller tick reads of a user's own rows, in one Query: the send queue, the dedup rows and the
 // Send-test rows (pq#, psent#, ptest# sort next to each other; nothing else falls between).
 export interface PushRows extends PushQueue {
   sent: PushSentRow[];
   tests: PushTestRow[];
+  habit: PushHabitState | null;
 }
 // This user's last send and last error, as Settings' health line shows them.
 export interface PushUserHealth {
@@ -566,6 +585,19 @@ export class Repo {
     return (await this.doc.query(this.p(), sk.fluxAllPrefix(), opts)).map((i) =>
       toEntity<FluxSet>(i),
     );
+  }
+  // One range read over [from, to]'s day buckets (the habit nudges' activity read), tombstones included.
+  async listFluxRange(
+    from: string,
+    to: string,
+    opts?: { consistent?: boolean },
+  ): Promise<FluxSet[]> {
+    const rows = await this.doc.query(this.p(), sk.fluxAllPrefix(), {
+      ...opts,
+      from: `${sk.fluxAllPrefix()}${from}#`,
+      to: `${sk.fluxAllPrefix()}${to}#${SK_END}`,
+    });
+    return rows.map((i) => toEntity<FluxSet>(i));
   }
   async findFluxSet(id: string, opts?: { consistent?: boolean }): Promise<FluxSet | null> {
     return (await this.listAllFluxSets(opts)).find((f) => f.id === id) ?? null;
@@ -1358,7 +1390,7 @@ export class Repo {
   // tick. A range over `pq#` … `ptest#` (keys.test.ts pins that nothing else sorts in it): one request
   // where the sweep made two (psent#, ptest#).
   async listPushRows(): Promise<PushRows> {
-    const out: PushRows = { retries: [], misses: [], sent: [], tests: [] };
+    const out: PushRows = { retries: [], misses: [], sent: [], tests: [], habit: null };
     const items = await this.doc.query(this.p(), 'p', {
       consistent: true,
       from: sk.pushQueuePrefix(),
@@ -1369,8 +1401,20 @@ export class Repo {
       else if (it.SK.startsWith(sk.pushMissPrefix())) out.misses.push(toEntity<PushMissRow>(it));
       else if (it.SK.startsWith(sk.pushSentPrefix())) out.sent.push(toEntity<PushSentRow>(it));
       else if (it.SK.startsWith(sk.pushTestPrefix())) out.tests.push(toEntity<PushTestRow>(it));
+      else if (it.SK === sk.pushHabit()) out.habit = toEntity<PushHabitState>(it);
     }
     return out;
+  }
+  // Lands only while the stored row is still at `expectedUpdatedAt` (null: none yet). false = lost — the
+  // row is a cache, so the next tick recomputes it.
+  async putPushHabitIf(row: PushHabitState, expectedUpdatedAt: number | null): Promise<boolean> {
+    try {
+      await this.writes.putIf(entityItem(this.userId, sk.pushHabit(), row), expectedUpdatedAt);
+      return true;
+    } catch (err) {
+      if (err instanceof ConditionFailedError) return false;
+      throw err;
+    }
   }
   async listPushQueue(): Promise<PushQueue> {
     const { retries, misses } = await this.listPushRows();

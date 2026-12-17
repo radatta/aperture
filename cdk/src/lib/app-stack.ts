@@ -512,6 +512,7 @@ export class ApertureAppStack extends Stack {
       table,
       appUrl,
       vapidPrivateKeyArn: `${pushSsmBase}/vapid_private_key`,
+      googleSsmArn: ssmBase,
     });
 
     new CfnOutput(this, 'AppUrl', { value: appUrl }); // custom domain if set, else CloudFront; also the API base (/api/* same origin)

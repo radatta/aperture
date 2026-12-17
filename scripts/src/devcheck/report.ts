@@ -4,7 +4,7 @@
 import { budgetLine } from './budget';
 import type { ReasonCode } from './errors';
 import type { IosJobSummary } from './ios';
-import type { EntryPoint, RowKind } from './scenario';
+import { isOwnRunNote, type EntryPoint, type RowKind } from './scenario';
 
 // needs-you: the step said so itself (scenario.ts needsYou) — nothing broke, the user has to do something
 // first; the scenario's later steps carry it too, since they never ran because of it.
@@ -105,13 +105,24 @@ export interface RunResult {
   lanes?: { mode: 'one-user' | 'serial' | 'parallel'; browserMs?: number; iphoneMs?: number };
 }
 
+// An own-run scenario's row a full run left for its own run (scenario.ts ownRun): unproven until that run's report.
+const isOwed = (x: RowResult) => x.status === 'deferred' && isOwnRunNote(x.note);
+const owedRows = (rs: RowResult[]) => rs.map((x) => `${x.scenario}/${x.row}`).join(', ');
+
 const STATUS_DETAIL_MAX = 200;
 // `FAIL: <codes>` exactly for a step-only failure (a step's text is in its row; readers match the bare line), then the harness
 // failures' detail on one line — their one-liners name their cause, so the code isn't repeated here.
 export function statusLine(r: RunResult): string {
-  // A PASS that skipped the iPhone checks is never a bare PASS. A FAIL keeps its exact line (readers match
-  // it); the report's header carries the iOS line under it.
-  if (r.status === 'PASS' && r.ios?.unavailable) return `PASS — ${iosNotRun(r.ios.unavailable)}`;
+  // A PASS that skipped the iPhone checks, or left an own run owed, is never a bare PASS. A FAIL keeps its exact line
+  // (readers match it); the report's header carries the iOS line under it, its own list the owed rows.
+  if (r.status === 'PASS') {
+    const owed = r.coverage.filter(isOwed);
+    const not = [
+      ...(r.ios?.unavailable ? [iosNotRun(r.ios.unavailable)] : []),
+      ...(owed.length ? [`OWED (own run): ${owedRows(owed)}`] : []),
+    ];
+    if (not.length) return `PASS — ${not.join(' · ')}`;
+  }
   if (r.status !== 'FAIL') return r.status;
   const line = `FAIL: ${[...new Set(r.codes)].join(', ')}`;
   if (!r.failures.length) return line;
@@ -142,14 +153,15 @@ const deferredItem = (x: RowResult) =>
 const isUnproven = (x: RowResult) => x.status === 'fail' || x.status === 'skipped';
 const counts = (rs: RowResult[], lead = 'Proven on dev') => {
   const n = (...st: RowStatus[]) => rs.filter((x) => st.includes(x.status)).length;
-  return `${lead} **${n('pass')}** · off dev **${n('off-dev')}** · needs you **${n('needs-you')}** · deferred **${n('deferred')}** · not proven **${rs.filter(isUnproven).length}**`;
+  const owed = rs.filter(isOwed).length;
+  return `${lead} **${n('pass')}** · off dev **${n('off-dev')}** · needs you **${n('needs-you')}** · deferred **${n('deferred') - owed}**${owed ? ` · owed **${owed}**` : ''} · not proven **${rs.filter(isUnproven).length}**`;
 };
 const table = (rs: RowResult[]) => [
   '| Scenario | Row | Kind | Entry | Proven by | Result |',
   '| --- | --- | --- | --- | --- | --- |',
   ...rs.map(
     (x) =>
-      `| ${x.scenario} | ${cell(x.what)} | ${x.kind} | ${x.entry} | ${cell(x.provenBy)} | ${ROW_LABEL[x.status]} |`,
+      `| ${x.scenario} | ${cell(x.what)} | ${x.kind} | ${x.entry} | ${cell(x.provenBy)} | ${isOwed(x) ? 'owed' : ROW_LABEL[x.status]} |`,
   ),
 ];
 function notProven(rs: RowResult[], h: string): string[] {
@@ -167,7 +179,7 @@ function notProven(rs: RowResult[], h: string): string[] {
 }
 // Slow rows this run didn't take: their own list, so a deferral is never mistaken for a pass.
 function deferredList(rs: RowResult[], h: string): string[] {
-  const d = rs.filter((x) => x.status === 'deferred');
+  const d = rs.filter((x) => x.status === 'deferred' && !isOwed(x));
   if (!d.length) return [];
   return [
     '',
@@ -176,6 +188,21 @@ function deferredList(rs: RowResult[], h: string): string[] {
     '_Not run: the branch touches none of these scenarios’ slow paths and no `--feature` names them. `--tier all` runs them._',
     '',
     ...d.map(deferredItem),
+  ];
+}
+
+// Own-run rows this full run left: apart from the slow tier's, since for the all-clear they count as unproven until
+// their own run's report shows them.
+function owedList(rs: RowResult[], h: string): string[] {
+  const owed = rs.filter(isOwed);
+  if (!owed.length) return [];
+  return [
+    '',
+    `${h} Owed (own run)`,
+    '',
+    '_**Not proven by this run**, and not covered: each needs its own run’s report before the all-clear (DEV-CHECK.md → Own run)._',
+    '',
+    ...owed.map((x) => `- ${x.scenario}/${x.row}: ${x.what} — ${x.note}`),
   ];
 }
 
@@ -221,6 +248,7 @@ function renderCoverage(
       '',
       ...table(rows),
       ...notProven(rows, '###'),
+      ...owedList(rows, '###'),
       ...deferredList(rows, '###'),
     ];
   // selectFeature guarantees each feature scenario ran and declares rows; never paste an empty section anyway.
@@ -238,6 +266,7 @@ function renderCoverage(
     '',
     ...table(mine),
     ...notProven(mine, '####'),
+    ...owedList(mine, '####'),
     ...deferredList(mine, '####'),
     ...pasteLists(mine, '####', status),
   );
@@ -256,6 +285,7 @@ function renderCoverage(
           )}`,
       ),
       ...notProven(others, '####'),
+      ...owedList(others, '####'),
       ...deferredList(others, '####'),
     );
   return lines;

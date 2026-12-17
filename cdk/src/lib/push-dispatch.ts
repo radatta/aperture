@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { Duration, RemovalPolicy, Stack } from 'aws-cdk-lib';
+import { Duration, RemovalPolicy, Stack, Validations } from 'aws-cdk-lib';
 import type * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
@@ -23,6 +23,7 @@ export interface PushDispatchProps {
   table: dynamodb.Table;
   appUrl: string; // the stage's app origin: every tap-through link, and the VAPID `sub` (D13)
   vapidPrivateKeyArn: string; // arn:…:parameter/aperture/<stage>/push/vapid_private_key — nothing wider
+  googleSsmArn: string; // arn:…:parameter/aperture/<stage>/google — the habit nudges' calendar hold reads under it
 }
 
 // The reminder poller (lambdas/src/pushDispatch.ts, reminders.md): every minute, EventBridge Scheduler
@@ -36,8 +37,8 @@ export class PushDispatch extends Construct {
 
   constructor(scope: Construct, id: string, props: PushDispatchProps) {
     super(scope, id);
-    const { stage, table, appUrl, vapidPrivateKeyArn } = props;
-    const { account } = Stack.of(this);
+    const { stage, table, appUrl, vapidPrivateKeyArn, googleSsmArn } = props;
+    const { account, region } = Stack.of(this);
 
     // Created here (not left to Lambda) so it gets a retention; safe because the group is new.
     const logGroup = new logs.LogGroup(this, 'Logs', {
@@ -84,6 +85,25 @@ export class PushDispatch extends Construct {
     this.fn.addToRolePolicy(
       new iam.PolicyStatement({ actions: ['ssm:GetParameter'], resources: [vapidPrivateKeyArn] }),
     );
+    // The habit nudges' calendar hold (reminders.md → §2b) reads busy time as the BFF does: the Google
+    // client creds and each account's refresh token, read only — the client writes SSM only at connect and
+    // remove, which stay the BFF's. So this role can read every connected account's refresh token (INFRA).
+    this.fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['ssm:GetParameter'],
+        resources: [
+          `${googleSsmArn}/client_id`,
+          `${googleSsmArn}/client_secret`,
+          `${googleSsmArn}/tokens/*`,
+        ],
+      }),
+    );
+    // cdk-nag matches acks by id across the app, so this repeats the BFF's; kept so the function states its
+    // own wildcard. The statement, not the ack, does the scoping (the workaround: app-stack.ts ackLambdaIam).
+    this.fn.node.addMetadata(Validations.ACKNOWLEDGED_RULES_METADATA_KEY, {
+      [`AwsSolutions-IAM5[Resource::arn:<AWS::Partition>:ssm:${region}:<AWS::AccountId>:parameter/aperture/${stage}/google/tokens/*]`]:
+        'Per-account refresh tokens live at .../google/tokens/<sub>/refresh_token; the dynamic <sub> needs the trailing wildcard. Read only.',
+    });
 
     // Every minute, never retried. L1 with its own role so the invoke grant is the exact function ARN, in
     // its own one-schedule group: Scheduler checks the trust policy's SourceArn against the group's ARN,

@@ -155,8 +155,8 @@ is [steps-shortcut.md](steps-shortcut.md).
 
 ## 7. Nudges
 
-Two push kinds on the existing poller (`lambdas/src/push/fuelNudges.ts`, the rules in
-`packages/shared/src/fuel/nudges.ts`), each with a Settings › Notifications toggle, on by default:
+Two push kinds of the poller's one nudge source (`lambdas/src/push/nudges.ts`; Fuel's decider is `fuelNudges.ts`, the
+rules `packages/shared/src/fuel/nudges.ts`), each with a Settings › Notifications toggle, on by default:
 
 | Kind          | When                                                                                            | Toggle             |
 | ------------- | ----------------------------------------------------------------------------------------------- | ------------------ |
@@ -165,13 +165,13 @@ Two push kinds on the existing poller (`lambdas/src/push/fuelNudges.ts`, the rul
 
 - Both need a live target on the day: without one, Fuel isn't in use.
 - Never caught up, sent once a day, and gated by the toggle and its arm stamp. A tap opens `/fuel`.
-- No nudge goes between 23:00 and 09:00 (`NUDGE_QUIET_HOURS`); [reminders](../tasks/reminders.md) has the
-  rule for every kind.
+- Only inside the user's nudge hours (8am–9pm by default), the one rule every nudge but the rituals shares:
+  [reminders §2b](../tasks/reminders.md#2b-nudges-fuel-log-flux). A time outside them doesn't go that day, never moved or late.
 - The first tick at or after the fire time decides, and records the verdict (sent or skipped) in the dedup
   row, so a change later in the window can't fire it late and a target set mid-window can't either.
 - Reads: a toggle off, a time outside the window or a nudge already decided reads nothing; the deciding tick
   reads the targets, then the day — at most two reads per nudge per day.
-- A throw in the Fuel source is logged as `fuel_nudge_error` (outcome only) and yields nothing; the tick's other
+- A throw in the Fuel decider is logged as `nudge_error` with `family: fuel` (outcome only) and yields nothing; the tick's other
   kinds still go. That line is log-only: no alarm watches it, so a lasting fault shows as nudges that stop.
 
 ## 8. Importer

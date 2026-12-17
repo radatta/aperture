@@ -315,6 +315,14 @@ export interface Settings extends BaseEntity {
   nudgeNight: boolean; // default true — the 21:30 "close the day" nudge
   nudgeFuelLog: boolean; // default true — Fuel's 19:00 "nothing logged since 2 PM" (FUEL_NUDGE_TIMES)
   nudgeFuelProtein: boolean; // default true — Fuel's 20:30 "protein short"
+  nudgeJournal: boolean; // default true — the Log nudge after a gap with no entry (habitNudges.ts)
+  nudgeFlux: boolean; // default true — the Flux nudges toward a daily target of sessions
+  // The nudges' hours (whole hours of one day) and the Log and Flux pace (nudges.ts: ranges, defaults). Rows from
+  // before read back undefined; every reader fills in the defaults (nudgeSettingsOf, or NUDGE_SETTINGS_DEFAULTS under the row).
+  nudgeStartHour: number; // default 8
+  nudgeEndHour: number; // default 21 (24 = midnight)
+  nudgeJournalGapHours: number; // default 3
+  nudgeFluxTarget: number; // default 2
   // LeetCode coach: Opus picks the day's problems from the rules' candidates (coachAi.ts). Rows from before read
   // back undefined and count as on (coachAiPickOn). Off → the rule plan, no call.
   coachAiPick: boolean; // default true

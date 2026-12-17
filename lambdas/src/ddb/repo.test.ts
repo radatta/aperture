@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { userDueEpoch } from '@aperture/shared';
-import type { Task, TaskPlan } from '@aperture/shared';
+import type { FluxSet, Task, TaskPlan } from '@aperture/shared';
 import { InMemoryDoc } from './DocClient';
 import { gsi1, sk } from './keys';
 import { Repo } from './repo';
@@ -250,6 +250,37 @@ describe('Repo persistence', () => {
     expect(doc.queries.at(-1)).toMatchObject({ prefix: 'log#', from: undefined, to: undefined });
     await r.listLogRange(undefined, undefined, { consistent: true });
     expect(doc.queries.at(-1)).toMatchObject({ consistent: true });
+  });
+
+  it('listFluxRange reads flux#<from>#..flux#<to># in one range, tombstones included', async () => {
+    const { doc, repo: r } = repo();
+    const set = (id: string, day: string, deletedAt: number | null = null) =>
+      ({
+        id,
+        userId: U,
+        createdAt: 0,
+        updatedAt: 0,
+        deletedAt,
+        day,
+        exerciseId: 'chin-tuck',
+        completedAt: 1,
+        stoppedEarly: false,
+      }) as FluxSet;
+    for (const f of [
+      set('f1', '2026-08-01'),
+      set('f2', '2026-08-03'),
+      set('f3', '2026-08-04', 9),
+      set('f4', '2026-08-05'),
+    ])
+      await r.putFluxSetIfAbsent(f);
+    const got = await r.listFluxRange('2026-08-03', '2026-08-04', { consistent: true });
+    expect(got.map((f) => f.id).sort()).toEqual(['f2', 'f3']);
+    expect(doc.queries.at(-1)).toEqual({
+      prefix: 'flux#',
+      from: 'flux#2026-08-03#',
+      to: 'flux#2026-08-04#\uffff',
+      consistent: true,
+    });
   });
 });
 

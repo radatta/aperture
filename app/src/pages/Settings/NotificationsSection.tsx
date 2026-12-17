@@ -4,18 +4,34 @@ import {
   FUEL_LOG_SINCE,
   FUEL_NUDGE_TIMES,
   FUEL_PROTEIN_SHORT_G,
+  HABIT_DAILY_CAP,
+  NUDGE_HOLD_MAX_MIN,
+  NUDGE_RANGES,
   RITUAL_TIMES,
   fmtClock12,
+  fmtHour12,
+  inNudgeWindow,
+  nudgeWindow,
   PUSH_NO_DEVICE_ERROR,
   PUSH_UNCONFIGURED_ERROR,
+  todayKey,
+  userDueEpoch,
 } from '@aperture/shared';
-import type { PushDevice, PushStatus, ReminderSettingKey, Settings } from '@aperture/shared';
+import type {
+  NudgeSettingKey,
+  NudgeSettings,
+  PushDevice,
+  PushStatus,
+  ReminderSettingKey,
+  Settings,
+} from '@aperture/shared';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { LoadError } from '../../components/LoadError';
+import { Select } from '../../components/Select';
 import { Text } from '../../components/Text';
 import { useNow } from '../../lib/useNow';
-import { useSettings, useUpdateSettings } from '../../data/hooks/useSettings';
+import { useSettings } from '../../data/hooks/useSettings';
 import {
   usePushStamp,
   usePushStatus,
@@ -38,6 +54,8 @@ import {
 import { deviceLines, pollerLines, testPending } from '../../modules/push/health';
 import type { HealthLine } from '../../modules/push/health';
 import { SectionFlag, SettingsSection } from './SettingsSection';
+import { useSettingChoices } from './useSettingChoices';
+import type { SettingChoices } from './useSettingChoices';
 
 // "Removed from another device", worded for what this browser can do next — never pointing at an Enable
 // button the state doesn't show.
@@ -54,7 +72,12 @@ const errText = (e: unknown) =>
   e instanceof Error ? e.message : 'Something went wrong — try again.';
 
 const AT = fmtClock12(DAY_REMINDER_TIME);
-const KINDS: { key: ReminderSettingKey; label: string; hint: string }[] = [
+interface Kind {
+  key: ReminderSettingKey;
+  label: string;
+  hint: string;
+}
+const REMINDERS: Kind[] = [
   { key: 'remindTimed', label: 'Timed deadlines', hint: 'At the due time.' },
   { key: 'remindDueDay', label: `Day-only deadlines at ${AT}`, hint: 'On the due day.' },
   {
@@ -62,6 +85,9 @@ const KINDS: { key: ReminderSettingKey; label: string; hint: string }[] = [
     label: `Planned tasks at ${AT}`,
     hint: 'On the day you planned them for.',
   },
+];
+// The two rituals keep their own times, whatever the nudge hours.
+const RITUALS: Kind[] = [
   {
     key: 'nudgeMorning',
     label: `Plan your day at ${fmtClock12(RITUAL_TIMES.ritualMorning)}`,
@@ -72,17 +98,61 @@ const KINDS: { key: ReminderSettingKey; label: string; hint: string }[] = [
     label: `Close the day at ${fmtClock12(RITUAL_TIMES.ritualNight)}`,
     hint: 'How many of today’s planned tasks are done and still open.',
   },
+];
+const FUEL: (Kind & { time: string })[] = [
   {
     key: 'nudgeFuelLog',
+    time: FUEL_NUDGE_TIMES.fuelLog,
     label: `Log food at ${fmtClock12(FUEL_NUDGE_TIMES.fuelLog)}`,
     hint: `When nothing is logged since ${fmtClock12(FUEL_LOG_SINCE)}.`,
   },
   {
     key: 'nudgeFuelProtein',
+    time: FUEL_NUDGE_TIMES.fuelProtein,
     label: `Protein at ${fmtClock12(FUEL_NUDGE_TIMES.fuelProtein)}`,
     hint: `When protein is ${FUEL_PROTEIN_SHORT_G} g or more short of target.`,
   },
 ];
+const LOG: Kind = {
+  key: 'nudgeJournal',
+  label: 'Log after a quiet stretch',
+  hint: 'Once nothing has been logged for the gap below.',
+};
+const FLUX: Kind = {
+  key: 'nudgeFlux',
+  label: 'Flux toward a daily target',
+  hint: 'Spread across nudge hours, until today’s sessions reach the target.',
+};
+
+// The nudges' hours and pace (reminders.md → §2b). Whole-number choices, so the only refusal left on this side is
+// hours that don't start before they end.
+const hourLabel = (h: number) => (h === 24 ? 'midnight' : fmtHour12(h));
+const range = (key: NudgeSettingKey, label: (n: number) => string) => {
+  const [min, max] = NUDGE_RANGES[key];
+  return Array.from({ length: max - min + 1 }, (_, i) => ({
+    value: String(min + i),
+    label: label(min + i),
+  }));
+};
+const PICKS: Record<
+  NudgeSettingKey,
+  { label: string; name?: string; options: { value: string; label: string }[] }
+> = {
+  nudgeStartHour: { label: 'Nudge hours from', options: range('nudgeStartHour', hourLabel) },
+  nudgeEndHour: {
+    label: 'until',
+    name: 'Nudge hours until',
+    options: range('nudgeEndHour', hourLabel),
+  },
+  nudgeJournalGapHours: {
+    label: 'Log gap',
+    options: range('nudgeJournalGapHours', (n) => `${n} h`),
+  },
+  nudgeFluxTarget: {
+    label: 'Flux sessions a day',
+    options: range('nudgeFluxTarget', String),
+  },
+};
 
 // Settings › Notifications (docs/areas/tasks/reminders.md): which reminders ping, which devices get them,
 // and whether it's all working — the poller's heartbeat, its last send or error, each device's (D6).
@@ -92,47 +162,149 @@ export function NotificationsSection() {
   const { data: settings } = useSettings();
   return (
     <SettingsSection id="notifications" title="Notifications">
-      {settings && <KindToggles settings={settings} />}
+      {settings && <RemindersCard settings={settings} />}
+      {settings && <NudgesCard settings={settings} />}
       <DevicesCard />
     </SettingsSection>
   );
 }
 
-function KindToggles({ settings }: { settings: Settings }) {
-  const update = useUpdateSettings();
-  const id = useId();
+function RemindersCard({ settings }: { settings: Settings }) {
+  const choices = useSettingChoices(settings);
   return (
     <Card className="flex flex-col gap-3">
       <Text size="sm" tone="muted">
         Remind me about:
       </Text>
-      {KINDS.map((k) => (
-        // The hint sits outside the <label>, so each toggle's name is just its kind.
-        <div key={k.key} className="flex flex-col">
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              // A row from before the toggles reads undefined: on (reminderEnabled).
-              checked={settings[k.key] !== false}
-              disabled={update.isPending}
-              aria-describedby={`${id}-${k.key}`}
-              onChange={(e) => update.mutate({ [k.key]: e.target.checked })}
-            />
-            <Text size="sm">{k.label}</Text>
-          </label>
-          <Text size="xs" tone="muted" id={`${id}-${k.key}`} className="pl-6">
-            {k.hint}
-          </Text>
-        </div>
+      {REMINDERS.map((k) => (
+        <KindToggle key={k.key} kind={k} choices={choices} />
       ))}
-      {update.isError && (
-        <div role="alert">
-          <SectionFlag tone="danger" label="Not saved" />
-          <Text size="xs" tone="danger">
-            Couldn&apos;t save that — try again.
+    </Card>
+  );
+}
+
+function KindToggle({
+  kind: k,
+  choices,
+  note,
+}: {
+  kind: Kind;
+  choices: SettingChoices;
+  note?: string | null;
+}) {
+  const id = useId();
+  return (
+    // The hint sits outside the <label>, so each toggle's name is just its kind.
+    <div className="flex flex-col">
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={choices.shown[k.key]}
+          aria-describedby={id}
+          onChange={(e) => choices.choose(k.key, e.target.checked)}
+        />
+        <Text size="sm">{k.label}</Text>
+      </label>
+      <div id={id} className="flex flex-col pl-6">
+        <Text size="xs" tone="muted">
+          {k.hint}
+        </Text>
+        {note && (
+          <Text size="xs" tone="muted">
+            {note}
           </Text>
+        )}
+      </div>
+      <NotSaved error={choices.toggleError(k.key)} className="pl-6" />
+    </div>
+  );
+}
+
+// Under the control it speaks for, so it's on screen where the tap was.
+const NotSaved = ({ error, className }: { error: string | null; className?: string }) =>
+  error && (
+    <div role="alert" className={className}>
+      <SectionFlag tone="danger" label="Not saved" />
+      <Text size="xs" tone="danger" className="break-words">
+        {error}
+      </Text>
+    </div>
+  );
+
+// When the hours start before the day does, when nudges really begin (nudgeWindow's floor).
+function dayStartNote({ nudgeStartHour, nudgeEndHour }: NudgeSettings, dayStartHour: number) {
+  if (nudgeStartHour >= dayStartHour) return null;
+  const at = `Your day starts at ${fmtHour12(dayStartHour)}`;
+  return nudgeEndHour > dayStartHour
+    ? `${at}, so they begin then.`
+    : `${at}, after these hours end, so none of the four will go.`;
+}
+
+function NudgesCard({ settings }: { settings: Settings }) {
+  const choices = useSettingChoices(settings);
+  const { saved, shown, choose } = choices;
+  const { dayStartHour } = settings;
+  const today = todayKey(dayStartHour);
+  const hours = nudgeWindow(today, saved, userDueEpoch, dayStartHour);
+  const startNote = dayStartNote(saved, dayStartHour);
+  const pick = (key: NudgeSettingKey) => (
+    <Select
+      label={PICKS[key].label}
+      aria-label={PICKS[key].name}
+      value={String(shown[key])}
+      options={PICKS[key].options}
+      onChange={(e) => choose(key, Number(e.target.value))}
+      className="w-32"
+    />
+  );
+  const pace = (key: NudgeSettingKey) => (
+    <div className="flex flex-col gap-1 pl-6">
+      {pick(key)}
+      <NotSaved error={choices.paceError(key)} />
+    </div>
+  );
+  return (
+    <Card className="flex flex-col gap-3">
+      <Text size="sm" tone="muted">
+        Nudges:
+      </Text>
+      {RITUALS.map((k) => (
+        <KindToggle key={k.key} kind={k} choices={choices} />
+      ))}
+      <div className="flex flex-col gap-1">
+        <div className="flex flex-wrap gap-3">
+          {pick('nudgeStartHour')}
+          {pick('nudgeEndHour')}
         </div>
-      )}
+        <NotSaved error={choices.hoursError} />
+        <Text size="xs" tone="muted">
+          The four below keep to these hours. The two above keep their own times.
+        </Text>
+        {startNote && (
+          <Text size="xs" tone="muted">
+            {startNote}
+          </Text>
+        )}
+      </div>
+      {FUEL.map((k) => (
+        <KindToggle
+          key={k.key}
+          kind={k}
+          choices={choices}
+          note={
+            shown[k.key] && !inNudgeWindow(userDueEpoch(today, k.time), hours)
+              ? 'Outside your nudge hours, so it won’t go.'
+              : null
+          }
+        />
+      ))}
+      <KindToggle kind={LOG} choices={choices} />
+      {pace('nudgeJournalGapHours')}
+      <KindToggle kind={FLUX} choices={choices} />
+      {pace('nudgeFluxTarget')}
+      <Text size="xs" tone="muted">
+        {`Log and Flux: never more than ${HABIT_DAILY_CAP} of each a day. One due during a calendar event waits for it to end, up to ${NUDGE_HOLD_MAX_MIN} min.`}
+      </Text>
     </Card>
   );
 }

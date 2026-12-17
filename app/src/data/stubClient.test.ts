@@ -132,6 +132,26 @@ describe('stub — reminders', () => {
     expect((await api.getPushStatus()).devices).toEqual([]);
   });
 
+  it('a settings row from before the nudge keys reads back 8, 21, 3, 2', async () => {
+    const key = `legacy-nudge.${FIXED}`;
+    const legacy = createStubClient({ now: () => FIXED, storageKey: key, seed: false });
+    await legacy.getSettings();
+    const raw = JSON.parse(localStorage.getItem(key)!) as { settings: Record<string, unknown> };
+    const was = {
+      nudgeStartHour: 8,
+      nudgeEndHour: 21,
+      nudgeJournalGapHours: 3,
+      nudgeFluxTarget: 2,
+    };
+    for (const k of Object.keys(was)) delete raw.settings[k];
+    localStorage.setItem(key, JSON.stringify(raw));
+    const api = createStubClient({ now: () => FIXED, storageKey: key });
+    expect(await api.getSettings()).toMatchObject(was);
+    await expect(api.updateSettings({ nudgeStartHour: 21 })).rejects.toThrow(
+      'Nudge hours must start before they end',
+    );
+  });
+
   it('serves a real 65-byte uncompressed P-256 key', async () => {
     const { vapidPublicKey } = await client().getPushStatus();
     expect(vapidPublicKey).toBe(STUB_VAPID_PUBLIC_KEY);

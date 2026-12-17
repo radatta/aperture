@@ -88,7 +88,8 @@ The user names the mode; collaborative is the default.
   - **Dev test is Claude's after the push:** run `pnpm devcheck --tier full --feature <the feature's scenario>` (it
     waits for the deploy itself; a branch with no scenario of its own runs without `--feature`), Read the screenshots.
     A green full run with zero leftovers, every _Feature coverage_ row `pass`, `off dev`, `needs you` or `deferred`
-    (under _This feature_ and _Other scenarios_ alike), `pnpm gate:ci` green on the head sha, plus that review is the
+    (under _This feature_ and _Other scenarios_ alike; an `owed` one needs its own run's report as well:
+    `docs/ops/DEV-CHECK.md` → _Own run_), `pnpm gate:ci` green on the head sha, plus that review is the
     all-clear (phase 9). On
     `DEV_CHANGED_MID_RUN`, main won: read the merged PRs, rebase, gate (a rebase that resolved conflicts also gets
     the recheck: `docs/ops/REVIEW.md` → _After a dev fix or a rebase_), `pnpm bot push --after-rebase` (a
@@ -266,7 +267,7 @@ hub message (the checkpoints stay).
    `pnpm gate:ci` green on the head sha (the full suite), every row of the feature's matrix proven on dev, covered off dev, or listed under _Needs you_, and every other
    scenario's row likewise (_Other scenarios (regression)_) — a row the report shows `fail` or `skipped` is untested
    (a `deferred` slow row counts like off dev, with `ios-standalone`'s caveat: `docs/ops/DEV-CHECK.md` → _Slow
-   tier_), whatever the status line says. Autonomous: the all-clear is the green full run with every row so.
+   tier_; an `owed` row is unproven until its own run's report: _Own run_ there), whatever the status line says. Autonomous: the all-clear is the green full run with every row so.
 10. **PR** — a pending agent-rule patch blocks it, and the hub verifies the branch's agent-rule commits
     (`docs/ops/HUB.md` → _Agent-rule edits_). A bug fix's PR body carries its `Fail-to-pass:` line (phase 4). On the
     all-clear, scan the PR title, body and the report against `docs/ops/PUBLIC-CONTENT.md`, then

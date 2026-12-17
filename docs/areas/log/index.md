@@ -37,6 +37,10 @@ Logged in the branch's `localNotes/decisions.md`; the ones that shape behaviour:
 - Field name `private` on the entity and JSON (the user's word). Identifiers use `isPrivate`, because `private` is reserved in strict mode and must never be destructured.
 - Not now: the nudge in Task/Idea modes or on Inbox's "To log", and a persisted "never ask" dismissal. These are follow-ups if daily use asks for them.
 
+## The Log nudge
+
+A push nudge after a quiet stretch with no entry, inside the user's nudge hours ([reminders §2b](../tasks/reminders.md)). Any alive entry in today's or yesterday's bucket resets it, by its `createdAt` — a private one too. The poller reads only times and the count, never an entry's text. Its tap opens the capture bar in Log mode, the private pill and any held nudge reset.
+
 ## Dev check
 
 `scripts/src/devcheck/scenarios/private-log.ts` encodes the matrix: the pill, the nudge, the row lock (including a failed toggle, injected with `ctx.intercept`), the night glyph, a 390 light/dark pass, the API flag, and MCP redaction. Entries are tagged with the run's nonce with its letters dropped, so a nonce can't spell a sensitive term. They're ledgered by id and tombstoned through `deleteLogEntry`.

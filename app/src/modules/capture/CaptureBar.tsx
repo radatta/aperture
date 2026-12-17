@@ -1,6 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, SyntheticEvent } from 'react';
+import { useSearchParams } from 'react-router';
 import {
+  HABIT_CAPTURE_PARAM,
   hasTaskTokens,
   parseFailText,
   parseTaskLine,
@@ -338,6 +340,30 @@ export function CaptureBar({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [hidden]);
+
+  // A Log nudge's tap (reminders.md → §2b) lands on /log?capture=log: the bar opens in Log mode with the
+  // field focused, and the param goes, so a reload or Back doesn't do it again. iOS raises no keyboard for
+  // a focus it didn't see tapped (WebKit bug 195884): there the field waits, ready, for one tap.
+  const [params, setParams] = useSearchParams();
+  const captureAsk = params.get(HABIT_CAPTURE_PARAM);
+  useEffect(() => {
+    if (captureAsk === null) return;
+    setParams(
+      (p) => {
+        p.delete(HABIT_CAPTURE_PARAM);
+        return p;
+      },
+      { replace: true },
+    );
+    if (hidden || captureAsk !== 'log') return;
+    // changeMode('log'), from its stable parts (it is a fresh closure each render).
+    setMode('log');
+    setHeldAck(null);
+    setPrivateNext(false);
+    setNudge({ dismissed: false, held: false });
+    clearPreview();
+    inputRef.current?.focus();
+  }, [captureAsk, hidden, setParams, clearPreview]);
 
   // The receipt is a transient acknowledgement, not state anyone can act on — clear it on a timer,
   // and on unmount so a route change mid-fade can't set state on a dead component. A failure notice

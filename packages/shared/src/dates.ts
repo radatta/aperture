@@ -97,6 +97,9 @@ export function fmtClock12(hhmm: string): string {
   return `${h12}${m === 0 ? '' : `:${pad2(m)}`}${h < 12 ? 'am' : 'pm'}`;
 }
 
+// A whole hour the same way: 0 and 24 → "12am", 21 → "9pm".
+export const fmtHour12 = (h: number): string => fmtClock12(`${pad2(h % 24)}:00`);
+
 // The local "HH:MM" of an instant — the inverse of localEpochFromDayTime's clock half.
 export function hhmmOfEpoch(epochMs: number): string {
   const d = new Date(epochMs);

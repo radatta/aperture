@@ -5,7 +5,7 @@ import {
   PUSH_UNCONFIGURED_ERROR,
   userDueEpoch,
 } from '@aperture/shared';
-import type { SubscribePushInput, Task } from '@aperture/shared';
+import type { Settings, SubscribePushInput, Task } from '@aperture/shared';
 import { InMemoryDoc } from './ddb/DocClient';
 import { gsi1, pk, PUSH_PK, pushSk, sk } from './ddb/keys';
 import { entityItem } from './ddb/mapping';
@@ -618,6 +618,57 @@ describe('reminder settings', () => {
       await b.updateSettings({ [kind]: true });
       expect((await arm())?.[kind]).toBe(NOW);
     }
+  });
+
+  it('the habit toggles are armed the same way, each on its own', async () => {
+    const e = env();
+    const b = e.make();
+    const arm = () => new Repo(e.doc, liveWrites(e.doc), 'u1').getPushArm();
+    await b.updateSettings({ nudgeJournal: false, nudgeFlux: false });
+    await b.updateSettings({ nudgeFlux: true });
+    expect(await arm()).toMatchObject({ nudgeFlux: NOW });
+    expect((await arm())?.nudgeJournal).toBeUndefined();
+  });
+
+  it('a changed Log gap, Flux target or nudge hours stamps the arm of the habit kinds it moves; an unchanged value stamps nothing', async () => {
+    const cases: [Partial<Settings>, string[]][] = [
+      [{ nudgeJournalGapHours: 2 }, ['nudgeJournal']],
+      [{ nudgeFluxTarget: 3 }, ['nudgeFlux']],
+      [{ nudgeEndHour: 22 }, ['nudgeFlux', 'nudgeJournal']],
+      [{ nudgeStartHour: 8, nudgeEndHour: 21, nudgeJournalGapHours: 3, nudgeFluxTarget: 2 }, []],
+      [{ nudgeEndHour: 22, nudgeFuelLog: false }, ['nudgeFlux', 'nudgeJournal']],
+    ];
+    for (const [patch, keys] of cases) {
+      const e = env();
+      await e.make().updateSettings(patch);
+      const arm = await new Repo(e.doc, liveWrites(e.doc), 'u1').getPushArm();
+      const stamped = Object.entries(arm ?? {}).filter(([k]) => k.startsWith('nudge'));
+      expect(stamped.sort(), JSON.stringify(patch)).toEqual(keys.map((k) => [k, NOW]));
+    }
+  });
+
+  it('a settings row from before the nudge keys reads back 8, 21, 3, 2', async () => {
+    const e = env();
+    const row = {
+      id: 's',
+      userId: 'u2',
+      createdAt: 0,
+      updatedAt: 0,
+      deletedAt: null,
+      dayStartHour: 5,
+    };
+    await e.doc.put(entityItem('u2', sk.settings(), row));
+    const was = {
+      nudgeStartHour: 8,
+      nudgeEndHour: 21,
+      nudgeJournalGapHours: 3,
+      nudgeFluxTarget: 2,
+    };
+    expect(await e.make('u2').getSettings()).toMatchObject({ ...was, dayStartHour: 5 });
+    // And a patch is checked against those, not against nothing.
+    await expect(e.make('u2').updateSettings({ nudgeStartHour: 21 })).rejects.toThrow(
+      'Nudge hours must start before they end',
+    );
   });
 });
 
