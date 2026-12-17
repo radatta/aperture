@@ -37,13 +37,14 @@ function usePushRead(opts: { poll?: boolean; enabled?: boolean }) {
       await dropIfRemovedHere(status, askedAt);
       return { status, askedAt };
     },
-    refetchInterval: opts.poll ? 30_000 : false,
+    refetchInterval: opts.poll ? 30_000 : false, // not while the page is in the background…
+    ...(opts.poll ? { refetchOnWindowFocus: true } : {}), // …so it reads again as it comes back
     enabled: opts.enabled ?? true,
   });
 }
 export function usePushStatus(opts: { poll?: boolean; enabled?: boolean } = {}) {
   const q = usePushRead(opts);
-  return { ...q, data: q.data?.status };
+  return { ...q, data: q.data?.status, askedAt: q.data?.askedAt };
 }
 
 const refresh = (qc: ReturnType<typeof useQueryClient>) =>

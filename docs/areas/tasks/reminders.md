@@ -265,7 +265,9 @@ Settings › Notifications shows:
 
 - this device's permission and subscription state;
 - each device with its last delivery or last error;
-- the poller's last run ("Reminders paused since …" past 5 minutes);
+- the poller's last run ("Reminders paused since …" when a read finds it over 5 minutes old; a
+  healthy read that only got old says "Reminders were on at … · not checked since", and the page reads again as it
+  comes back from the background);
 - the last send and error. "Last sent" (`poller.lastSentAt`) is the last time a push service **accepted** a
   notification for the user; a refusal moves only the error. The error names every device that refused in that
   tick, joined by " · ". The stage's current fault outranks the user's last error.

@@ -787,6 +787,75 @@ describe('Settings › Notifications: health and devices', () => {
   });
 });
 
+// The line must tell a page that couldn't read from a poller that stopped. Fake clock: minutes pass.
+describe('Settings › Notifications: a read that got old', () => {
+  const T0 = new Date(2026, 10, 4, 10, 39).getTime();
+  const line = () => screen.getByRole('group', { name: 'Reminder health' }).textContent;
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const show = (v: 'visible' | 'hidden') => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(v);
+    return act(
+      async () => void document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+    );
+  };
+  // `lastRunAt` is what the server would answer now; a running poller's is always seconds old.
+  async function open(lastRunAt: () => number) {
+    vi.useFakeTimers({ now: T0 });
+    const api = stub();
+    const read = vi.spyOn(api, 'getPushStatus').mockImplementation(async () => ({
+      configured: true,
+      vapidPublicKey: 'BAAA',
+      devices: [],
+      removedDeviceIds: [],
+      poller: { lastRunAt: lastRunAt(), lastSentAt: null, lastError: null, lastErrorAt: null },
+    }));
+    renderWithProviders(<NotificationsSection />, { api });
+    await pass(1000);
+    return read;
+  }
+  const running = () => Date.now() - 20_000;
+
+  it('back after 10 minutes in the background: never "paused", and it reads again at once', async () => {
+    const read = await open(running);
+    expect(line()).toBe('Reminders on · checked just now');
+    await show('hidden');
+    await pass(10 * 60_000);
+    const before = read.mock.calls.length;
+    let land!: () => void;
+    const answer = read.getMockImplementation()!;
+    read.mockImplementationOnce(async () => {
+      await new Promise<void>((r) => (land = r));
+      return answer();
+    });
+    await show('visible');
+    expect(read.mock.calls.length).toBe(before + 1);
+    expect(line()).toBe('Reminders were on at 10:38am · not checked since');
+    await act(async () => land());
+    await pass(0);
+    expect(line()).toBe('Reminders on · checked just now');
+  });
+
+  it('reads failing for 6 minutes: says it couldn’t refresh, never "paused"', async () => {
+    const read = await open(running);
+    read.mockRejectedValue(new Error('getPushStatus failed (503)'));
+    await pass(6 * 60_000);
+    expect(screen.getByText('Couldn’t refresh reminder status.')).toBeTruthy();
+    expect(line()).toBe('Reminders were on at 10:38am · not checked since');
+  });
+
+  it('a poller that really stopped reads paused, and still does once reads fail too', async () => {
+    const read = await open(() => T0);
+    await pass(4 * 60_000);
+    expect(line()).toBe('Reminders on · checked 4 min ago');
+    await pass(2 * 60_000);
+    expect(line()).toBe('Reminders paused since 10:39am');
+    read.mockRejectedValue(new Error('getPushStatus failed (503)'));
+    await pass(6 * 60_000);
+    expect(screen.getByText('Couldn’t refresh reminder status.')).toBeTruthy();
+    expect(line()).toBe('Reminders paused since 10:39am');
+  });
+});
+
 describe('Settings › Notifications: removed on another device', () => {
   it('a removal seen while Settings is open sticks here: the opt-in goes, and a note says why', async () => {
     ua(IPHONE);
