@@ -1,35 +1,62 @@
 import { describe, expect, it } from 'vitest';
 import { USER_TIME_ZONE, addDays } from '../dates';
 import {
+  bodyDayLb,
   bodyDayOf,
   checkActivityInput,
   checkBodyDay,
   checkCheckinPatch,
   checkinEmpty,
   checkKg,
+  checkLb,
   checkStartedOnDay,
   checkWeighInInput,
+  kgToLb,
+  lbToKg,
   liveWeighIns,
   mergeCheckin,
   trendPoints,
   weightRate,
   weightSeries,
+  weightSeriesLb,
 } from './body';
-import { bodyOf, EMPTY_BODY, TREND_ALPHA } from './bodyTypes';
+import { BODY_LIMITS, bodyOf, EMPTY_BODY, TREND_ALPHA } from './bodyTypes';
 import type { Activity } from './bodyTypes';
 
 const D = '2026-08-20';
 
 describe('body rules', () => {
-  it('kg: bounds, rounded to one decimal', () => {
-    expect(checkKg(72.04)).toBe(72);
-    expect(checkKg(72.06)).toBe(72.1);
+  it('kg: bounds, rounded to two decimals', () => {
+    expect(checkKg(72.004)).toBe(72);
+    expect(checkKg(72.006)).toBe(72.01);
     expect(checkKg(20)).toBe(20);
     expect(checkKg(400)).toBe(400);
     expect(() => checkKg(19.9)).toThrow('kg must be a number from 20 to 400');
     expect(() => checkKg(401)).toThrow('kg must be a number from 20 to 400');
     expect(() => checkKg('72')).toThrow('kg must be');
     expect(() => checkKg(NaN)).toThrow('kg must be');
+  });
+
+  it('lb: every tenth in the bounds reads back as typed, through what is stored', () => {
+    const bad: number[] = [];
+    for (let i = BODY_LIMITS.lbMin * 10; i <= BODY_LIMITS.lbMax * 10; i++) {
+      const lb = i / 10;
+      // checkKg is what the store runs, and refuses a kg outside its own bounds
+      if (kgToLb(checkKg(lbToKg(checkLb(lb)))) !== lb) bad.push(lb);
+    }
+    expect(bad).toEqual([]);
+    expect(checkLb(160.44)).toBe(160.4);
+    for (const x of [44.9, 880.1, NaN, '160', null])
+      expect(() => checkLb(x)).toThrow('lb must be a number from 45 to 880');
+  });
+
+  it('lb: a row stored with one decimal shows the same lb after it is saved again', () => {
+    const bad: number[] = [];
+    for (let i = 205; i <= 3990; i++) {
+      const lb = kgToLb(checkKg(i / 10));
+      if (kgToLb(lbToKg(lb)) !== lb) bad.push(i / 10);
+    }
+    expect(bad).toEqual([]);
   });
 
   it('a day after the calendar date is refused; the calendar date itself is not', () => {
@@ -136,7 +163,7 @@ describe('weight trend and rate', () => {
       { day: addDays(D, 3), kg: 80 },
     ]);
     // 1 − 0.9³ = 0.271
-    expect(gap[1]!.trend).toBe(72.7);
+    expect(gap[1]!.trend).toBe(72.71);
     expect(gap[1]!.trend).toBeGreaterThan(daily[1]!.trend);
   });
 
@@ -157,6 +184,29 @@ describe('weight trend and rate', () => {
     // A point 21 days back is outside the window.
     const old = [{ day: addDays(D, -1), kg: 90 }, ...line];
     expect(weightRate(old, to)).toBe(0.7);
+  });
+
+  it('the series in lb: one weigh-in is its own trend; the rate in lb a week, never −0; empty is nulls', () => {
+    const bad: number[] = [];
+    for (let i = 1500; i <= 1700; i++) {
+      const s = weightSeriesLb(weightSeries([{ day: D, kg: lbToKg(i / 10) }], D, D));
+      if (s.trendLb !== i / 10 || s.latest!.lb !== i / 10) bad.push(i / 10);
+    }
+    expect(bad).toEqual([]);
+    const line = [0, 7, 14, 20].map((i) => ({ day: addDays(D, i), kg: 75 - i * 0.1 }));
+    const down = weightSeriesLb(weightSeries(line, D, addDays(D, 20)));
+    expect(down.ratePerWeekLb).toBe(-1.5); // −0.7 kg a week
+    expect(down.points[0]).toEqual({ day: D, lb: 165.3, trendLb: 165.3 });
+    expect(Object.is(kgToLb(-0.01), 0)).toBe(true);
+    expect(weightSeriesLb(weightSeries([], D, D))).toEqual({
+      from: D,
+      to: D,
+      points: [],
+      latest: null,
+      trendLb: null,
+      ratePerWeekLb: null,
+    });
+    expect(bodyDayLb(EMPTY_BODY)).toEqual(EMPTY_BODY);
   });
 
   it('the series: in-range points only, the latest, and the last trend', () => {

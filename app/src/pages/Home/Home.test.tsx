@@ -5,6 +5,7 @@ import { createStubClient } from '../../data/stubClient';
 import { renderApp, renderWithProviders, timersAdopted } from '../../test/utils';
 import { FuelCard } from './FuelCard';
 import { qk } from '../../data/queryKeys';
+import { addDays } from '@aperture/shared';
 import type { FuelDayView } from '@aperture/shared';
 import { realWait } from '../../test/realWait';
 
@@ -215,10 +216,14 @@ describe('the Fuel card (T35)', () => {
     await timersAdopted();
     await user.click(screen.getByRole('button', { name: 'Morning' }));
     const line = await screen.findByText(/^Fuel · 2,000 cal, 120 g protein today/);
-    expect(line.textContent).toMatch(/no Flux in 60 days|since Flux|Flux today/);
+    expect(line.textContent).toMatch(/no\sFlux\sin\s60\sdays|since\sFlux|Flux\stoday/);
+    expect(line.textContent).toContain(whole('Fuel_· 2,000_cal,_120_g_protein_today_· '));
     expect(screen.queryByText('Fuel', { selector: 'span.uppercase' })).toBeNull();
   });
 });
+
+// "_" stands for a space that can't break: a line wraps only after a dot.
+const whole = (s: string) => s.replaceAll('_', '\u00a0');
 
 describe('the Fuel card: the states a seeded run never shows', () => {
   const card = async (patch: Record<string, unknown>, mode: 'day' | 'morning' = 'day') => {
@@ -243,7 +248,8 @@ describe('the Fuel card: the states a seeded run never shows', () => {
 
   it('days since Flux, and steps with no target', async () => {
     await card({ steps: { count: 900, target: null, updatedAt: 1 }, daysSinceFlux: 3 });
-    await screen.findByText(/900 steps · 3d since Flux/);
+    const line = await screen.findByText(/900 steps · 3d since Flux/);
+    expect(line.textContent).toBe(whole('0_g_protein_· 900_steps_· 3d_since_Flux'));
   });
 
   it('over target reads “+N over” in the danger tone, never a negative', async () => {
@@ -264,6 +270,61 @@ describe('the Fuel card: the states a seeded run never shows', () => {
     expect(over.className).toMatch(/danger/);
     expect(screen.getByText('2,300 / 2,000 cal')).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/-300/);
+  });
+});
+
+// The morning weigh-in marker (T51): due 3 to 13 days after the last weigh-in, quiet otherwise; its read
+// waits for the day read so Home's cold-load burst is unchanged.
+describe('the morning weigh-in marker (T51)', () => {
+  const morning = async (back: number | null) => {
+    const api = createStubClient({ seed: false, storageKey: `fuel-weigh-${Math.random()}` });
+    const today = (await api.getFuelDay()).day;
+    if (back !== null) await api.setWeighIn(addDays(today, -back), { kg: 72 });
+    const weights = vi.spyOn(api, 'listWeights');
+    renderWithProviders(<FuelCard today={today} mode="morning" />, { api });
+    await screen.findByText(/^Fuel ·.*Flux/);
+    return weights;
+  };
+
+  it('shows and links to the Body page 4 and 13 days after a weigh-in', async () => {
+    for (const back of [4, 13]) {
+      await morning(back);
+      const link = await screen.findByRole('link', { name: /weigh-in due/ });
+      expect(link.getAttribute('href')).toBe('/fuel/body');
+      cleanup();
+    }
+  });
+
+  it('stays quiet 2 days after, at 14 days and with no weigh-in at all', async () => {
+    for (const back of [2, 14, null]) {
+      const weights = await morning(back);
+      await waitFor(() => expect(weights).toHaveBeenCalledTimes(1));
+      await weights.mock.results[0]!.value; // the read answered; the marker had its chance to render
+      await realWait(30);
+      expect(screen.queryByText(/weigh-in due/)).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('the weights read starts only after the day read lands, and only in the morning', async () => {
+    const api = createStubClient({ seed: false, storageKey: `fuel-weigh-${Math.random()}` });
+    const real = await api.getFuelDay();
+    let land!: (v: FuelDayView) => void;
+    vi.spyOn(api, 'getFuelDay').mockReturnValue(new Promise((r) => (land = r)));
+    const weights = vi.spyOn(api, 'listWeights');
+    renderWithProviders(<FuelCard today={real.day} mode="morning" />, { api });
+    await realWait(30);
+    expect(weights).not.toHaveBeenCalled();
+    act(() => land(real));
+    await waitFor(() => expect(weights).toHaveBeenCalledTimes(1));
+    expect(weights.mock.calls[0]![0]).toEqual({ from: addDays(real.day, -13), to: real.day });
+    cleanup();
+    const day = createStubClient({ seed: false, storageKey: `fuel-weigh-${Math.random()}` });
+    const dayWeights = vi.spyOn(day, 'listWeights');
+    renderWithProviders(<FuelCard today={real.day} mode="day" />, { api: day });
+    await screen.findByText(/cal$/);
+    await realWait(30);
+    expect(dayWeights).not.toHaveBeenCalled();
   });
 });
 

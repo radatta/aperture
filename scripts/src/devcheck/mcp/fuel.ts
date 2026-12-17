@@ -12,10 +12,10 @@ import {
   fuelRowOf,
   fuelTargetsId,
   type DevBodyDay,
+  type DevBodySummary,
   type DevFood,
   type DevFuelWarning,
   type DevWeighIn,
-  type DevWeightSeries,
   type DevNutritionProfile,
   type DevTargets,
 } from '../api';
@@ -35,7 +35,7 @@ export interface DevMcpFuelDay {
   entries: { id: string; name: string; amountText: string; fractionEaten: number; cal: number }[];
   note: string;
   steps: number | null;
-  body?: DevBodyDay; // absent from an older Lambda
+  body?: Omit<DevBodyDay, 'weighIn'> & { weighIn: DevWeighInLb | null }; // absent from an older Lambda
 }
 export interface DevMcpFuelWrite {
   day: DevMcpFuelDay;
@@ -53,6 +53,18 @@ export interface DevMcpParsed {
   warnings: DevFuelWarning[];
 }
 
+// Body weights over MCP are in lb; the API's are in kg (docs/areas/fuel/body.md → MCP).
+export interface DevWeightSeriesLb {
+  from: string;
+  to: string;
+  points: { day: string; lb: number; trendLb: number }[];
+  latest: { day: string; lb: number } | null;
+  trendLb: number | null;
+  ratePerWeekLb: number | null;
+}
+export type DevWeighInLb = Omit<DevWeighIn, 'kg'> & { lb: number };
+export type DevBodySummaryLb = Omit<DevBodySummary, 'weight'> & { weight: DevWeightSeriesLb };
+
 export function fuelReads(c: Core) {
   const { data } = c;
   const reads = {
@@ -66,7 +78,10 @@ export function fuelReads(c: Core) {
     getTargets: (args: Record<string, unknown> = {}) =>
       data<{ live: DevTargets | null; versions: DevTargets[] }>('get_targets', args),
     getNutritionProfile: () => data<DevNutritionProfile>('get_nutrition_profile', {}),
-    listWeights: (from: string, to: string) => data<DevWeightSeries>('list_weights', { from, to }),
+    listWeights: (from: string, to: string) =>
+      data<DevWeightSeriesLb>('list_weights', { from, to }),
+    bodySummary: (args: { days?: number; to?: string } = {}) =>
+      data<DevBodySummaryLb>('body_summary', args),
   };
   return reads;
 }
@@ -82,7 +97,8 @@ export function fuelWrites(c: Core) {
       if (refusedBeforeWrite(err)) ledger.append({ run, op: 'refused', via: FUEL_VIA.mcp, title });
       throw err;
     }
-    const made = ids(r).filter((id) => !ledger.has(id));
+    const pending = pendingIds(ledger.read());
+    const made = ids(r).filter((id) => !pending.includes(id));
     for (const id of made) ledger.append({ run, op: 'created', id, via: FUEL_VIA.mcp, title });
     if (!made.length) ledger.append({ run, op: 'refused', via: FUEL_VIA.mcp, title });
     return r;
@@ -140,9 +156,9 @@ export function fuelWrites(c: Core) {
       recordOnce(fuelBodyId(run, day), `mcp fuel body ${day}`);
       return data<DevMcpFuelWrite>('log_checkin', { day, ...fields });
     },
-    logWeight: (day: string, args: Record<string, unknown> & { kg: number | null }) => {
+    logWeight: (day: string, args: { lb?: number | null; kg?: number | null }) => {
       recordOnce(fuelBodyId(run, day), `mcp fuel body ${day}`);
-      return data<DevMcpFuelWrite & { replaced: DevWeighIn | null; weights: DevWeightSeries }>(
+      return data<DevMcpFuelWrite & { replaced: DevWeighInLb | null; weights: DevWeightSeriesLb }>(
         'log_weight',
         { day, ...args },
       );
@@ -191,14 +207,7 @@ export function fuelWrites(c: Core) {
         const day = out.day?.day;
         if (Array.isArray(out.created) && typeof day === 'string')
           for (const id of out.created)
-            if (typeof id === 'string' && !ledger.has(fuelEntryId(day, id)))
-              ledger.append({
-                run,
-                op: 'created',
-                id: fuelEntryId(day, id),
-                via: FUEL_VIA.mcp,
-                title,
-              });
+            if (typeof id === 'string') recordOnce(fuelEntryId(day, id), title);
       } catch {
         // not JSON: nothing to ledger; the intent stays open and the report names it
       }

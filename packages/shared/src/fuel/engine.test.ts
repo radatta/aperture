@@ -40,6 +40,40 @@ describe('fuel engine', () => {
     expect(u.view.entries[0]).toMatchObject({ confidence: 'high', cal: 150 });
   });
 
+  it('a targets row from before the Flux goal reads it as null, everywhere it is read (T42)', async () => {
+    const { e, tables, tick } = engine();
+    // An id below any minted ULID, so the same-day tie goes to the new version on its id, not the fixture's.
+    const old = {
+      id: '0000',
+      userId: 'u',
+      createdAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+      effectiveFrom: '2026-01-01',
+      cal: 2000,
+      proteinG: 120,
+      fatG: 60,
+      carbsG: 220,
+      steps: null,
+      note: '',
+    };
+    tables.nutritionTargets.push(old as unknown as FuelTables['nutritionTargets'][number]);
+    const t = await e.getNutritionTargets();
+    expect(t.live).toHaveProperty('fluxDaysPerWeek', null);
+    expect(t.versions[0]).toHaveProperty('fluxDaysPerWeek', null);
+    expect((await e.exportAll()).nutritionTargets[0]).toHaveProperty('fluxDaysPerWeek', null);
+    expect((await e.getBodySummary({ days: 7 })).flux.goal).toBeNull();
+    // A goal-only set over it writes a version, the numbers carried.
+    const r = await e.setNutritionTargets({ effectiveFrom: '2026-01-01', fluxDaysPerWeek: 3 });
+    expect(r).toMatchObject({ created: true, targets: { cal: 2000, fluxDaysPerWeek: 3 } });
+    expect((await e.getNutritionTargets()).live).toMatchObject({ fluxDaysPerWeek: 3 });
+    // The summary's goal is the one live on its `to`: a later version doesn't reach back.
+    tick(1_000);
+    await e.setNutritionTargets({ effectiveFrom: '2026-08-01', fluxDaysPerWeek: 5 });
+    expect((await e.getBodySummary({ days: 7 })).flux.goal).toBe(5);
+    expect((await e.getBodySummary({ days: 7, to: '2026-07-15' })).flux.goal).toBe(3);
+  });
+
   it('the library holds at most its cap of live foods', async () => {
     const { e, tables } = engine();
     tables.foods = Array.from(

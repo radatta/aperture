@@ -14,3 +14,5 @@ export * from './bodyTypes';
 export * from './body';
 export * from './bodyEngine';
 export * from './bodyMemoryStore';
+export * from './bodySummary';
+export * from './bodyPatterns';

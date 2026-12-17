@@ -4,11 +4,13 @@ import { addDays, daysBetween } from '../dates';
 import { isUlid } from '../ulid';
 import { entryDay, round1 } from './calc';
 import type { FuelLoggedBy } from './types';
+import { G_PER_LB } from './units';
 import {
   ACTIVITY_INTENSITIES,
   ACTIVITY_KINDS,
   BODY_LIMITS,
   CHECKIN_FIELDS,
+  NECK_PAIN_MAX,
   RATE_MIN_POINTS,
   RATE_WINDOW_DAYS,
   STOMACH_FEELS,
@@ -20,11 +22,14 @@ import type {
   ActivityPatch,
   BodyCheckin,
   BodyDayView,
+  BodyDayViewLb,
   CheckinPatch,
   WeighIn,
   WeighInInput,
+  WeighInLb,
   WeightPoint,
   WeightSeries,
+  WeightSeriesLb,
 } from './bodyTypes';
 
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
@@ -48,12 +53,23 @@ export function checkBodyDay(day: string, calendarToday: string): void {
 
 // --- weigh-ins ------------------------------------------------------------
 
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+// Stored in kg, shown and typed in lb. A hundredth of a kg is 0.02 lb, so a tenth of a lb survives the trip.
+const KG_PER_LB = G_PER_LB / 1000;
+export const kgToLb = (kg: number): number => round1(kg / KG_PER_LB) + 0; // + 0: never −0
+export const lbToKg = (lb: number): number => round2(lb * KG_PER_LB);
+
+export function checkLb(lb: unknown): number {
+  if (!finite(lb) || lb < BODY_LIMITS.lbMin || lb > BODY_LIMITS.lbMax)
+    throw new Error(`lb must be a number from ${BODY_LIMITS.lbMin} to ${BODY_LIMITS.lbMax}`);
+  return round1(lb);
+}
+
 export function checkKg(kg: unknown): number {
   if (!finite(kg) || kg < BODY_LIMITS.kgMin || kg > BODY_LIMITS.kgMax)
-    throw new Error(
-      `kg must be a number from ${BODY_LIMITS.kgMin} to ${BODY_LIMITS.kgMax} (convert pounds first)`,
-    );
-  return round1(kg);
+    throw new Error(`kg must be a number from ${BODY_LIMITS.kgMin} to ${BODY_LIMITS.kgMax}`);
+  return round2(kg);
 }
 
 export function checkWeighInInput(input: unknown): WeighInInput & { kg: number } {
@@ -94,7 +110,7 @@ export function trendPoints(
       trend += (1 - (1 - alpha) ** gap) * (w.kg - trend);
     }
     prev = w.day;
-    out.push({ day: w.day, kg: w.kg, trend: round1(trend) });
+    out.push({ day: w.day, kg: w.kg, trend: round2(trend) });
   }
   return out;
 }
@@ -120,7 +136,7 @@ export function weightRate(
     den += (xs[i]! - mx) ** 2;
   }
   if (den === 0) return null;
-  return Math.round((num / den) * 7 * 100) / 100;
+  return round2((num / den) * 7);
 }
 
 // The one series function: log_weight's answer, list_weights, the Body page and body_summary all use it.
@@ -141,6 +157,27 @@ export function weightSeries(
     ratePerWeek: weightRate(inRange, to),
   };
 }
+
+export function weightSeriesLb(s: WeightSeries): WeightSeriesLb {
+  const lb = (kg: number | null) => (kg === null ? null : kgToLb(kg));
+  return {
+    from: s.from,
+    to: s.to,
+    points: s.points.map((p) => ({ day: p.day, lb: kgToLb(p.kg), trendLb: kgToLb(p.trend) })),
+    latest: s.latest && { day: s.latest.day, lb: kgToLb(s.latest.kg) },
+    trendLb: lb(s.trend),
+    ratePerWeekLb: lb(s.ratePerWeek),
+  };
+}
+
+export function weighInLb({ kg, ...rest }: WeighIn): WeighInLb {
+  return { ...rest, lb: kgToLb(kg) };
+}
+
+export const bodyDayLb = (b: BodyDayView): BodyDayViewLb => ({
+  ...b,
+  weighIn: b.weighIn && weighInLb(b.weighIn),
+});
 
 export function checkRange(range: unknown): { from: string; to: string } {
   if (!isObject(range) || typeof range.from !== 'string' || typeof range.to !== 'string')
@@ -170,7 +207,8 @@ export function checkCheckinPatch(patch: unknown): CheckinPatch {
   }
   for (const k of SCALE_1_5)
     if (p[k] != null && !intIn(p[k], 1, 5)) throw new Error(`${k} must be 1 to 5`);
-  if (p.neckPain != null && !intIn(p.neckPain, 0, 10)) throw new Error('neckPain must be 0 to 10');
+  if (p.neckPain != null && !intIn(p.neckPain, 0, NECK_PAIN_MAX))
+    throw new Error(`neckPain must be 0 to ${NECK_PAIN_MAX}`);
   if (p.stomach != null && !STOMACH_FEELS.includes(p.stomach as never))
     throw new Error(`stomach must be ${STOMACH_FEELS.join(' or ')}`);
   if (p.note != null && typeof p.note !== 'string') throw new Error('note must be text');

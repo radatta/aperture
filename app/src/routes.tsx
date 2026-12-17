@@ -28,6 +28,10 @@ const fuelPage = lazyPage(
   () => import('./pages/Fuel'),
   (m) => m.FuelPage,
 );
+const bodyPage = lazyPage(
+  () => import('./pages/Fuel'),
+  (m) => m.BodyPage,
+);
 
 // Route table, shared by the browser router (App) and the memory router used in tests. AppShell is
 // the layout; `/` is the glanceable home, the rest are deep views. Pomodoro + capture are not routes.
@@ -78,6 +82,7 @@ export const routes: RouteObject[] = [
       },
       // Reached from Home's Fuel card; no dock tab (the Simulator's tab points stay put).
       { path: 'fuel', element: fuelPage },
+      { path: 'fuel/body', element: bodyPage },
       { path: 'inbox', element: <InboxPage /> },
       { path: 'settings', element: <SettingsPage /> },
     ],

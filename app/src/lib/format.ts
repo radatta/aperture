@@ -30,3 +30,10 @@ export function fmtBytes(bytes: number): string {
   const mb = kb / 1024;
   return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
 }
+
+// Parts joined by dots. Each part holds together and a line breaks only after a dot, never before one.
+export const dotLine = (parts: (string | false | null)[]): string =>
+  parts
+    .filter((part) => !!part)
+    .map((part) => String(part).replaceAll(' ', '\u00a0'))
+    .join('\u00a0· ');

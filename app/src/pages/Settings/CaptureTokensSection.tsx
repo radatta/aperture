@@ -13,7 +13,7 @@ import { LoadError } from '../../components/LoadError';
 import { Text } from '../../components/Text';
 import { ChevronRightIcon } from '../../components/icons';
 import { cx } from '../../lib/cx';
-import { fmtDateTime } from '../../lib/format';
+import { dotLine, fmtDateTime } from '../../lib/format';
 import { useDisclosure } from '../../lib/useDisclosure';
 import {
   useMintScopedToken,
@@ -176,17 +176,14 @@ export function MintToken({
   );
 }
 
-// Each part holds together (a date's own " · " included); a wrap only comes after a separator's dot.
+// A date's own " · " holds together too.
 function tokenLine(t: ScopedTokenInfo): string {
-  const whole = (part: string) => part.replace(/ /g, '\u00a0');
-  return [
+  return dotLine([
     `ends …${t.hint}`,
     `created ${fmtDateTime(t.createdAt)}`,
     t.lastUsedAt !== null ? `last used ${fmtDateTime(t.lastUsedAt)}` : 'never used',
     `${t.usedToday} today`,
-  ]
-    .map(whole)
-    .join('\u00a0· ');
+  ]);
 }
 
 export function TokenRow({ scope, token }: { scope: TokenScope; token: ScopedTokenInfo }) {

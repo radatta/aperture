@@ -156,9 +156,13 @@ describe('CheckinForm — taps (T16)', () => {
     const user = userEvent.setup();
     const full = row({ sleepHours: 7, sleepQuality: 3, energy: 4, neckPain: 1, stomach: 'off' });
     render(<CheckinForm checkin={full} onPatch={onPatch} />);
-    expect(
-      screen.getByText('Check-in · Slept 7 h · quality 3 · energy 4 · neck 1 · stomach off'),
-    ).toBeTruthy();
+    // "_" stands for a space that can't break: the line wraps only after a dot.
+    expect(screen.getByText(/^Check-in · Slept 7 h/).textContent).toBe(
+      'Check-in_· Slept_7_h_· quality_3_· energy_4_· neck_1_· stomach_off'.replaceAll(
+        '_',
+        '\u00a0',
+      ),
+    );
     expect(screen.queryByRole('radiogroup')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Edit' }));
     expect(checkedIn('Energy (1–5)')).toEqual(['4']);

@@ -1,17 +1,24 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { BODY_LIMITS, CHECKIN_FIELDS, SLEEP_CHIPS, STOMACH_FEELS } from '@aperture/shared';
+import {
+  BODY_LIMITS,
+  CHECKIN_FIELDS,
+  NECK_PAIN_MAX,
+  SLEEP_CHIPS,
+  STOMACH_FEELS,
+} from '@aperture/shared';
 import type { BodyCheckin, CheckinField, CheckinPatch, StomachFeel } from '@aperture/shared';
 import { Button } from '../../components/Button';
 import { LoadError } from '../../components/LoadError';
 import { Text } from '../../components/Text';
 import { Textarea } from '../../components/Textarea';
+import { dotLine } from '../../lib/format';
 import { ScaleRow } from './ScaleRow';
 import type { ScaleOption } from './ScaleRow';
 
 const scale = (lo: number, hi: number): ScaleOption<number>[] =>
   Array.from({ length: hi - lo + 1 }, (_, i) => ({ value: lo + i, label: String(lo + i) }));
 const ONE_TO_FIVE = scale(1, 5);
-const ZERO_TO_TEN = scale(0, 10);
+const NECK = scale(0, NECK_PAIN_MAX);
 const STOMACH_LABEL: Record<StomachFeel, string> = { ok: 'OK', off: 'Off' };
 const STOMACH: ScaleOption<StomachFeel>[] = STOMACH_FEELS.map((v) => ({
   value: v,
@@ -63,29 +70,31 @@ function usePatchQueue(onPatch: (p: CheckinPatch) => Promise<unknown>) {
 
 const fmtSleep = (h: number) => `${h} h`;
 function summaryOf(c: BodyCheckin): string {
-  return [
+  return dotLine([
     c.sleepHours !== null && `Slept ${fmtSleep(c.sleepHours)}`,
     c.sleepQuality !== null && `quality ${c.sleepQuality}`,
     c.energy !== null && `energy ${c.energy}`,
     c.neckPain !== null && `neck ${c.neckPain}`,
     c.stomach !== null && `stomach ${c.stomach === 'ok' ? 'OK' : 'off'}`,
     c.mood !== null && `mood ${c.mood}`,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  ]);
 }
 
 // The night check-in, inside the Fuel card: one tap per answer, each tap one write, nothing written on
 // mount. Complete when the card opens, it is one summary line with Edit. `disabled` while the day can't be
 // read: a form over an unknown row would overwrite what it can't see.
+// `titled`: a card that already heads it "Check-in" (the Body page) keeps the form's own heading for screen
+// readers only, so the words don't show twice.
 export function CheckinForm({
   checkin,
   onPatch,
   disabled = false,
+  titled = false,
 }: {
   checkin: BodyCheckin | null;
   onPatch: (p: CheckinPatch) => Promise<unknown>;
   disabled?: boolean;
+  titled?: boolean;
 }) {
   const { draft, failed, send, retry } = usePatchQueue(onPatch);
   const [collapsed, setCollapsed] = useState(() => isComplete(checkin));
@@ -123,7 +132,9 @@ export function CheckinForm({
     return (
       <div className="flex items-baseline justify-between gap-2">
         <Text size="sm" tone="muted" tabular>
-          Check-in · {summaryOf(checkin)}
+          {titled ? 'Today' : 'Check-in'}
+          {'\u00a0· '}
+          {summaryOf(checkin)}
         </Text>
         <Button
           variant="quiet"
@@ -164,7 +175,7 @@ export function CheckinForm({
       aria-labelledby={headingId}
       className="flex flex-col gap-3 outline-none"
     >
-      <Text id={headingId} size="sm" weight="semibold">
+      <Text id={headingId} size="sm" weight="semibold" className={titled ? 'sr-only' : undefined}>
         Check-in
       </Text>
       <ScaleRow
@@ -221,8 +232,8 @@ export function CheckinForm({
         unsaved={unsaved('energy')}
       />
       <ScaleRow
-        label="Neck pain (0–10)"
-        options={ZERO_TO_TEN}
+        label={`Neck pain (0–${NECK_PAIN_MAX})`}
+        options={NECK}
         value={val('neckPain')}
         onChange={(v) => send({ neckPain: v })}
         disabled={disabled}

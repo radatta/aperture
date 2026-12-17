@@ -37,6 +37,7 @@ import {
   idsFromCreateResponse,
   isCreateRequest,
   metaIdsOfImport,
+  activityIdsOfLog,
   methodOf,
 } from './recorder';
 import type { RunPhases, RunResult, StepResult } from './report';
@@ -326,13 +327,19 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
         (CREATE_METHODS as readonly string[]).includes(method) &&
         isCreateRequest(method, req.postData())
       ) {
-        // A Settings import's day meta and profile, before it lands: cleanup blanks them by these ids.
-        if (method === 'importFuel')
-          for (const id of metaIdsOfImport(d.runId, req.postData())) {
-            if (runIds.includes(id) || d.ledger.has(id)) continue; // a step may have recorded it already
-            runIds.push(id);
-            d.ledger.append({ run: d.runId, op: 'created', id, via: 'ui:importFuel' });
-          }
+        // A Settings import's day meta and profile, and a Body activity's client id, before it lands: cleanup
+        // blanks or deletes them by these ids (one the server refused reads as gone).
+        const early =
+          method === 'importFuel'
+            ? metaIdsOfImport(d.runId, req.postData())
+            : method === 'logActivity'
+              ? activityIdsOfLog(req.postData())
+              : [];
+        for (const id of early) {
+          if (pendingIds(d.ledger.read()).includes(id)) continue; // a step may have recorded it already
+          if (!runIds.includes(id)) runIds.push(id);
+          d.ledger.append({ run: d.runId, op: 'created', id, via: `ui:${method}` });
+        }
         pendingRecords.push(awaitCreate(req, method));
       }
     });
@@ -1114,9 +1121,12 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
       r.unrecorded.push(...unknownFoods.filter((id) => !was || was.has(fuelRowOf(id).id)));
       if (was) r.appeared.push(...unknownFoods.filter((id) => !was.has(fuelRowOf(id).id)));
     }
+    // A targets version can come back under an id the ledger saw deleted (an import names its own ids), so only
+    // one still pending, or this run's own (read back above), is accounted for.
+    const open = new Set([...pendingIds(after), ...r.created.map((c) => c.id)]);
     const versions = (await api.reads.getNutritionTargets()).versions
       .map((t) => fuelTargetsId(t.id))
-      .filter((id) => !known.has(id));
+      .filter((id) => !open.has(id));
     const wasT = targetsBaseline;
     r.unrecorded.push(...versions.filter((id) => !wasT || wasT.has(fuelRowOf(id).id)));
     if (wasT) r.appeared.push(...versions.filter((id) => !wasT.has(fuelRowOf(id).id)));

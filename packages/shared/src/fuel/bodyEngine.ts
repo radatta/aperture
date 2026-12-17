@@ -20,7 +20,10 @@ import {
   weightSeries,
   ACTIVITY_PATCH_KEYS,
 } from './body';
-import { BODY_LIMITS } from './bodyTypes';
+import { bodySummary } from './bodySummary';
+import { BODY_LIMITS, SUMMARY_MIN_DAYS, WEIGH_IN_QUIET_DAYS } from './bodyTypes';
+import type { FluxSet } from '../types';
+import type { FuelDaySummary } from './types';
 import type {
   Activity,
   ActivityInput,
@@ -28,6 +31,7 @@ import type {
   BodyCheckin,
   BodyDayView,
   BodyExport,
+  BodySummary,
   BodyWarning,
   BodyWriteResult,
   CheckinPatch,
@@ -42,6 +46,13 @@ export interface BodyRows {
   weighIn: WeighIn | null;
   checkin: BodyCheckin | null;
   activities: Activity[]; // tombstones included
+}
+
+// A range's body rows, tombstones included (FuelStore.rangeWithBody reads them with the food rows).
+export interface BodyRange {
+  checkins: BodyCheckin[];
+  activities: Activity[];
+  weighIns: WeighIn[];
 }
 
 // Storage for the body rows. `consistent`: a strongly consistent read (every read in a write request).
@@ -71,6 +82,13 @@ export interface BodyDeps<V> {
   wrote(): void;
   view(day: string): Promise<V>; // the Fuel day after a write
   activityNote(): Promise<string>; // the profile's note: what movement the user is cleared for
+  // The summary's reads: the range's body rows and food days from one Query, with the Flux days-a-week goal
+  // live on `to` (the targets); and the Flux sets in a bounded day range (tombstones included), read-only.
+  range(
+    from: string,
+    to: string,
+  ): Promise<{ body: BodyRange; days: FuelDaySummary[]; goal: number | null }>;
+  fluxSets(from: string, to: string): Promise<FluxSet[]>;
 }
 
 // The export's body rows (FuelStore.all reads them with the food rows): no weigh-in tombstone, deleted
@@ -130,6 +148,51 @@ export class BodyEngine<V> {
       from,
       to,
     );
+  }
+
+  // The Body page and body_summary: `days` (7–92) ending `to` (default today). Flux is read for the range
+  // and the day before it, never copied. The three reads are not one snapshot (accepted: nothing is stored
+  // from the join, and the next read is whole).
+  async getBodySummary(input: { days?: unknown; to?: unknown } = {}): Promise<BodySummary> {
+    const days = input.days ?? BODY_LIMITS.rangeDays;
+    if (
+      typeof days !== 'number' ||
+      !Number.isInteger(days) ||
+      days < SUMMARY_MIN_DAYS ||
+      days > BODY_LIMITS.rangeDays
+    )
+      throw new Error(
+        `days must be a whole number from ${SUMMARY_MIN_DAYS} to ${BODY_LIMITS.rangeDays}`,
+      );
+    const today = await this.today();
+    const to = input.to == null ? today : await this.writeDay(input.to);
+    const from = addDays(to, -(days - 1));
+    // The prompt's weigh-ins (the last WEIGH_IN_QUIET_DAYS to today) come with the range when it covers them;
+    // otherwise one more bounded read of just that window.
+    const promptFrom = addDays(today, -(WEIGH_IN_QUIET_DAYS - 1));
+    const covered = to === today && from <= promptFrom;
+    const [range, prompt, sets] = await Promise.all([
+      this.d.range(from, to),
+      covered ? [] : this.d.store.weighIns(promptFrom, today, this.d.strong()),
+      this.d.fluxSets(addDays(from, -1), to),
+    ]);
+    // A day read by both keeps the newer row (two parallel reads can straddle another client's write).
+    const byDay = new Map<string, WeighIn>();
+    for (const w of [...range.body.weighIns, ...prompt]) {
+      const had = byDay.get(w.day);
+      if (!had || w.updatedAt > had.updatedAt) byDay.set(w.day, w);
+    }
+    return bodySummary({
+      from,
+      to,
+      today,
+      weighIns: liveWeighIns([...byDay.values()].sort((a, b) => a.day.localeCompare(b.day))),
+      checkins: range.body.checkins,
+      activities: range.body.activities,
+      sets,
+      days: range.days,
+      goal: range.goal,
+    });
   }
 
   // --- check-in --------------------------------------------------------------

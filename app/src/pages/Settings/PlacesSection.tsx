@@ -15,7 +15,7 @@ import { Select } from '../../components/Select';
 import { Text } from '../../components/Text';
 import { ChevronRightIcon } from '../../components/icons';
 import { cx } from '../../lib/cx';
-import { fmtDateTime } from '../../lib/format';
+import { dotLine, fmtDateTime } from '../../lib/format';
 import { useDisclosure } from '../../lib/useDisclosure';
 import {
   useDeletePlace,
@@ -352,14 +352,12 @@ function DeletePanel({
 
 function tokenLine(s: PlaceTokenStatus): string {
   if (!s.active) return 'No token yet — the Shortcut can’t read your lists until you generate one.';
-  return [
+  return dotLine([
     `Active · ends …${s.hint}`,
     s.createdAt !== null ? `created ${fmtDateTime(s.createdAt)}` : null,
     s.lastUsedAt !== null ? `last used ${fmtDateTime(s.lastUsedAt)}` : 'never used',
     `${s.readsToday} ${s.readsToday === 1 ? 'read' : 'reads'} today`,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  ]);
 }
 
 // The one token the Shortcut sends. Generated here, shown once (the server keeps only its hash), rotated

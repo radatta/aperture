@@ -286,6 +286,24 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
     for (const l of listeners) l(req);
     return id;
   };
+  // A pasted library or seed, Settings › Fuel: the answer names no new row.
+  const uiImport = (chunk: object) => {
+    const url = 'https://dev.aperture.rahuldatta.dev/api/importFuel';
+    const res = {
+      url: () => url,
+      status: () => 200,
+      request: () => ({ method: () => 'POST' }),
+      json: async () => ({ created: { foods: [], targets: [], entries: [] } }),
+      text: async () => '',
+    };
+    const req = {
+      url: () => url,
+      method: () => 'POST',
+      postData: () => JSON.stringify({ args: [chunk] }),
+      response: async () => res,
+    };
+    for (const l of listeners) l(req);
+  };
   // A response the page got with `status` (a throttled call: 429).
   const respond = (
     path: string,
@@ -469,6 +487,7 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
         activityNote: fuel.activityNote,
       }),
       listWeights: unused,
+      getBodySummary: unused,
       getPushStatus: async () => ({
         configured: true,
         vapidPublicKey: 'B',
@@ -914,6 +933,7 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
     uiCreate,
     uiPlace,
     uiMint,
+    uiImport,
     respond,
     requestFailed,
     consoleError,
@@ -2021,6 +2041,43 @@ describe('runPipeline', () => {
     expect([...w.fuel.activities]).toEqual(['2026-01-05:THEIRS_A']);
     expect([...w.fuel.weighed]).toEqual(['2026-01-07']);
     expect(w.deleted).toEqual([]); // never through the task methods
+    expect(r.status).toBe('PASS');
+  });
+
+  it('a targets version an earlier run deleted, live again during the run, fails it; one live before is listed', async () => {
+    const was = (id: string) => [
+      { run: 'run0', op: 'created' as const, id, via: FUEL_VIA.api },
+      { run: 'run0', op: 'deleted' as const, id },
+    ];
+    const again = world();
+    const during = memLedger(was(fuelTargetsId('T1')));
+    const sc = scenario(async (x) => void x.fuel.targets.add('T1'))(again);
+    const r = await runPipeline(deps(again, [sc], during));
+    expect(r.appeared).toEqual(['fuel-targets:T1']);
+    expect(r.codes).toEqual(['LEFTOVERS']);
+    expect(again.fuel.targets.has('T1')).toBe(true); // reported, never deleted
+
+    const before = world();
+    before.fuel.targets.add('T1');
+    const listed = await runPipeline(
+      deps(before, [scenario(async () => undefined)(before)], memLedger(was(fuelTargetsId('T1')))),
+    );
+    expect(listed.unrecorded).toEqual(['fuel-targets:T1']);
+    expect(listed.status).toBe('PASS');
+  });
+
+  it('a Settings import records its day again after a step cleared it, and cleanup clears it', async () => {
+    const w = world();
+    const ledger = memLedger();
+    const id = fuelMetaId('run1', '2026-01-05');
+    const sc = scenario(async (x) => {
+      ledger.append({ run: 'run1', op: 'created', id, via: FUEL_VIA.api });
+      ledger.append({ run: 'run1', op: 'deleted', id });
+      x.fuel.notes.set('2026-01-05', 'synthetic');
+      x.uiImport({ days: [{ day: '2026-01-05', partial: null, note: 'synthetic' }] });
+    })(w);
+    const r = await runPipeline(deps(w, [sc], ledger));
+    expect(w.fuel.notes.size).toBe(0);
     expect(r.status).toBe('PASS');
   });
 

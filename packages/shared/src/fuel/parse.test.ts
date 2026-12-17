@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { amountWords, parseFoodText, parseItemText, splitFoodText } from './parse';
 import { resolveFoods } from './foods';
-import { G_PER_LB, G_PER_OZ, ML_PER_CUP } from './units';
+import { G_PER_OZ, ML_PER_CUP } from './units';
 import type { Food, FoodInput } from './types';
 import { fuelFoodFixtures, FX_ALLERGEN } from './fixtures';
 
@@ -64,7 +64,7 @@ describe('parse_food pieces', () => {
       name: 'juice',
     });
     expect(parseItemText('half a pound of carrots')).toMatchObject({
-      amount: Math.round(0.5 * G_PER_LB * 10) / 10,
+      amount: 226.8, // a literal: body weight converts by the same factor
       unit: 'g',
       fraction: 1,
       name: 'carrots',

@@ -128,6 +128,25 @@ export interface DevTargets {
   fatG: number;
   carbsG: number;
   steps: number | null;
+  fluxDaysPerWeek?: number | null; // absent from a build before the goal
+}
+// The Body page's summary (shared BodySummary), as far as the scenario reads it.
+export interface DevBodySummary {
+  from: string;
+  to: string;
+  weight: DevWeightSeries;
+  weighInDue: boolean;
+  checkins: {
+    day: string;
+    energy: number | null;
+    sleepHours: number | null;
+    neckPain: number | null;
+  }[];
+  stats: { days: number; energy: number | null; sleepHours: number | null };
+  weeks: { weekStart: string; fluxDays: number; activityMinutes: Record<string, number> }[];
+  flux: { lastDay: string | null; daysSince: number | null; weekDays: number; goal: number | null };
+  neck: { exerciseId: string; target: number | null; points: { day: string; value: number }[] }[];
+  patterns: { kind: string; ready: boolean }[];
 }
 export interface DevNutritionProfile {
   allergens: string[];
@@ -194,15 +213,18 @@ export function fuelReads(c: Core) {
       call<{ live: DevTargets | null; versions: DevTargets[] }>('getNutritionTargets', []),
     getNutritionProfile: () => call<DevNutritionProfile>('getNutritionProfile', []),
     listWeights: (from: string, to: string) => call<DevWeightSeries>('listWeights', [{ from, to }]),
+    getBodySummary: (input: { days?: number; to?: string } = {}) =>
+      call<DevBodySummary>('getBodySummary', [input]),
   };
   return reads;
 }
 
 export function fuelWrites(c: Core) {
   const { fetch, token, ledger, run, backoff, call, assertLedger } = c;
-  const created = (ids: string[], title: string) => {
-    for (const id of ids)
-      if (!ledger.has(id)) ledger.append({ run, op: 'created', id, via: FUEL_VIA.api, title });
+  // Skipped only while the id is pending: an import names its own ids, so one a run deleted can be made again.
+  const recordOnce = (id: string, title: string) => {
+    if (!pendingIds(ledger.read()).includes(id))
+      ledger.append({ run, op: 'created', id, via: FUEL_VIA.api, title });
   };
   // An intent, the call, then the ids its answer names; a 4xx (refused before any write) resolves the intent, a
   // 5xx leaves it open — a possible leak the report names.
@@ -216,15 +238,12 @@ export function fuelWrites(c: Core) {
         ledger.append({ run, op: 'refused', via: FUEL_VIA.api, title });
       throw err;
     }
-    const made = ids(r);
-    created(made, title);
+    const pending = pendingIds(ledger.read());
+    const made = ids(r).filter((id) => !pending.includes(id));
+    for (const id of made) ledger.append({ run, op: 'created', id, via: FUEL_VIA.api, title });
     if (!made.length) ledger.append({ run, op: 'refused', via: FUEL_VIA.api, title }); // nothing new to clean
     return r;
   }
-  const recordOnce = (id: string, title: string) => {
-    if (!pendingIds(ledger.read()).includes(id))
-      ledger.append({ run, op: 'created', id, via: FUEL_VIA.api, title });
-  };
 
   const writes = {
     logFood: (input: { day: string; items: Record<string, unknown>[] }) =>

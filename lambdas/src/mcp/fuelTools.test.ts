@@ -83,6 +83,28 @@ describe('fuel MCP tools (T27)', () => {
     for (const t of FUEL_TOOLS) expect(TOOLS).toContain(t);
   });
 
+  it('log_food and upsert_food carry the logging rules', () => {
+    const tool = (name: string) => FUEL_TOOLS.find((t) => t.name === name)!;
+    expect(tool('log_food').description).toContain('one item per ingredient, all in one call');
+    expect(tool('log_food').description).toContain('never one combined item');
+    expect(tool('log_food').description).toMatch(
+      /list_usuals or search_foods first.* by its foodId/,
+    );
+    expect(tool('upsert_food').description).toContain(
+      'save each ingredient, then the dish as a combo',
+    );
+    for (const name of ['log_food', 'upsert_food']) {
+      const text = tool(name).description;
+      expect(text).toContain('if you estimated any amount or number, say which');
+      // Never "send null": an add that matches a saved food is an update, and a null there erases its tags.
+      expect(text).toContain('leave them out when unknown');
+      expect(text).not.toMatch(/null/);
+    }
+    expect(JSON.stringify(tool('upsert_food').inputSchema)).toContain(
+      'A sent list replaces the saved one; null erases it',
+    );
+  });
+
   it('descriptions point at the profile and say cal; none is built from a profile, and none names a tag', async () => {
     await setup.setNutritionProfile({
       allergens: [FX_ALLERGEN, FX_OTHER_TAG],
@@ -181,10 +203,11 @@ describe('fuel MCP tools (T27)', () => {
         .stats,
     ).toBeTruthy();
     await setup.setWeighIn('2026-08-20', { kg: 74 });
-    expect(
-      ((await call('get_fuel_day', { day: '2026-08-20' })) as { body: { weighIn: { kg: number } } })
-        .body.weighIn.kg,
-    ).toBe(74);
+    const { body } = (await call('get_fuel_day', { day: '2026-08-20' })) as {
+      body: { weighIn: object };
+    };
+    expect(body.weighIn).toMatchObject({ lb: 163.1 });
+    expect(body.weighIn).not.toHaveProperty('kg');
   });
 
   it('a named item with its numbers logs; an unknown name without numbers writes nothing', async () => {
@@ -233,6 +256,17 @@ describe('fuel MCP tools (T27)', () => {
     };
     expect(t.live).toMatchObject({ cal: 2000, proteinG: 140 });
     expect(t.versions).toHaveLength(2);
+    // The Flux goal rides on a version (T44): a goal-only set is a new version, get_targets reads it back.
+    await call('set_targets', { effectiveFrom: '2026-08-15', fluxDaysPerWeek: 4 });
+    const g = (await call('get_targets', { day: '2026-08-20' })) as {
+      live: { proteinG: number; fluxDaysPerWeek: number | null };
+      versions: unknown[];
+    };
+    expect(g.live).toMatchObject({ proteinG: 140, fluxDaysPerWeek: 4 });
+    expect(g.versions).toHaveLength(3);
+    await expect(
+      call('set_targets', { effectiveFrom: '2026-08-16', fluxDaysPerWeek: 8 }),
+    ).rejects.toThrow(/fluxDaysPerWeek/);
 
     await call('set_nutrition_profile', { dietNotes: 'Fixture diet note' });
     expect((await call('get_nutrition_profile')) as NutritionProfile).toMatchObject({
@@ -260,6 +294,24 @@ describe('fuel MCP tools (T27)', () => {
     const x = await setup.exportData();
     expect(x.weighIns.map((w) => w.kg)).toEqual([74]);
     expect(fuelDayQueries(n)).toBe(1);
+  });
+
+  // The summary's read count, end to end (engine wiring over the Dynamo store): the day collection once, the
+  // targets once, one `flux#` range; a range not ending on the app day adds the 14-day weigh-in window.
+  it('a body summary reads the day range, the targets and Flux once each', async () => {
+    await setup.setWeighIn('2026-08-18', { kg: 74 });
+    const read = async (args: Record<string, unknown>) => {
+      const n = doc.queries.length;
+      await setup.getBodySummary(args);
+      return doc.queries.slice(n).map((q) => q.prefix.split('#').slice(0, 2).join('#'));
+    };
+    expect((await read({})).sort()).toEqual(['flux#', 'fuel#d', 'fuel#target']);
+    expect((await read({ days: 7, to: '2026-07-01' })).sort()).toEqual([
+      'flux#',
+      'fuel#d',
+      'fuel#d',
+      'fuel#target',
+    ]);
   });
 
   it('bad arguments are param errors before any write', async () => {

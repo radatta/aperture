@@ -15,7 +15,7 @@ export type StomachFeel = (typeof STOMACH_FEELS)[number];
 // One a day: a second write replaces the first.
 export interface WeighIn {
   day: string;
-  kg: number; // one decimal
+  kg: number; // two decimals, so a weight typed in lb reads back the same; older rows hold one
   measuredAt: number | null;
   context: string; // empty = the default morning weigh-in, before food
   note: string;
@@ -122,7 +122,7 @@ export const bodyOf = (v: { body?: BodyDayView | null } | null | undefined): Bod
 export interface WeightPoint {
   day: string;
   kg: number;
-  trend: number; // the smoothed weight at this weigh-in, one decimal
+  trend: number; // the smoothed weight at this weigh-in, two decimals
 }
 
 export interface WeightSeries {
@@ -133,6 +133,18 @@ export interface WeightSeries {
   trend: number | null; // the last point's trend
   ratePerWeek: number | null; // kg a week over the last RATE_WINDOW_DAYS; null under RATE_MIN_POINTS
 }
+
+// The same in lb, one decimal: what the page shows and MCP answers. Rows and the API stay kg.
+export interface WeightSeriesLb {
+  from: string;
+  to: string;
+  points: { day: string; lb: number; trendLb: number }[];
+  latest: { day: string; lb: number } | null;
+  trendLb: number | null;
+  ratePerWeekLb: number | null;
+}
+export type WeighInLb = Omit<WeighIn, 'kg'> & { lb: number };
+export type BodyDayViewLb = Omit<BodyDayView, 'weighIn'> & { weighIn: WeighInLb | null };
 
 // The body writes answer the Fuel day after the write, as the food writes do.
 export type BodyWarning = Omit<FuelWarning, 'kind'> & {
@@ -159,6 +171,8 @@ export interface BodyExport {
 export const BODY_LIMITS = {
   kgMin: 20,
   kgMax: 400,
+  lbMin: 45, // inside the kg bounds
+  lbMax: 880,
   sleepMax: 16,
   minutesMax: 600,
   stepsMax: 200_000,
@@ -175,3 +189,90 @@ export const RATE_MIN_POINTS = 4;
 
 // The sleep chips on the check-in; Other opens a half-hour stepper.
 export const SLEEP_CHIPS = [5, 6, 6.5, 7, 7.5, 8, 9] as const;
+
+// Neck pain runs 0 to this.
+export const NECK_PAIN_MAX = 10;
+
+// --- the summary (the Body page and body_summary) -------------------------
+
+// A Monday week (Flux's week): Flux days and minutes, other movement by kind, and the average logged steps.
+// Days outside the summary's range don't count, so the first week may be partial.
+export interface MovementWeek {
+  weekStart: string; // Monday
+  fluxDays: number; // app days with at least one live Flux set
+  fluxMinutes: number; // from the sets' durations
+  activityMinutes: Record<ActivityKind, number>;
+  avgSteps: number | null; // over the days with a steps count
+}
+
+// One angle exercise's daily means against its target (count kinds are left out, as Flux History does).
+export interface NeckSeries {
+  exerciseId: string;
+  name: string;
+  label: string; // the metric: "avg peak", "avg error"
+  betterWhen: 'higher' | 'lower';
+  target: number | null; // degrees
+  points: { day: string; value: number }[]; // one a day, oldest first, one decimal
+}
+
+export interface CheckinPoint {
+  day: string;
+  sleepHours: number | null;
+  sleepQuality: number | null;
+  energy: number | null;
+  neckPain: number | null;
+  mood: number | null;
+  stomach: StomachFeel | null;
+}
+
+// Averages skip a null; `days` counts the check-ins with any answer.
+export interface CheckinStats {
+  days: number;
+  sleepHours: number | null;
+  sleepQuality: number | null;
+  energy: number | null;
+  neckPain: number | null;
+  mood: number | null;
+  stomachOffDays: number;
+}
+
+export type PatternKind = 'energy_vs_cal' | 'neck_vs_flux';
+export interface PatternGroup {
+  label: string;
+  mean: number; // one decimal
+  days: number;
+}
+// Two groups and their means, never a cause. Under the gate it says what it has and needs.
+export type Pattern =
+  | { kind: PatternKind; ready: false; have: number; need: number }
+  | { kind: PatternKind; ready: true; a: PatternGroup; b: PatternGroup; text: string };
+
+export interface BodySummary {
+  from: string;
+  to: string;
+  weight: WeightSeries;
+  weighInDue: boolean;
+  checkins: CheckinPoint[]; // the days with a check-in, oldest first
+  stats: CheckinStats;
+  weeks: MovementWeek[]; // oldest first; the last holds `to`
+  flux: {
+    lastDay: string | null; // within the range
+    daysSince: number | null; // from `to`
+    weekDays: number; // Flux days in `to`'s week
+    goal: number | null; // days a week, from the targets; null = no "of M"
+  };
+  neck: NeckSeries[];
+  patterns: Pattern[];
+}
+
+// The weigh-in prompt: due when the last weigh-in is WEIGH_IN_DUE_DAYS to WEIGH_IN_QUIET_DAYS − 1 days back.
+// Quiet from WEIGH_IN_QUIET_DAYS on, so someone who never started, or stopped, is never nagged.
+export const WEIGH_IN_DUE_DAYS = 3;
+export const WEIGH_IN_QUIET_DAYS = 14;
+
+// The summary's range, in days.
+export const SUMMARY_MIN_DAYS = 7;
+
+// "What moves together": a pattern shows at PATTERN_MIN_DAYS paired days with PATTERN_MIN_GROUP in each group.
+export const PATTERN_MIN_DAYS = 14;
+export const PATTERN_MIN_GROUP = 4;

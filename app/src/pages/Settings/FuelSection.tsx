@@ -1,5 +1,11 @@
 import { useState } from 'react';
-import { AUTH_HEADER, chunkFuelImport, dryRunChunks, parseFuelImport } from '@aperture/shared';
+import {
+  AUTH_HEADER,
+  chunkFuelImport,
+  dryRunChunks,
+  FUEL_LIMITS,
+  parseFuelImport,
+} from '@aperture/shared';
 import type {
   FuelImportResult,
   FuelWarning,
@@ -14,6 +20,7 @@ import { Text } from '../../components/Text';
 import { Textarea } from '../../components/Textarea';
 import { ChevronRightIcon } from '../../components/icons';
 import { cx } from '../../lib/cx';
+import { dotLine } from '../../lib/format';
 import { useDisclosure } from '../../lib/useDisclosure';
 import {
   useDeleteTargets,
@@ -54,17 +61,17 @@ export function FuelSection() {
 
 // --- Targets ----------------------------------------------------------------
 
-// A line wraps only after a dot: never before one, and never inside "150 g protein".
 const targetLine = (t: NutritionTargets) =>
-  [
+  dotLine([
     `${n(t.cal)} cal`,
     `${n(t.proteinG)} g protein`,
     `${n(t.fatG)} g fat`,
     `${n(t.carbsG)} g carbs`,
     ...(t.steps != null ? [`${n(t.steps)} steps`] : []),
-  ]
-    .map((part) => part.replaceAll(' ', '\u00a0'))
-    .join('\u00a0· ');
+    ...(t.fluxDaysPerWeek != null
+      ? [`Flux ${t.fluxDaysPerWeek} ${t.fluxDaysPerWeek === 1 ? 'day' : 'days'} a week`]
+      : []),
+  ]);
 
 const TARGET_FIELDS = [
   ['cal', 'Cal'],
@@ -72,7 +79,16 @@ const TARGET_FIELDS = [
   ['fatG', 'Fat g'],
   ['carbsG', 'Carbs g'],
   ['steps', 'Steps'],
+  ['fluxDaysPerWeek', 'Flux days a week'],
 ] as const;
+const BLANK: Record<TargetKey, string> = {
+  cal: '',
+  proteinG: '',
+  fatG: '',
+  carbsG: '',
+  steps: '',
+  fluxDaysPerWeek: '',
+};
 type TargetKey = (typeof TARGET_FIELDS)[number][0];
 
 function TargetsCard() {
@@ -80,13 +96,7 @@ function TargetsCard() {
   const today = useFuelToday();
   const set = useSetTargets();
   const [from, setFrom] = useState('');
-  const [vals, setVals] = useState<Record<TargetKey, string>>({
-    cal: '',
-    proteinG: '',
-    fatG: '',
-    carbsG: '',
-    steps: '',
-  });
+  const [vals, setVals] = useState<Record<TargetKey, string>>(BLANK);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const versions = [...(q.data?.versions ?? [])].sort((a, b) =>
     b.effectiveFrom.localeCompare(a.effectiveFrom),
@@ -100,6 +110,9 @@ function TargetsCard() {
       const v = vals[k].trim();
       if (!v) continue;
       const x = Number(v);
+      const max = FUEL_LIMITS.fluxGoalMax;
+      if (k === 'fluxDaysPerWeek' && !(Number.isInteger(x) && x >= 0 && x <= max))
+        return setMsg({ ok: false, text: `${label} must be a whole number from 0 to ${max}.` });
       if (!Number.isFinite(x) || x < 0)
         return setMsg({ ok: false, text: `${label} must be a number, 0 or more.` });
       patch[k] = x;
@@ -109,7 +122,7 @@ function TargetsCard() {
     setMsg(null);
     try {
       await set.mutateAsync({ effectiveFrom: from || today, ...patch });
-      setVals({ cal: '', proteinG: '', fatG: '', carbsG: '', steps: '' });
+      setVals(BLANK);
       setMsg({ ok: true, text: 'Saved' });
     } catch (e) {
       setMsg({ ok: false, text: errText(e) }); // the typed numbers stay
@@ -159,14 +172,14 @@ function TargetsCard() {
           value={from || today}
           onChange={(e) => setFrom(e.target.value)}
         />
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {TARGET_FIELDS.map(([k, label]) => (
             <Field
               key={k}
               label={label}
               inputMode="numeric"
               value={vals[k]}
-              placeholder={live ? String(k === 'steps' ? (live.steps ?? '') : live[k]) : ''}
+              placeholder={live ? String(live[k] ?? '') : ''}
               onChange={(e) => setVals((v) => ({ ...v, [k]: e.target.value }))}
             />
           ))}

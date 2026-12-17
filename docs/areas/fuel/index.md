@@ -26,6 +26,8 @@ point at `get_nutrition_profile`.
     macros to one decimal.
   - The targets live on a day are the last version with `effectiveFrom` ≤ the day, ties to the later id. A
     new version carries unset fields from the one live at its date; the first needs all four macros.
+    A version may also carry `fluxDaysPerWeek`, the Body page's Flux goal ([body](body.md) §6 for its range; a
+    row from before it reads null, §7).
   - Status is by calories against that day's target: `hit` at ≥ 97%, `close` at ≥ 85%, else `under`. No
     target: no status.
   - A day is **partial** when its flag is true, or the flag is unset and it has under 1,000 cal. An
@@ -126,6 +128,10 @@ block.
 
 - The descriptions are static text: call `get_nutrition_profile` first, energy is "cal", amounts are metric,
   the app day rolls over at the day start, and on an error read the day before retrying.
+- `log_food` and `upsert_food` also carry the logging rules: look for a saved food first and log it by `foodId`;
+  homemade food is one item per ingredient in one call, never one combined item; a dish made often is saved as its
+  ingredients, then a combo of them; allergens are sent, or left out when unknown (a new food then stores
+  `null`, an update keeps its saved tags; a sent `null` would erase them); and the reply says what was estimated.
 - Entry tools take `(day, id)`: the key needs the day, and the caller has it from the view. There is no day
   move: delete and log again.
 - The `aperture-dev` ledger hook covers task tools only, so no Claude session calls a Fuel write on
@@ -209,10 +215,11 @@ sends the chunks to `importFuel`; a chunk that fails says where it stopped, and 
 - **Usuals chips:** a tap logs the food at its default amount; a long press opens the amount sheet first
   (`-webkit-touch-callout: none` stops iOS's callout). The logged row's sheet is the path with no gesture.
 - **Home:** a Fuel card in day and night modes (cal and protein against target, steps, days since Flux, a link
-  to `/fuel`), and one line in morning mode, which is at its card cap.
-- **Settings › Fuel:** targets versions (add, remove), food rules, the importer, the health token and the
-  Shortcut recipe. Like every Settings section it starts closed; its header shows today's calorie target, or "No
-  targets" (or what went wrong). Fuel is not a dock tab.
+  to `/fuel`), and one line in morning mode, which is at its card cap; under it, while a weigh-in is due, a
+  second line links to the Body page ([body](body.md) §5).
+- **Settings › Fuel:** targets versions (add, remove; a version may set Flux days a week), food rules, the
+  importer, the health token and the Shortcut recipe. Like every Settings section it starts closed; its header shows
+  today's calorie target, or "No targets" (or what went wrong). Fuel is not a dock tab.
 - Every field is 16px or more. A failed read shows the load error, never an empty day.
 
 ## 10. Dev check

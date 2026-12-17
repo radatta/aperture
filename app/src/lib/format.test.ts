@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { fmtClock, fmtDateTime, fmtDuration, fmtTime } from './format';
+import { dotLine, fmtClock, fmtDateTime, fmtDuration, fmtTime } from './format';
 
 describe('fmtDuration', () => {
   it('renders sub-hour as minutes', () => expect(fmtDuration(45)).toBe('45m'));
@@ -24,4 +24,10 @@ describe('fmtDateTime', () => {
     const ms = new Date(2026, 0, 5, 1, 15).getTime();
     expect(fmtDateTime(ms)).toBe(`Jan 5 · ${fmtTime(ms)}`);
   });
+});
+describe('dotLine', () => {
+  it('skips empty parts and can break only after a dot', () =>
+    expect(dotLine(['8,000 steps', null, false, 'Flux today'])).toBe(
+      '8,000_steps_· Flux_today'.replaceAll('_', '\u00a0'),
+    ));
 });

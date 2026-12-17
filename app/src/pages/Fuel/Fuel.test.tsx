@@ -31,6 +31,26 @@ describe('Fuel page — the label (T30)', () => {
     expect(document.body.textContent).not.toMatch(/kcal/i);
   });
 
+  it('the averages lines wrap only after a dot, and leave out a streak of one', async () => {
+    const api = seeded();
+    const real = await api.getFuelDay();
+    const span = { from: '2026-01-01', to: '2026-01-07', close: 1, under: 0 };
+    const s = { ...span, daysCounted: 5, avgCal: 2010, avgProteinG: 120, hit: 4 };
+    vi.spyOn(api, 'getFuelDay').mockResolvedValue({
+      ...real,
+      stats: { d7: { ...s, window: 7, streak: 3 }, d30: { ...s, window: 30, streak: 1 } },
+    });
+    renderApp({ api, path: '/fuel' });
+    await timersAdopted();
+    const whole = (t: string) => t.replaceAll('_', '\u00a0');
+    expect((await screen.findByText(/^7 days:/)).textContent).toBe(
+      whole('7_days:_2,010_cal,_120_g_protein_a_day_· 4_on_target_· 3_days_in_a_row'),
+    );
+    expect(screen.getByText(/^30 days:/).textContent).toBe(
+      whole('30_days:_2,010_cal,_120_g_protein_a_day_· 4_on_target'),
+    );
+  });
+
   it('logged rows show the four macro columns; the over case reads “+N over”, never a negative', async () => {
     const { api } = await open();
     await api.logFood({

@@ -20,7 +20,8 @@ interface Shared {
   addDays(day: string, n: number): string;
   fuelSeedFixture(start: string, tag?: string): object;
   fuelLibraryFixtureMd(tag?: string): string;
-  parseFuelImport(text: string): unknown;
+  stableId(day: string, key: string): string;
+  parseFuelImport(text: string): { targets: { id: string; effectiveFrom: string }[] };
   chunkFuelImport(p: unknown): Record<string, unknown>[];
 }
 const SHARED_SRC = new URL('../../../../packages/shared/src/', import.meta.url);
@@ -29,6 +30,7 @@ export const SHARED_FUEL_NAMES = [
   'addDays',
   'fuelSeedFixture',
   'fuelLibraryFixtureMd',
+  'stableId',
   'parseFuelImport',
   'chunkFuelImport',
 ] as const;
@@ -113,6 +115,18 @@ async function ready(ctx: Ctx, ...needs: ('food' | 'entries' | 'token')[]) {
       `needs mcp-log${needs.includes('token') ? ' / api-steps' : ''} first (${lacking.join(', ')})`,
     );
 }
+// The seed's import, as the API takes it. Every row's id is this run's own: an import skips an id it has seen, a
+// deleted one too, and dev keeps a deleted row's copy for a while. Entry ids hash the name and foods match by it
+// (both carry the nonce), but a targets id comes from its day alone, so it gets the nonce here.
+export async function seedChunks(seed: string, nonce: string): Promise<Record<string, unknown>[]> {
+  const S = await shared();
+  const parsed = S.parseFuelImport(JSON.stringify(S.fuelSeedFixture(seed, ` ${nonce}`)));
+  const targets = parsed.targets.map((t) => ({
+    ...t,
+    id: S.stableId(t.effectiveFrom, `targets|${nonce}`),
+  }));
+  return S.chunkFuelImport({ ...parsed, targets });
+}
 // An MCP refusal: the server answered an error, and its text says why.
 const refusedWith = (what: string, r: { isError: boolean; text: string }, why: RegExp) =>
   expect(r.isError && why.test(r.text), `${what} refused (${why})`, r);
@@ -130,7 +144,7 @@ export const fuel: Scenario = {
       id: 'mcp-listed',
       entry: 'mcp',
       kind: 'nominal',
-      what: 'The 14 Fuel tools are listed; their text points at get_nutrition_profile and says cal',
+      what: 'The 14 Fuel tools are listed; their text points at get_nutrition_profile, says cal, and has the rules for logging homemade food and saving a dish',
     },
     {
       id: 'mcp-log',
@@ -226,6 +240,10 @@ export const fuel: Scenario = {
           const d = tools.find((t) => t.name === name)!.description ?? '';
           expect(d.includes('get_nutrition_profile'), `${name} names get_nutrition_profile`, d);
         }
+        const log = tools.find((t) => t.name === 'log_food')!.description ?? '';
+        expect(log.includes('one item per ingredient'), 'log_food splits homemade food', log);
+        const save = tools.find((t) => t.name === 'upsert_food')!.description ?? '';
+        expect(save.includes('as a combo'), 'upsert_food saves a dish as a combo', save);
         for (const t of tools.filter((x) =>
           (FUEL_TOOL_NAMES as readonly string[]).includes(x.name),
         ))
@@ -464,8 +482,7 @@ export const fuel: Scenario = {
       async run(ctx) {
         await ready(ctx);
         const S = await shared();
-        const text = JSON.stringify(S.fuelSeedFixture(made.seed, ` ${ctx.nonce}`));
-        const chunks = S.chunkFuelImport(S.parseFuelImport(text));
+        const chunks = await seedChunks(made.seed, ctx.nonce);
         // What a run made, and what it wrote over: a second run must do neither.
         const run = async () => {
           const t = { made: 0, wrote: 0 };

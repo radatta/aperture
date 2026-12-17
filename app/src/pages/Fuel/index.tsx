@@ -10,14 +10,18 @@ import { Text } from '../../components/Text';
 import { Textarea } from '../../components/Textarea';
 import { ChevronLeftIcon, ChevronRightIcon } from '../../components/icons';
 import { useFuelDay, useFuelToday, useSetFoodDay } from '../../data/hooks/useFuel';
+import { dotLine } from '../../lib/format';
 import { isTypingTarget } from '../../lib/keys';
 import { dayLabel } from '../../modules/log/dayLabel';
 import { EntrySheet } from './EntrySheet';
+import { FuelTabs } from './FuelTabs';
 import { EntryTable } from './EntryTable';
 import { fmtCal } from './fmt';
 import { IntakeLabel } from './IntakeLabel';
 import { QuickAdd } from './QuickAdd';
 import { UsualsChips } from './UsualsChips';
+
+export { BodyPage } from './BodyPage';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 // The day arrows are small icon buttons; give them a 44 px tap box.
@@ -26,6 +30,7 @@ const ARROW = 'min-h-11 min-w-11 justify-center';
 // Fuel: one food day per page (`?day=` for a past one). The label on top, the itemized day under it, then
 // the ways in (usuals, quick add) and the day's own facts (partial, note, steps). Past days are editable:
 // a meal logged late still belongs to the day it was eaten.
+
 export function FuelPage() {
   const today = useFuelToday();
   const [params, setParams] = useSearchParams();
@@ -112,6 +117,7 @@ export function FuelPage() {
           </Button>
         </div>
       </header>
+      <FuelTabs />
 
       {!view ? (
         <EmptyState
@@ -265,7 +271,11 @@ function DayFacts({ view }: { view: FuelDayView }) {
 const statText = (s: FuelStats) =>
   s.daysCounted === 0
     ? `${s.window} days: no full days yet`
-    : `${s.window} days: ${fmtCal(s.avgCal ?? 0)} cal, ${Math.round(s.avgProteinG ?? 0)} g protein a day · ${s.hit} on target${s.streak > 1 ? ` · ${s.streak}-day streak` : ''}`;
+    : dotLine([
+        `${s.window} days: ${fmtCal(s.avgCal ?? 0)} cal, ${Math.round(s.avgProteinG ?? 0)} g protein a day`,
+        `${s.hit} on target`,
+        s.streak > 1 && `${s.streak} days in a row`,
+      ]);
 
 function StatsLine({ d7, d30 }: { d7: FuelStats; d30: FuelStats }) {
   return (

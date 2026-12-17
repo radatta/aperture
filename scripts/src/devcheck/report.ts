@@ -372,7 +372,7 @@ export function renderReport(r: RunResult): string {
     );
   if (r.appeared?.length)
     lines.push(
-      `- **Appeared during the run, not in the ledger** (a create path the recorder missed — not deleted): ${r.appeared.join(', ')}`,
+      `- **Appeared during the run, not in the ledger** (a create path the recorder missed, or a targets version the ledger had deleted — not deleted): ${r.appeared.join(', ')}`,
     );
   if (r.blockedDeletes.length)
     lines.push(

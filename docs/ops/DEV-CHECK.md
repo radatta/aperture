@@ -105,10 +105,10 @@ over the 5 runs): the Simulator's cold Home beside the browser lane's is the kno
 the default was a peak of at most 15. It returns as the default with a BFF reservation that holds two cold Homes at once (12 + 12 + the
 harness's ~2 each):
 
-| Lane    | Scenarios                                                               | Signs in as                                                                                                             | Its files                                                         |
-| ------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| iPhone  | `user: 'iphone'`: `ios-standalone`, `ios-probe`, `category-suggest-ios` | `identifiers.json` → `email.devTestUser`, the Simulator's own user (its email and Keychain item are pinned in `sim.sh`) | `devcheck.dev.env`, `devcheck.dev.state.json`, `ledger.dev.jsonl` |
-| browser | every other one                                                         | `email.devTestUserWeb`                                                                                                  | `devcheck.dev.web.env`, `…web.state.json`, `ledger.dev.web.jsonl` |
+| Lane    | Scenarios                                                                                | Signs in as                                                                                                             | Its files                                                         |
+| ------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| iPhone  | `user: 'iphone'`: `ios-standalone`, `ios-probe`, `category-suggest-ios`, `fuel-body-ios` | `identifiers.json` → `email.devTestUser`, the Simulator's own user (its email and Keychain item are pinned in `sim.sh`) | `devcheck.dev.env`, `devcheck.dev.state.json`, `ledger.dev.jsonl` |
+| browser | every other one                                                                          | `email.devTestUserWeb`                                                                                                  | `devcheck.dev.web.env`, `…web.state.json`, `ledger.dev.web.jsonl` |
 
 **Why two users.** Separate partitions, so neither lane's tasks, plans or categories show in the other's lists and
 counts — `areas`' Home picker caps at 30 and the iPhone lane plans 16 tasks for today, to name one. What the two still
@@ -134,7 +134,7 @@ leftovers, which that lane then sweeps.
 
 **Scenarios that name the user** read `ctx.testUser` (the lane's), never the constant: `identifier-cleanup` checks
 the session is that user. `category-suggest-ios` seeds its own Garden history in the iPhone user's partition — in a
-one-user run `category-suggest` seeded it already, and it skips its seed.
+one-user run `category-suggest` seeded it already, and it skips its seed. `fuel-body-ios` seeds three past weigh-ins there (`fuel-body:<run>:<day>`), so the Body page it opens draws its weight chart.
 
 ## One-time setup
 
@@ -280,7 +280,7 @@ session before launch`.
   (deleted with its parent) is `gone`, not a failure. A create still in flight when a step
   fails is waited for (30 s) and recorded; one that never answers is a possible leak. Tasks the ledger doesn't
   know are never deleted: ones there before the run are listed, ones that appeared during it (a create path the
-  recorder missed) fail the run — keep the test user free of recurring series, whose day's occurrence can
+  recorder missed, or a Fuel targets version live again under an id the ledger saw deleted) fail the run — keep the test user free of recurring series, whose day's occurrence can
   appear mid-run around the 4am day start. Before any delete the server is asked for parts the ledger doesn't
   know; a task with one is never deleted (deleting a parent deletes its parts) and the run fails. A crashed or
   killed run (Ctrl-C, a timeout — its cleanup doesn't run) leaves its recorded ids pending, and the next run
@@ -309,7 +309,7 @@ session before launch`.
 
 Home's cold load is 15 `/api` calls, at most 12 on the wire at once (measured on devb 2026-11-13, no cap; the Fuel
 card added one, and `fuel`'s `ui-home` step logs the count every run — 13, at most 11, in the morning mode on devb
-2026-12-03), under
+2026-12-03; 11, at most 8, in the day mode on dev that evening; the Body weigh-in read adds one to the morning mode, unmeasured), under
 the BFF's reserved concurrency on dev, 18 ([CI-BOT.md](CI-BOT.md) → _Dev deploy blast radius_ → Compute), with room
 for the harness's own calls. The app has had no client-side cap since
 2026-11: the cap of 8 (`inflight-cap`) patched the account quota of 10, and the quota is 1,000 now. (Before the cap, a
@@ -426,7 +426,7 @@ the answer, deleted), and, with no id of their own, a slot change (`coach-slot:<
 floor (`coach-floor:<run>:<day>`, turned off) and the focus override (`coach-focus:<run>`, cleared) — each recorded
 before its call; a past day's slot change or floor reads as gone. Fuel's seven kinds are told apart by id prefix, not `via`
 (`ledgerKind`): an entry (`fuel-entry:<day>:<id>`), a food (`fuel-food:<id>`) and a targets version
-(`fuel-targets:<id>`) and a body activity (`fuel-activity:<day>:<id>`), each from its answer's `created` and deleted (an activity whose id the client sends is recorded before the call); and, with no id of their own, a day's flag,
+(`fuel-targets:<id>`) and a body activity (`fuel-activity:<day>:<id>`), each from its answer's `created` and deleted (an activity whose id the client sends is recorded before the call; one the Body page adds, from the browser's `logActivity` request as it goes out, the answer's `created` naming one sent without an id, `recorder.ts`); and, with no id of their own, a day's flag,
 note and steps (`fuel-meta:<run>:<day>`), a day's check-in and weigh-in (`fuel-body:<run>:<day>`) and the profile (`fuel-profile:<run>`), recorded before the first write
 and blanked at cleanup — an overwrite, not a delete, so dev's TTL never removes those rows (a few a run;
 negligible). The one exception: a cleared weigh-in is a `deletedAt` tombstone, which dev stamps and TTL removes;

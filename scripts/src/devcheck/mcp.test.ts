@@ -109,6 +109,7 @@ describe('createMcpClient', () => {
     const c = client(server({}));
     expect(Object.keys(c.reads).sort()).toEqual([
       'agentTokenProbe',
+      'bodySummary',
       'catalogStatus',
       'coachStats',
       'financeOverview',
@@ -366,6 +367,23 @@ describe('createMcpClient', () => {
       'fuel-meta:r1:2026-01-05',
       'fuel-entry:2026-01-05:E9',
     ]);
+  });
+
+  it('Fuel over MCP: an id made again after its delete is recorded again, by a write and by a taken refusal', async () => {
+    const ledger = memLedger();
+    const answer = { day: { day: '2026-01-05' }, created: ['E1'], warnings: [] };
+    const c = client(server({ log_food: json(answer), set_food_day: json(answer) }), ledger);
+    const made = () => ledger.entries.filter((e) => e.op === 'created' && e.id?.endsWith(':E1'));
+    const drop = () => ledger.append({ run: 'r1', op: 'deleted', id: 'fuel-entry:2026-01-05:E1' });
+    await c.writes.logFood({ day: '2026-01-05', items: [] });
+    await c.writes.logFood({ day: '2026-01-05', items: [] });
+    expect(made()).toHaveLength(1);
+    drop();
+    await c.writes.logFood({ day: '2026-01-05', items: [] });
+    expect(made()).toHaveLength(2);
+    drop();
+    await c.writes.refusal('log_food', { day: '2026-01-05', items: [] });
+    expect(made()).toHaveLength(3);
   });
 
   it('Fuel body over MCP: a day recorded once before its writes, an activity from created; args as sent', async () => {
