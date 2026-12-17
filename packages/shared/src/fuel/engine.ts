@@ -18,7 +18,6 @@ import {
 import {
   allergenFacts,
   allergenWarnings,
-  MACRO_WORDS,
   checkDay,
   checkEatenAt,
   checkEnum,
@@ -36,8 +35,9 @@ import {
   scaleFood,
   searchFoodList,
 } from './foods';
-import type { AllergenFacts } from './foods';
-import { matchFood, parseFoodText } from './parse';
+import { checkDayLines, dishPatchReadsLibrary, dishRow, libOf, patchDish, planItem } from './dish';
+import type { FoodLib } from './dish';
+import { parseFoodText } from './parse';
 import type { FluxSet } from '../types';
 import { BodyEngine, liveBody } from './bodyEngine';
 import type { BodyRange, BodyRows, BodyStore } from './bodyEngine';
@@ -179,13 +179,19 @@ export const FOOD_INPUT_KEYS = [
   'defaultAmount',
   'archived',
   'components',
+  'batchServings',
+  'cookedWeightG',
 ] as const satisfies readonly (keyof FoodInput)[];
 
 // A food back as the input that would write it (the Settings editor, a re-save). A combo's allergens are read from
-// its components, so they are left out: sent back, they would stick as its own.
+// its components, so they are left out: sent back, they would stick as its own. So is the serving size a cooked
+// weight gives.
 export function foodInputOf(f: Food): FoodInput & { id: string } {
   const out: Record<string, unknown> = { id: f.id };
-  for (const k of FOOD_INPUT_KEYS) if (k !== 'allergens' || !f.components?.length) out[k] = f[k];
+  const derived = new Set<string>();
+  if (f.components?.length) derived.add('allergens');
+  if (f.cookedWeightG != null) derived.add('servingSize').add('servingUnit');
+  for (const k of FOOD_INPUT_KEYS) if (!derived.has(k)) out[k] = f[k];
   return out as unknown as FoodInput & { id: string };
 }
 
@@ -241,6 +247,10 @@ export function newFoodRow(
     defaultAmount: input.defaultAmount ?? null,
     archived: input.archived ?? false,
     components: combo ? input.components! : null,
+    ...(combo && {
+      batchServings: input.batchServings ?? null,
+      cookedWeightG: input.cookedWeightG ?? null,
+    }),
   };
 }
 
@@ -341,19 +351,14 @@ export class FuelEngine {
   }
 
   // Combos filled in, and each food's allergen facts from its stored row.
-  private async libraryAndProfile(): Promise<{
-    foods: Food[];
-    factsOf: (f: Food) => AllergenFacts;
-    profile: NutritionProfile;
-  }> {
+  private async libraryAndProfile(): Promise<{ lib: FoodLib; profile: NutritionProfile }> {
     const [foods, profile] = await Promise.all([
       this.store.foods(this.strong),
       this.store.profile(this.strong),
     ]);
     const stored = new Map(live(foods).map((f) => [f.id, f]));
     return {
-      foods: resolveFoods([...stored.values()]),
-      factsOf: (f) => allergenFacts(stored.get(f.id) ?? f, stored),
+      lib: libOf(resolveFoods([...stored.values()]), stored),
       profile: profile ?? EMPTY_PROFILE,
     };
   }
@@ -443,8 +448,8 @@ export class FuelEngine {
 
   async parseFood(text: string): Promise<ParseFoodResult> {
     if (typeof text !== 'string' || !text.trim()) throw new Error('Nothing to parse');
-    const { foods, factsOf, profile } = await this.libraryAndProfile();
-    return parseFoodText(text, foods, profile.allergens, factsOf);
+    const { lib, profile } = await this.libraryAndProfile();
+    return parseFoodText(text, lib.foods, profile.allergens, lib.factsOf);
   }
 
   async getNutritionTargets(
@@ -531,8 +536,7 @@ export class FuelEngine {
       input.day ?? (first != null ? entryDay(first, this.ctx.timeZone, dsh) : await this.today());
     checkDay(day);
     const loggedBy = input.loggedBy ?? 'app';
-    const { foods, factsOf, profile } = await this.libraryAndProfile();
-    const byId = new Map(foods.map((f) => [f.id, f]));
+    const { lib, profile } = await this.libraryAndProfile();
     const rows = await this.store.dayRows(day, this.strong);
     const existing = live(rows.entries);
     if (existing.length + items.length > FUEL_LIMITS.entriesPerDay)
@@ -542,58 +546,9 @@ export class FuelEngine {
     const planned: FoodEntry[] = [];
     const warnings: FuelWarning[] = [];
     for (const raw of items) {
-      const it = { ...raw };
+      const it = raw;
       if (it.id != null && !isUlid(it.id)) throw new Error(`Invalid entry id "${it.id}"`);
-      const hasMacros =
-        it.cal != null && it.proteinG != null && it.fatG != null && it.carbsG != null;
-      let matched = false;
-      if (!it.foodId && !hasMacros && it.name) {
-        const m = matchFood(
-          it.name.replace(/^(?:my\s+)?usual\s+/i, ''),
-          foods,
-          /^(?:my\s+)?usual\s/i.test(it.name),
-        );
-        if (m.food && m.confidence !== 'low') {
-          it.foodId = m.food.id;
-          matched = true;
-        }
-      }
-      checkLogItem(it);
-      let food: Food | undefined;
-      if (it.foodId) {
-        food = byId.get(it.foodId);
-        if (!food) throw new Error(`No food ${it.foodId} in the library`);
-      }
-      let macros = {
-        cal: it.cal ?? 0,
-        proteinG: it.proteinG ?? 0,
-        fatG: it.fatG ?? 0,
-        carbsG: it.carbsG ?? 0,
-      };
-      let amount = it.amount ?? null;
-      let unit = it.unit ?? null;
-      let scaledLow = false;
-      if (food) {
-        const s = scaleFood(food, amount, unit);
-        macros = s.macros;
-        amount = s.amount;
-        unit = s.unit;
-        scaledLow = s.low; // an assumed amount or a unit read across (ml as g) lowers the entry
-        // The raw item was checked before scaling; the scaled numbers get the same cap.
-        for (const k of ['cal', 'proteinG', 'fatG', 'carbsG'] as const)
-          if (!(macros[k] <= FUEL_LIMITS.macroMax))
-            throw new Error(
-              `${food.name}: ${MACRO_WORDS[k]} at that amount is over ${FUEL_LIMITS.macroMax}; check the amount`,
-            );
-      }
-      const name = ((!matched && it.name?.trim()) || food?.name || '').slice(0, FUEL_LIMITS.name);
-      // An item's own tags are the entry's snapshot, but they never hide a match the library food has.
-      const known = food && factsOf(food);
-      const tags = it.allergens ?? food?.allergens ?? null;
-      const facts = {
-        tags: [...(it.allergens ?? []), ...(known?.tags ?? [])],
-        unpublished: it.allergens ? false : (known?.unpublished ?? true),
-      };
+      const plan = planItem(it, lib, this.ctx.newId);
       const entry: FoodEntry = {
         id: it.id ?? this.ctx.newId(),
         userId: this.ctx.userId,
@@ -603,20 +558,12 @@ export class FuelEngine {
         day,
         eatenAt: it.eatenAt ?? null,
         meal: it.meal ?? (it.eatenAt != null ? mealOf(it.eatenAt, this.ctx.timeZone) : null),
-        foodId: food?.id ?? null,
-        name,
-        amountText: it.amountText ?? (amount != null && unit ? fmtAmount(amount, unit) : ''),
-        amount,
-        unit,
+        ...plan.fields,
         fractionEaten: it.fractionEaten ?? 1,
-        ...macros,
-        source: it.source ?? food?.source ?? 'estimate',
-        confidence: it.confidence ?? (scaledLow ? 'low' : food?.confidence) ?? 'medium',
         loggedBy,
         seq: seq++,
         transactionId: null,
         note: it.note ?? '',
-        allergens: tags,
       };
       // A retry that re-sends its ids lands on the same rows (add only if new), so only an id new to the day
       // can be a double log; the app always sends ids, so "no id" alone can't be the test.
@@ -636,32 +583,35 @@ export class FuelEngine {
             text: `${dup.name} was already logged on ${day} moments ago (${dup.id}); delete one if this is a retry`,
           });
       }
-      warnings.push(...allergenWarnings(entry.name, facts, profile.allergens, entry.id));
+      warnings.push(...plan.warnings(profile.allergens, entry.id));
       planned.push(entry);
     }
+    const ids = new Set(planned.map((e) => e.id));
+    checkDayLines([...existing.filter((e) => !ids.has(e.id)), ...planned]); // a retry's rows count once
     const created: string[] = [];
     for (const e of planned) if (await this.store.putEntryIfAbsent(e)) created.push(e.id);
     return this.result(day, created, warnings);
   }
 
-  private async liveEntry(day: string, id: string): Promise<FoodEntry> {
+  private async entriesOf(day: string): Promise<FoodEntry[]> {
     checkDay(day);
-    const e = (await this.store.dayRows(day, this.strong)).entries.find((x) => x.id === id);
-    if (!e || e.deletedAt != null) throw new Error(`No entry ${id} on ${day}`);
-    return e;
+    return (await this.store.dayRows(day, this.strong)).entries;
   }
 
   async updateFoodEntry(day: string, id: string, patch: FoodEntryPatch): Promise<FuelWriteResult> {
     this.strong = true;
-    const warnings: FuelWarning[] = [];
+    let warnings: FuelWarning[] = [];
     checkEatenAt(patch.eatenAt, this.ctx.now());
     // An edit to any macro is the user's own number: an amount change alongside it doesn't rescale over it.
     const macroPatched = (['cal', 'proteinG', 'fatG', 'carbsG'] as const).some(
       (k) => patch[k] !== undefined,
     );
     await cas(async () => {
-      const cur = await this.liveEntry(day, id);
-      const next: FoodEntry = { ...cur };
+      warnings = []; // a lost try's are said again by the one that lands
+      const entries = await this.entriesOf(day);
+      const cur = entries.find((x) => x.id === id);
+      if (!cur || cur.deletedAt != null) throw new Error(`No entry ${id} on ${day}`);
+      let next: FoodEntry = { ...cur };
       for (const k of [
         'name',
         'amount',
@@ -678,7 +628,17 @@ export class FuelEngine {
         'meal',
       ] as const)
         if (patch[k] !== undefined) (next as unknown as Record<string, unknown>)[k] = patch[k];
-      if (
+      if (cur.ingredients?.length) {
+        const got = dishPatchReadsLibrary(patch) ? await this.libraryAndProfile() : null;
+        const r = patchDish(cur, next, patch, got?.lib ?? null, this.ctx.newId);
+        next = r.entry;
+        warnings = r.warnings(got?.profile.allergens ?? []);
+        checkDayLines([...entries.filter((e) => e.id !== id), next]);
+      } else if (patch.ingredients) {
+        throw new Error(
+          `${cur.name} is logged as a single food, so it has no ingredients to change`,
+        );
+      } else if (
         patch.rescale ||
         ((patch.amount !== undefined || patch.unit !== undefined) && cur.foodId && !macroPatched)
       ) {
@@ -698,18 +658,22 @@ export class FuelEngine {
       // The amount words always follow a new amount. Macros follow it only by the rescale above: a free-text
       // entry, a gone food or a patched macro keeps the numbers the user gave.
       if (
+        !cur.ingredients?.length &&
         (patch.amount !== undefined || patch.unit !== undefined) &&
         patch.amountText === undefined
       )
         next.amountText = next.amount != null && next.unit ? fmtAmount(next.amount, next.unit) : '';
+      // The tags are the food's at log time and no patch carries them. A combo's can pass the cap on one food's, so
+      // checking them again would refuse every edit of such an entry.
       checkLogItem({
         ...next,
+        ingredients: undefined,
         foodId: next.foodId ?? undefined,
         amount: next.amount ?? undefined,
         unit: next.unit ?? undefined,
         eatenAt: next.eatenAt ?? undefined,
         meal: next.meal ?? undefined,
-        allergens: next.allergens ?? undefined,
+        allergens: undefined,
       });
       next.updatedAt = Math.max(this.ctx.now(), cur.updatedAt + 1);
       return this.store.replaceEntry(next, cur.updatedAt);
@@ -873,18 +837,20 @@ export class FuelEngine {
         const row = fromImport
           ? { ...input, source: input.source ?? 'import', confidence: input.confidence ?? 'low' }
           : input;
-        const food = newFoodRow(row, { id: this.ctx.newId(), userId: this.ctx.userId, now });
+        const { food, warnings: notes } = dishRow(
+          newFoodRow(row, { id: this.ctx.newId(), userId: this.ctx.userId, now }),
+          input,
+          byId,
+        );
         out = {
           food: resolveFood(food, byId),
           created: true,
           changed: true,
           deletedEarlier: false,
-          warnings: allergenWarnings(
-            food.name,
-            allergenFacts(food, byId),
-            profile.allergens,
-            food.id,
-          ),
+          warnings: [
+            ...notes,
+            ...allergenWarnings(food.name, allergenFacts(food, byId), profile.allergens, food.id),
+          ],
         };
         return write(food, null);
       }
@@ -916,7 +882,8 @@ export class FuelEngine {
         if (carried.components) carried.basis = 'per_serving';
       }
       if (carried.name) carried.name = carried.name.trim();
-      const next: Food = { ...cur, ...carried };
+      const { food: next, warnings: notes } = dishRow({ ...cur, ...carried }, input, byId);
+      warnings.push(...notes);
       const changed = Object.keys(carried).some(
         (k) =>
           JSON.stringify((cur as unknown as Record<string, unknown>)[k]) !==
