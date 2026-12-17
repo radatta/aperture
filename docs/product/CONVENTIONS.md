@@ -85,6 +85,9 @@ can only show up in a local run, and only when vitest's workers happen to pair t
 - **A test file that uses `vi.resetModules` / `vi.doMock`, or reads shared global state as it loads,** belongs in
   the `isolated` project in `app/vitest.config.ts` and in its mirror, `PACKAGES[].projects` in
   `scripts/src/gate/rules.ts`.
+- **A test that runs out of time stops there.** Vitest only reports it; `app/src/test/stopCutOff.ts` closes its open
+  `act()` and waits and refuses its next touch of React, so it can't break the tests after it. Hence the app's 20 s
+  `testTimeout`: a slow test should fail in its own 3 s wait, not halfway. Wait on the event, or on a fake clock.
 - **File order is shuffled every run.** A failure that comes and goes is order-dependence; the seed is
   printed — reproduce with `--sequence.seed=<n>`.
 

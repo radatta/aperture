@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from '../test/deferred';
-import { countCalls, QUIET_CAP_MS, QUIET_MS, whenQuiet } from './calls';
+import { countCalls, QUIET_CAP_MS, QUIET_MS, resetCalls, whenQuiet } from './calls';
 import type { Settled } from './calls';
 
 // A client like the stub: a class, whose methods need their own `this`.
@@ -170,6 +170,38 @@ describe('whenQuiet', () => {
     raw.next = deferred().promise;
     void api.call();
     const seen = watch();
+    await vi.advanceTimersByTimeAsync(QUIET_CAP_MS - 50);
+    expect(seen).toEqual([]);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(seen).toEqual(['busy']);
+  });
+});
+
+// setup.ts resets between tests, with whatever the last one left running still there.
+describe('resetCalls', () => {
+  type Old = { promise: Promise<void>; resolve: () => void; reject: (e: unknown) => void };
+  it('ends a watcher still waiting, so it never answers', async () => {
+    raw.next = deferred().promise;
+    void api.call();
+    const seen = watch();
+    resetCalls();
+    await vi.advanceTimersByTimeAsync(QUIET_CAP_MS + QUIET_MS);
+    expect(seen).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ['lands', (d: Old) => d.resolve()],
+    ['fails', (d: Old) => d.reject(new Error('old'))],
+  ])('a call from before it that %s later counts for nothing', async (_, end) => {
+    const old: Old = deferred();
+    raw.next = old.promise;
+    api.call().catch(() => {});
+    resetCalls();
+    raw.next = deferred().promise; // held open, as a save under test is
+    void api.call();
+    const seen = watch();
+    end(old);
     await vi.advanceTimersByTimeAsync(QUIET_CAP_MS - 50);
     expect(seen).toEqual([]);
     await vi.advanceTimersByTimeAsync(50);

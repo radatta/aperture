@@ -1,4 +1,5 @@
-import { afterAll, afterEach, vi } from 'vitest';
+import { asyncWrapper, endRun, startRun } from './stopCutOff'; // first: before Testing Library loads
+import { afterAll, afterEach, beforeEach, vi } from 'vitest';
 import { cleanup, configure } from '@testing-library/react';
 import { queryClient } from '../data/queryClient';
 import { setAuthToken, setReauthHandler } from '../auth/tokenStore';
@@ -26,13 +27,17 @@ actEnvOn();
 // findBy*/waitFor wait 3 s, not Testing Library's 1 s: under CPU plus memory pressure, opening a Flux
 // exercise outran 1 s, and a worker cap alone didn't clear it (docs/ops/SESSION-BOARD.md). No assertion is
 // loosened: a condition that never comes true still fails.
-configure({ asyncUtilTimeout: 3000 });
+configure({ asyncUtilTimeout: 3000, asyncWrapper });
+
+// Here and not in stopCutOff.ts: this file runs again for each test file, an imported module once per worker.
+beforeEach(({ task }) => startRun(task.id));
 
 // Files share one jsdom and one module graph (isolate: false), so whatever a test leaves behind is the
 // next file's starting state. One hook, not several: after-hooks run in reverse, and the unmount (RTL
 // cleanup, without vitest globals) must come before the resets.
-afterEach(() => {
+afterEach(async ({ signal, task }) => {
   const flags = settingsFlagProblems(); // read before the unmount, thrown after the resets
+  await endRun(task.id, signal.aborted); // aborted: it ran out of time, and its body may still be going
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();

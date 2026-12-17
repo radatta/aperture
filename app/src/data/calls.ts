@@ -6,6 +6,9 @@ import type { QueryClient } from '@tanstack/react-query';
 let open = 0;
 let started = 0;
 let failed = 0;
+// Only a test's reset moves these two: a call from before it counts for nothing, a watcher from before it is ended.
+let round = 0;
+const watchers = new Set<() => void>();
 
 export function countCalls<T extends object>(client: T): T {
   const wrapped = new Map<unknown, unknown>(); // one wrapper per function, so `api.x` keeps its identity
@@ -17,12 +20,16 @@ export function countCalls<T extends object>(client: T): T {
         wrapped.set(value, (...args: unknown[]) => {
           const out: unknown = value.apply(target, args);
           if (!(out instanceof Promise)) return out;
+          const mine = round;
           open++;
           started++;
           // Watched on the side: the caller gets the client's own promise, rejection and all.
           out.then(
-            () => void open--,
             () => {
+              if (mine === round) open--;
+            },
+            () => {
+              if (mine !== round) return;
               open--;
               failed++;
             },
@@ -63,15 +70,23 @@ export function whenQuiet(qc: QueryClient): Promise<Settled> {
       if (quiet >= QUIET_MS) finish(failed !== failedBefore || mutationFailed ? 'failed' : 'quiet');
       else if (waited >= QUIET_CAP_MS) finish('busy');
     }, POLL_MS);
-    const finish = (how: Settled) => {
+    const end = () => {
       clearInterval(timer);
       unsubscribe();
+      watchers.delete(end);
+    };
+    watchers.add(end);
+    const finish = (how: Settled) => {
+      end();
       resolve(how);
     };
   });
 }
 
-// Test hook: a call a test left hanging must not read as busy in the next one.
+// Test hook: a call a test left hanging must not read as busy in the next one, nor its end as one fewer in flight
+// there, and a watcher it left must not answer there.
 export const resetCalls = (): void => {
   open = started = failed = 0;
+  round++;
+  for (const end of [...watchers]) end();
 };
