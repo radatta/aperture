@@ -1007,6 +1007,38 @@ describe('calendar auto-sync (timed tasks)', () => {
       expect(g.events.size).toBe(2);
     });
 
+    it('the poller’s pass and a load racing on one timed occurrence make one event, a repeat none', async () => {
+      const g = new InMemoryGoogle();
+      const doc = new InMemoryDoc();
+      const live = liveWrites(doc);
+      const opts = { now: () => 1_700_000_000_000, google: g, stateSecret: 'test-secret' };
+      const load = new BackendClient(new Repo(doc, live, 'local'), opts);
+      await load.completeGoogleConnect('A');
+      await load.upsertSeries(series('Pre-lab', { dueOffsetDays: 1, dueTime: '14:00' }));
+      const insert = vi.spyOn(g, 'insertEvent');
+      let raced = false;
+      const writes = {
+        ...live,
+        putIf: async (...a: Parameters<typeof live.putIf>) => {
+          if (!raced && a[0].SK.startsWith('task#')) {
+            raced = true;
+            await load.getDay(today);
+          }
+          return live.putIf(...a);
+        },
+      };
+      const poller = new BackendClient(new Repo(doc, writes, 'local'), opts);
+      await poller.openDay(today);
+      expect(raced).toBe(true);
+      await poller.openDay(today);
+      await load.getDay(today);
+      expect(insert).toHaveBeenCalledTimes(1);
+      const occ = (await load.listTasks()).filter((t) => t.seriesId);
+      expect(occ).toHaveLength(1);
+      expect(occ[0]).toMatchObject({ status: 'planned', gcalSyncError: null });
+      expect(g.events.has(occ[0]!.gcalEventId!)).toBe(true);
+    });
+
     it('auto-sync off: occurrences spawn with no event and no error', async () => {
       const { g, b } = await connected();
       await b.updateSettings({ autoCalendar: false });

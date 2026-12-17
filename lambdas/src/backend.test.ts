@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { InMemoryDoc, type Item } from './ddb/DocClient';
+import { PushRegistry } from './ddb/pushRegistry';
 import { Repo } from './ddb/repo';
 import { liveWrites, noopWrites } from './ddb/writes';
 import { sk } from './ddb/keys';
@@ -10,6 +11,7 @@ import { fakePresigner } from './s3/presigner';
 import { fakeObjectStore } from './s3/objects';
 import type { Presigner } from './s3/presigner';
 import {
+  occurrenceId,
   ulid,
   USER_TIME_ZONE,
   zonedEpoch,
@@ -82,6 +84,162 @@ describe('backend recurrence', () => {
 
   // getDay's series pass and its stale sweep read the same `task#` rows: once nothing spawns, the sweep reuses the
   // pass's list (one read, the same rows), and after a spawn it reads its own.
+  const dailyInput = {
+    title: 'Stretch',
+    categoryId: null,
+    defaultEstimateMin: 10,
+    rule: { kind: 'daily' as const },
+    anchorDate: '2026-08-01',
+  };
+
+  it('a load that makes today’s daily drops yesterday’s, even while the task list lags', async () => {
+    const doc = new InMemoryDoc();
+    let now = AUG_4_NOON - 24 * 3600_000;
+    const backend = new BackendClient(new Repo(doc, liveWrites(doc), 'local'), {
+      userId: 'local',
+      now: () => now,
+    });
+    const s = await backend.upsertSeries(dailyInput);
+    await backend.getDay('2026-08-03');
+    now = AUG_4_NOON;
+    // The new copy stays invisible to eventual list reads, whatever its id.
+    const query = doc.query.bind(doc);
+    doc.query = async (pk, prefix, opts) => {
+      const rows = await query(pk, prefix, opts);
+      return opts?.consistent ? rows : rows.filter((r) => r.seriesDay !== '2026-08-04');
+    };
+    await backend.getDay('2026-08-04');
+    doc.query = query;
+    const by = Object.fromEntries(
+      (await backend.listTasks())
+        .filter((t) => t.seriesId === s.id)
+        .map((t) => [t.seriesDay, t.status]),
+    );
+    expect(by).toEqual({ '2026-08-03': 'cancelled', '2026-08-04': 'planned' });
+  });
+
+  // The clock's pass (openDay) and a load racing: the other one runs whole just before each write of the first.
+  it.each(['plan', 'task'] as const)(
+    'two spawners racing at the %s write leave one planned task and one row',
+    async (where) => {
+      const doc = new InMemoryDoc();
+      const live = liveWrites(doc);
+      const opts = { userId: 'local', now: () => AUG_4_NOON };
+      const load = new BackendClient(new Repo(doc, live, 'local'), opts);
+      const s = await load.upsertSeries(dailyInput);
+      const id = occurrenceId(s.id, '2026-08-04');
+      let raced = false;
+      const clock = new BackendClient(
+        new Repo(
+          doc,
+          {
+            ...live,
+            putIf: async (item, v) => {
+              if (!raced && item.SK.startsWith(`${where}#`)) {
+                raced = true;
+                await load.getDay('2026-08-04');
+              }
+              return live.putIf(item, v);
+            },
+          },
+          'local',
+        ),
+        opts,
+      );
+      await clock.openDay('2026-08-04');
+      expect(raced).toBe(true);
+      expect((await load.listTasks()).map((t) => [t.id, t.status])).toEqual([[id, 'planned']]);
+      expect((await load.listPlansForDay('2026-08-04')).map((p) => p.taskId)).toEqual([id]);
+    },
+  );
+
+  it('the plan row is there before the task, so a sweep between the two finds nothing to move', async () => {
+    const doc = new InMemoryDoc();
+    const live = liveWrites(doc);
+    const order: string[] = [];
+    const backend = new BackendClient(
+      new Repo(
+        doc,
+        {
+          ...live,
+          putIf: async (item, v) => {
+            order.push(item.SK.split('#')[0]!);
+            return live.putIf(item, v);
+          },
+        },
+        'local',
+      ),
+      { userId: 'local', now: () => AUG_4_NOON },
+    );
+    await backend.upsertSeries(dailyInput);
+    order.length = 0;
+    await backend.openDay('2026-08-04');
+    expect(order).toEqual(['plan', 'task']);
+  });
+
+  it('an occurrence from before fixed ids still counts as the day’s', async () => {
+    const doc = new InMemoryDoc();
+    const repo = new Repo(doc, liveWrites(doc), 'local');
+    const backend = new BackendClient(repo, { userId: 'local', now: () => AUG_4_NOON });
+    const s = await backend.upsertSeries(dailyInput);
+    await backend.getDay('2026-08-04');
+    const made = (await backend.listTasks())[0]!;
+    await doc.delete('u#local', sk.task(made.id));
+    await repo.putTask({ ...made, id: ulid() });
+    await backend.getDay('2026-08-04');
+    expect((await backend.listTasks()).filter((t) => t.seriesId === s.id)).toHaveLength(1);
+  });
+
+  it('the day’s first load puts a user with a series on the clock, once; a user with none gets no row', async () => {
+    const doc = new InMemoryDoc();
+    const registry = new PushRegistry(doc, liveWrites(doc));
+    const at = (userId: string, pushRegistry?: PushRegistry) =>
+      new BackendClient(new Repo(doc, liveWrites(doc), userId), {
+        userId,
+        now: () => AUG_4_NOON,
+        pushRegistry,
+      });
+    await at('old').upsertSeries(dailyInput); // saved before there was a clock
+    const clocked = async () => (await registry.listTick()).series.map((r) => r.userId);
+    expect(await clocked()).toEqual([]);
+    await at('none', registry).getDay('2026-08-04');
+    expect(await clocked()).toEqual([]);
+    await at('old', registry).getDay('2026-08-04');
+    const [row] = (await registry.listTick()).series;
+    expect(row).toMatchObject({ userId: 'old', doneDay: null, nextAt: 0 });
+    // Marked by a pass: later loads, of this day and the next, leave it be.
+    expect(await registry.markSeries(row!, '2026-08-04', 123, AUG_4_NOON)).toBe(true);
+    await at('old', registry).getDay('2026-08-04');
+    await at('old', registry).getDay('2026-08-03');
+    expect((await registry.listTick()).series).toMatchObject([
+      { doneDay: '2026-08-04', nextAt: 123 },
+    ]);
+  });
+
+  it('a clock write that fails never fails the series save or the load', async () => {
+    const doc = new InMemoryDoc();
+    const registry = new PushRegistry(doc, {
+      ...liveWrites(doc),
+      put: async () => Promise.reject(new Error('throttled')),
+      putIf: async () => Promise.reject(new Error('throttled')),
+    });
+    const backend = new BackendClient(new Repo(doc, liveWrites(doc), 'local'), {
+      userId: 'local',
+      now: () => AUG_4_NOON,
+      pushRegistry: registry,
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await backend.upsertSeries(dailyInput);
+    await backend.getDay('2026-08-04');
+    const lines = log.mock.calls.map(([l]) => JSON.parse(l as string) as unknown);
+    log.mockRestore();
+    expect(lines).toEqual([
+      { event: 'series_clock_failed', how: 'armSeries', name: 'Error' },
+      { event: 'series_clock_failed', how: 'ensureSeries', name: 'Error' },
+    ]);
+    expect(await backend.listTasks()).toHaveLength(1);
+  });
+
   it('getDay reads task# once when the due series has spawned, and sweeps as before', async () => {
     const doc = new InMemoryDoc();
     const repo = new Repo(doc, liveWrites(doc), 'local');

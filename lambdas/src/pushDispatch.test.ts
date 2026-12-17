@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest';
-import { userDueEpoch } from '@aperture/shared';
+import { describe, expect, it, vi } from 'vitest';
+import { occurrenceId, userDueEpoch } from '@aperture/shared';
 import type { PushSub, Settings, Task } from '@aperture/shared';
+import { BackendClient } from './backend';
 import { InMemoryDoc } from './ddb/DocClient';
 import { PushRegistry } from './ddb/pushRegistry';
 import { Repo } from './ddb/repo';
 import { liveWrites } from './ddb/writes';
+import { InMemoryGoogle } from './google/gateway';
 import { InMemoryPush } from './push/gateway';
 import { handlePushTick, parseTickEvent, TICK_SAFETY_MS, tickDeadline } from './pushDispatch';
 import { BODY_READ_MS, SEND_TIMEOUT_MS } from './push/livePush';
@@ -119,6 +121,110 @@ describe('push dispatch Lambda edge', () => {
     );
     expect(push.sends).toHaveLength(1);
     expect((await repo.getPushSub('S1'))?.lastOkAt).toBe(NOW);
+  });
+
+  // Repeating tasks on the clock (recurring.md → D10).
+  const DAY = '2026-11-04';
+  const START = userDueEpoch(DAY, '04:00');
+  async function withSeries(over: Record<string, unknown> = {}) {
+    const doc = new InMemoryDoc();
+    const b = new BackendClient(new Repo(doc, liveWrites(doc), 'u1'), {
+      userId: 'u1',
+      now: () => START - 3600_000,
+      pushRegistry: new PushRegistry(doc, liveWrites(doc)),
+    });
+    const s = await b.upsertSeries({
+      title: 'Water the plants',
+      categoryId: null,
+      defaultEstimateMin: 10,
+      rule: { kind: 'daily' },
+      anchorDate: DAY,
+      ...over,
+    });
+    return { doc, b, id: occurrenceId(s.id, DAY) };
+  }
+  const opts = (over: Record<string, unknown> = {}) => ({
+    now: () => START,
+    appUrl: APP,
+    log: () => {},
+    ...over,
+  });
+  const TICK = { mode: 'tick' };
+
+  it('a tick past the day start creates the due occurrence, the app never opened and no device registered', async () => {
+    const { doc, b, id } = await withSeries();
+    await handlePushTick(doc, new InMemoryPush(), TICK, opts());
+    expect(await b.listTasks()).toMatchObject([{ id, status: 'planned', seriesDay: DAY }]);
+    expect(await b.listPlansForDay(DAY)).toMatchObject([{ taskId: id, plannedMinutes: 10 }]);
+    expect(await b.peekDay(DAY)).toBeNull(); // only an open app writes the day
+  });
+
+  it('makes it with push not set up on the stage', async () => {
+    const { doc, b } = await withSeries();
+    const push = new InMemoryPush();
+    push.readyAs = 'no-key';
+    await handlePushTick(doc, push, TICK, opts());
+    expect(await b.listTasks()).toHaveLength(1);
+  });
+
+  it('a tick with no day to make adds no read and no write', async () => {
+    const { doc } = await withSeries();
+    await handlePushTick(doc, new InMemoryPush(), TICK, opts());
+    doc.queries.length = 0;
+    doc.gets.length = 0;
+    // The heartbeat is the tick's own, as before.
+    const rows = () => doc.snapshot().filter((i) => i.SK !== 'health');
+    const before = rows();
+    await handlePushTick(doc, new InMemoryPush(), TICK, opts({ now: () => START + 60_000 }));
+    expect(doc.queries).toEqual([
+      { prefix: '', from: 'series#', to: 'user#\uffff', consistent: false },
+    ]);
+    expect(doc.gets.filter((g) => !g.key.includes('health'))).toEqual([]);
+    expect(rows()).toEqual(before);
+  });
+
+  it('a testMode tick with a day due writes nothing and makes no event', async () => {
+    const { doc } = await withSeries({ dueOffsetDays: 0, dueTime: '23:00' });
+    const google = new InMemoryGoogle();
+    const insert = vi.spyOn(google, 'insertEvent');
+    const before = doc.snapshot();
+    await handlePushTick(
+      doc,
+      new InMemoryPush(),
+      { mode: 'tick', testMode: true },
+      opts({ google }),
+    );
+    expect(doc.snapshot()).toEqual(before);
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it('reminders go first, and neither pass’s fault stops the other', async () => {
+    const one = await seeded();
+    await new PushRegistry(one.doc, liveWrites(one.doc)).armSeries('u1', 0);
+    const push = new InMemoryPush();
+    const order: string[] = [];
+    const send = push.send.bind(push);
+    vi.spyOn(push, 'send').mockImplementation((...a) => (order.push('send'), send(...a)));
+    const settings = vi
+      .spyOn(BackendClient.prototype, 'getSettings')
+      .mockImplementation(async () => {
+        order.push('series');
+        throw new Error('series down');
+      });
+    try {
+      await expect(handlePushTick(one.doc, push, TICK, opts({ now: () => NOW }))).rejects.toThrow(
+        'series down',
+      );
+    } finally {
+      settings.mockRestore();
+    }
+    expect(order).toEqual(['send', 'series']);
+
+    const { doc, b } = await withSeries();
+    const broken = new InMemoryPush();
+    vi.spyOn(broken, 'readiness').mockRejectedValue(new Error('push down'));
+    await expect(handlePushTick(doc, broken, TICK, opts())).rejects.toThrow('push down');
+    expect(await b.listTasks()).toHaveLength(1);
   });
 
   it("the deadline is Lambda's remaining time less the safety margin; none without a context", () => {
