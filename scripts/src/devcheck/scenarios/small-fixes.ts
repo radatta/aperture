@@ -1,7 +1,7 @@
 // Small fixes a user meets in Settings: a keyboard Retry keeps its place on the card, and the reminder health
 // line tells a page that hasn't checked lately from a poller that stopped. Reads only: the harness answers or
-// fails getPushStatus and listPlaces itself, so nothing is written and the real poller's state doesn't matter. Order 379: after
-// task-search-mcp (377), before fuel (380); it leaves no state for them.
+// fails getPushStatus and listPlaces itself, so nothing is written and the real poller's state doesn't matter.
+// Order 379: after task-search-mcp (377), before fuel (380); it leaves no state for them.
 import { noConsoleErrors, type Ctx, type Scenario } from '../scenario';
 
 const FAILED = 'Couldn’t load reminder status.';
