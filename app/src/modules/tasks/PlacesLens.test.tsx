@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addDays, placeLensPath, todayKey } from '@aperture/shared';
 import { createStubClient } from '../../data/stubClient';
@@ -160,6 +160,29 @@ describe('Places lens', () => {
     expect(scroll).toHaveBeenCalledTimes(1);
     expect((scroll.mock.contexts[0] as HTMLElement).getAttribute('aria-label')).toBe('Market');
     delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView; // jsdom has none
+  });
+
+  it('scrolls to the linked list when the places load before the tasks', async () => {
+    const { api } = await errands();
+    const listTasks = api.listTasks.bind(api);
+    let tasksLand = () => {};
+    const held = new Promise<void>((r) => (tasksLand = r));
+    vi.spyOn(api, 'listTasks').mockImplementation(() => held.then(() => listTasks()));
+    const places = vi.spyOn(api, 'listPlaces');
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      renderApp({ api, path: placeLensPath('market') });
+      await waitFor(() => expect(places).toHaveBeenCalled());
+      await act(async () => void (await places.mock.results[0]!.value)); // drawn with the places, no tasks yet
+      expect(screen.queryByRole('region', { name: 'Market' })).toBeNull();
+      tasksLand();
+      await screen.findByRole('button', { name: 'Check off milk' });
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+      expect((scroll.mock.contexts[0] as HTMLElement).getAttribute('aria-label')).toBe('Market');
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView; // jsdom has none
+    }
   });
 
   it('a linked store with nothing on it still shows, saying so', async () => {

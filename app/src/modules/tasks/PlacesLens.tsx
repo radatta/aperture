@@ -98,8 +98,10 @@ export function PlacesLens({
   const focusShown = !!focus && shown.some((g) => g.slug === focus);
   useEffect(() => {
     if (!focus || !focusShown || scrolled.current === focus) return;
+    const list = document.getElementById(groupId(focus));
+    if (!list) return; // the places are in, the tasks aren't: nothing is drawn yet
     scrolled.current = focus;
-    document.getElementById(groupId(focus))?.scrollIntoView?.({ block: 'start' });
+    list.scrollIntoView?.({ block: 'start' });
   });
 
   function check(task: Task) {
