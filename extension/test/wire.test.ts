@@ -191,6 +191,27 @@ describe('wire: what LeetCode traffic means', () => {
       expect(wire.pageProblem(junk)).toBeNull();
   });
 
+  // The flag as LeetCode's own page carries it signed out (two archived copies, 2026-11 and 2026-12).
+  it('reads a page as signed out only when its own data says exactly that', () => {
+    const page = (userStatus: unknown, queryKey: unknown = ['globalData', {}]) =>
+      JSON.stringify({
+        props: {
+          pageProps: {
+            dehydratedState: { queries: [null, { queryKey, state: { data: { userStatus } } }] },
+          },
+        },
+      });
+    const out = { userId: null, isSignedIn: false, username: '', isPremium: null };
+    expect(wire.pageSignedOut(page(out))).toBe(true);
+    expect(wire.pageSignedOut(page({ ...out, isSignedIn: true }))).toBe(false);
+    for (const isSignedIn of [undefined, null, 0, '', 'false'])
+      expect(wire.pageSignedOut(page({ ...out, isSignedIn }))).toBe(false);
+    expect(wire.pageSignedOut(page(out, ['otherData', {}]))).toBe(false);
+    expect(wire.pageSignedOut(page(out, 'globalData'))).toBe(false);
+    for (const junk of [null, '', '{not json', '[]', '{"props":{}}', page(null), page([out])])
+      expect(wire.pageSignedOut(junk)).toBe(false);
+  });
+
   it('fits a doc to the cap: whole when it fits, else the fields A1 reads, else nothing', () => {
     const doc = {
       ...question,

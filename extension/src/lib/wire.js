@@ -269,12 +269,25 @@
     return parts;
   }
 
+  // The queries LeetCode renders into a fresh load's __NEXT_DATA__; none for any other shape.
+  function pageQueries(text) {
+    const queries = obj(obj(obj(obj(parse(text))?.props)?.pageProps)?.dehydratedState)?.queries;
+    return Array.isArray(queries) ? queries : [];
+  }
+  // Whether the page was rendered for someone signed out. Any other shape is "not known", so false. A yes or no
+  // only: the name and id beside the flag are never read.
+  function pageSignedOut(text) {
+    return pageQueries(text).some((entry) => {
+      const key = obj(entry)?.queryKey;
+      if (!Array.isArray(key) || key[0] !== 'globalData') return false;
+      return obj(obj(obj(entry.state)?.data)?.userStatus)?.isSignedIn === false;
+    });
+  }
+
   // The problem doc LeetCode renders into a fresh load's __NEXT_DATA__ (debug log 8, 2026-11-10): the
   // dehydrated questionDetail query whose question is the slug its key names; null for any other shape.
   function pageProblem(text) {
-    const queries = obj(obj(obj(obj(parse(text))?.props)?.pageProps)?.dehydratedState)?.queries;
-    if (!Array.isArray(queries)) return null;
-    for (const entry of queries) {
+    for (const entry of pageQueries(text)) {
       const key = obj(entry)?.queryKey;
       if (!Array.isArray(key) || key[0] !== 'questionDetail') continue;
       const slug = obj(key[1])?.titleSlug;
@@ -366,6 +379,7 @@
     toEventInputs,
     splitReplay,
     pageProblem,
+    pageSignedOut,
     fitProblem,
     fitProblemDetail,
     cleanProblem,

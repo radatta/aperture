@@ -948,6 +948,85 @@ describe('the overlay on a LeetCode problem', () => {
     expect(p.fake()).toMatchObject({ resets: 0, strays: 0 });
   });
 
+  // A signed-out page says so in its own data, and may have no reset button (F513).
+  describe('on a page that says you’re signed out', () => {
+    const SIGN_IN = 'You’re signed out of LeetCode. Sign in, reload this page, then Start.';
+    const pageData = (isSignedIn?: boolean) => ({
+      props: {
+        pageProps: {
+          dehydratedState: {
+            queries: [
+              { queryKey: ['globalData', {}], state: { data: { userStatus: { isSignedIn } } } },
+            ],
+          },
+        },
+      },
+    });
+    async function promptOn(isSignedIn: boolean | undefined, button: boolean) {
+      const bg = fakeBackground();
+      const ext = fakeExtension({ onMessage: (m) => bg.handle(m as Msg) });
+      const p = open('/problems/two-sum/', ext, { nextData: pageData(isSignedIn) });
+      const reset = p.w.document.querySelector('[data-fake=reset]')!;
+      const spot = p.w.document.createComment(''); // the selector goes by its place in the toolbar
+      if (!button) reset.replaceWith(spot);
+      await until(() => p.phase() === 'prompt');
+      return { bg, ext, p, putBack: () => spot.replaceWith(reset) };
+    }
+    const untouched = { resets: 0, timerStarts: 0, timerResets: 0, timerOpens: 0, strays: 0 };
+
+    it('and has no reset button: Start says to sign in, opens no sitting and touches nothing; Retry starts once the button is there', async () => {
+      const { bg, ext, p, putBack } = await promptOn(false, false);
+      p.tap('start');
+      await until(() => p.phase() === 'failed', 8000);
+      expect(p.text()).toContain(SIGN_IN);
+      expect(messages(ext, 'start')).toHaveLength(0);
+      expect(bg.sittings).toHaveLength(0);
+      expect(p.fake()).toMatchObject(untouched);
+      expect(p.button('look')).not.toBeNull(); // nothing is open, so the way out is Just looking
+      expect(p.button('continue')).toBeNull();
+      putBack();
+      p.tap('retry');
+      await until(() => p.phase() === 'active', 8000);
+      expect(bg.sittings).toHaveLength(1);
+      expect(p.fake()).toMatchObject({ resets: 1, timerStarts: 1, strays: 0 });
+    }, 20_000);
+
+    it('but has its reset button: Start goes as ever', async () => {
+      const { bg, p } = await promptOn(false, true);
+      p.tap('start');
+      await until(() => p.phase() === 'active', 8000);
+      expect(bg.sittings).toHaveLength(1);
+      expect(p.fake()).toMatchObject({ resets: 1, timerStarts: 1, strays: 0 });
+    }, 20_000);
+
+    it('never picks the sign-in words for a missing button alone: signed in, or a page that doesn’t say', async () => {
+      for (const isSignedIn of [true, undefined]) {
+        const { p } = await promptOn(isSignedIn, false);
+        p.tap('start');
+        await until(() => p.phase() === 'failed', 8000);
+        expect(p.text()).toContain('Couldn’t find LeetCode’s reset button (editorReset)');
+        expect(p.text()).not.toContain('signed out');
+        expect(p.fake()).toMatchObject(untouched);
+      }
+    }, 20_000);
+
+    it('a Start on the next problem never takes the last one’s answer', async () => {
+      const { ext, p } = await promptOn(false, false);
+      const t0 = Date.now();
+      p.tap('start'); // looks for the button until t0 + 1.5 s
+      await settle(200);
+      expect(p.phase()).toBe('starting');
+      (p.w.document.querySelector('[data-fake=next]') as HTMLElement).click();
+      await until(() => p.phase() === 'prompt', 1000);
+      p.tap('start'); // at t0 + 0.2 s or later, so its own answer comes after t0 + 1.7 s
+      await settle(t0 + 1600 - Date.now());
+      expect(p.phase()).toBe('starting');
+      await until(() => p.phase() === 'failed', 3000);
+      expect(p.text()).toContain(SIGN_IN);
+      expect(messages(ext, 'start')).toHaveLength(0);
+    }, 20_000);
+  });
+
   it('Retry after a failed confirm goes back to the reset once LeetCode’s dialog has gone, and repeats the confirm while it is open', async () => {
     const { p, ext } = await startOn(null, { selectors: { resetConfirm: '#gone' } });
     expect(p.phase()).toBe('failed');

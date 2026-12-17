@@ -254,6 +254,47 @@ export const lcExtension: Scenario = {
       },
     },
     {
+      id: 'ext-signed-out',
+      entry: 'extension',
+      kind: 'edge',
+      what: 'Signed out of LeetCode with no reset button: Start says to sign in, opens no sitting and clicks nothing; Retry starts once the button is there',
+      offDev: {
+        file: 'extension/test/overlay.test.ts',
+        test: 'and has no reset button: Start says to sign in, opens no sitting and touches nothing; Retry starts once the button is there',
+        why: `${noStep}; both worlds’ real scripts run over the fake page in jsdom`,
+      },
+    },
+    {
+      id: 'ext-signed-out-button',
+      entry: 'extension',
+      kind: 'edge',
+      what: 'Signed out with the reset button there: Start goes as ever',
+      offDev: {
+        file: 'extension/test/overlay.test.ts',
+        test: 'but has its reset button: Start goes as ever',
+        why: `${noStep}; both worlds’ real scripts run over the fake page in jsdom`,
+      },
+    },
+    {
+      id: 'ext-reset-gone-signed-in',
+      entry: 'extension',
+      kind: 'edge',
+      what: 'No reset button while signed in, or on a page that doesn’t say: the button is named, never the sign-in words',
+      offDev: {
+        file: 'extension/test/overlay.test.ts',
+        test: 'never picks the sign-in words for a missing button alone: signed in, or a page that doesn’t say',
+        why: `${noStep}; both worlds’ real scripts run over the fake page in jsdom`,
+      },
+    },
+    {
+      id: 'ext-signed-out-safari',
+      entry: 'extension',
+      kind: 'edge',
+      what: 'LeetCode in Safari, really signed out: the page still says so, and Start names it',
+      needsYou:
+        'only your signed-out Safari shows what LeetCode renders there: next time you’re signed out, turn Debug mode on, press Start on a problem, read the overlay, and save the debug log (its page.signedOut entry)',
+    },
+    {
       id: 'ext-retry-dialog',
       entry: 'extension',
       kind: 'edge',
