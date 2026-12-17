@@ -54,6 +54,10 @@ describe('Settings › Fuel: foods missing allergens', () => {
     const user = userEvent.setup();
     renderWithProviders(<AllergensCard />, { api });
     await user.click(await screen.findByRole('button', { name: 'Add tags for Sample dip' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    const add = screen.getByRole('button', { name: 'Add tags for Sample dip' });
+    expect(document.activeElement).toBe(add);
+    await user.click(add);
     const field = screen.getByLabelText('Allergen tags, comma-separated');
     expect(document.activeElement).toBe(field);
     await user.click(screen.getByRole('button', { name: 'Save tags' }));
