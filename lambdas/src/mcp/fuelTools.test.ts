@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { FX_ALLERGEN, FX_OTHER_TAG, fuelFoodFixtures } from '@aperture/shared';
+import {
+  FUEL_LIMITS,
+  FX_ALLERGEN,
+  FX_OTHER_TAG,
+  fuelFoodFixtures,
+  potFixture,
+} from '@aperture/shared';
 import type { ApiMethod, Food, NutritionProfile } from '@aperture/shared';
 import { InMemoryDoc } from '../ddb/DocClient';
 import { Repo } from '../ddb/repo';
@@ -85,14 +91,18 @@ describe('fuel MCP tools (T27)', () => {
 
   it('log_food and upsert_food carry the logging rules', () => {
     const tool = (name: string) => FUEL_TOOLS.find((t) => t.name === name)!;
-    expect(tool('log_food').description).toContain('one item per ingredient, all in one call');
-    expect(tool('log_food').description).toContain('never one combined item');
+    expect(tool('log_food').description).toContain('is one item with a name and ingredients');
+    expect(tool('log_food').description).toContain('never loose items');
+    expect(tool('log_food').description).not.toContain('one item per ingredient');
+    expect(tool('log_food').description).toContain('say in your reply the amounts used');
     expect(tool('log_food').description).toMatch(
       /list_usuals or search_foods first.* by its foodId/,
     );
     expect(tool('upsert_food').description).toContain(
       'save each ingredient, then the dish as a combo',
     );
+    expect(tool('upsert_food').description).toContain(`(at most ${FUEL_LIMITS.components})`);
+    expect(tool('upsert_food').description).toContain('the amounts are for the whole batch');
     for (const name of ['log_food', 'upsert_food']) {
       const text = tool(name).description;
       expect(text).toContain('if you estimated any amount or number, say which');
@@ -208,6 +218,65 @@ describe('fuel MCP tools (T27)', () => {
     };
     expect(body.weighIn).toMatchObject({ lb: 163.1 });
     expect(body.weighIn).not.toHaveProperty('kg');
+  });
+
+  // T31: a dish on every answer that shows a day.
+  it('a dish shows a count; its lines on request, or in the answer of the write that made or changed it', async () => {
+    const [bar, rice, yogurt] = await library();
+    const pot = (await call(
+      'upsert_food',
+      potFixture({ bar: bar!.id, rice: rice!.id, yogurt: yogurt!.id }) as never,
+    )) as { food: Food };
+    expect(pot.food).toMatchObject({ cal: 340, servingSize: 300 });
+    type Dish = Record<string, unknown> & {
+      id: string;
+      ingredients?: ({ id: string; name: string } & Record<string, unknown>)[];
+    };
+    const entries = (r: unknown) =>
+      ((r as { day: { entries: Dish[] } }).day.entries ?? []) as Dish[];
+    const first = entries(
+      await call('log_food', {
+        items: [
+          {
+            foodId: pot.food.id,
+            amount: 1.5,
+            unit: 'serving',
+            ingredients: [{ foodId: yogurt!.id, amount: 20, unit: 'g' }],
+          },
+        ],
+      }),
+    )[0]!;
+    expect(first).toMatchObject({ ingredientCount: 3, cal: 270 + 16 + 150 });
+    expect(Object.keys(first.ingredients![0]!).sort()).toEqual(
+      'amount amountText cal carbsG fatG foodId id name proteinG unit'.split(' '),
+    );
+    expect(first.ingredients!.map((l) => l.amountText)).toEqual(['225 g', '20 g', '0.8 servings']);
+
+    // Another write: its own entry's lines, not the first one's. A single food has neither key.
+    const two = entries(await call('log_food', { items: [{ foodId: bar!.id }] }));
+    expect(two[0]).toMatchObject({ id: first.id, ingredientCount: 3 });
+    expect(two[0]).not.toHaveProperty('ingredients');
+    expect(two[1]).not.toHaveProperty('ingredientCount');
+
+    const day = '2026-08-20';
+    const changed = entries(
+      await call('update_food_entry', {
+        day,
+        id: first.id,
+        ingredients: { remove: [first.ingredients![1]!.id] },
+      }),
+    );
+    expect(changed[0]!.ingredients).toHaveLength(2);
+
+    const read = async (args: object) =>
+      ((await call('get_fuel_day', { day, ...args })) as { entries: Dish[] }).entries[0]!;
+    expect(await read({})).not.toHaveProperty('ingredients');
+    expect(await read({ ingredients: false })).not.toHaveProperty('ingredients');
+    expect((await read({ ingredients: true })).ingredients).toHaveLength(2);
+    await expect(read({ ingredients: 'yes' })).rejects.toThrow('"ingredients" must be');
+    const block = JSON.stringify(await call('get_day', { day }));
+    expect(block).toContain('"ingredientCount":2');
+    expect(block).not.toContain('"ingredients"');
   });
 
   it('a named item with its numbers logs; an unknown name without numbers writes nothing', async () => {

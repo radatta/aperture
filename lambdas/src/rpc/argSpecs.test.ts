@@ -328,6 +328,37 @@ describe('the RPC argument specs', () => {
     refuses('logFood', [{ items: [{ ...item, name: 'x'.repeat(NAME_MAX + 1) }] }], 'name');
     refuses('logFood', [{ items: [{ ...item, userId: 'u' }] }], 'Unknown item field: userId');
     passes('updateFoodEntry', ['2026-08-20', 'E', { amount: null, rescale: true }]);
+    // A dish's ingredients (T30): on a log item and an entry patch, never on an import entry.
+    const part = { foodId: 'F', amount: 20, unit: 'g' };
+    const many = (n: number) => Array.from({ length: n }, () => part);
+    passes('logFood', [{ items: [{ name: 'Demo bowl', ingredients: many(20) }] }]);
+    refuses(
+      'logFood',
+      [{ items: [{ name: 'Demo bowl', ingredients: many(21) }] }],
+      'ingredients is limited to 20 items',
+    );
+    refuses(
+      'logFood',
+      [{ items: [{ name: 'Demo bowl', ingredients: [{ ...part, seq: 1 }] }] }],
+      'Unknown ingredient field: seq',
+    );
+    const change = { set: [{ id: 'L', amount: 5 }], add: [part], remove: ['M'] };
+    passes('updateFoodEntry', ['2026-08-20', 'E', { ingredients: change }]);
+    refuses(
+      'updateFoodEntry',
+      ['2026-08-20', 'E', { ingredients: { set: [{ amount: 5 }] } }],
+      'id is required',
+    );
+    refuses(
+      'updateFoodEntry',
+      ['2026-08-20', 'E', { ingredients: { set: [{ id: 'L', amount: null }] } }],
+      'amount',
+    );
+    refuses(
+      'importFuel',
+      [{ entries: [{ ...item, id: 'E', day: '2026-08-01', seq: 0, ingredients: [part] }] }],
+      'Unknown import entry field: ingredients',
+    );
     refuses('updateFoodEntry', ['2026-08-20', 'E', { deletedAt: 1 }], 'Unknown entry field');
     passes('setFoodDay', ['2026-08-20', { partial: null, steps: null, note: '' }]);
     passes('upsertFood', [
@@ -342,6 +373,14 @@ describe('the RPC argument specs', () => {
       },
     ]);
     refuses('upsertFood', [{ name: 'Sample', basis: 'per_100g', cal: 1 }], 'proteinG is required');
+    passes('upsertFood', [
+      {
+        ...{ name: 'Demo pot', basis: 'per_serving', cal: 0, proteinG: 0, fatG: 0, carbsG: 0 },
+        batchServings: 4,
+        cookedWeightG: null,
+        components: [{ foodId: 'F', amount: 1, unit: 'serving', name: 'Sample' }],
+      },
+    ]);
     passes('setNutritionTargets', [{ effectiveFrom: '2026-08-01', cal: 2000 }]);
     passes('importFuel', [
       { entries: [{ ...item, id: 'E', day: '2026-08-01', seq: 0 }], dryRun: true },

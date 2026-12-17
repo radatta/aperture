@@ -68,6 +68,38 @@ const ITEM: JsonSchema = {
   additionalProperties: false,
 };
 
+// One ingredient of a dish entry, as logged or added.
+const INGREDIENT: JsonSchema = {
+  type: 'object',
+  properties: {
+    foodId: { type: 'string', description: 'a library food, never a saved dish' },
+    name: { type: 'string', description: 'needed without foodId' },
+    amount: { type: 'number', description: 'what is in this portion of the dish' },
+    unit: UNIT,
+    amountText: { type: 'string' },
+    ...MACRO_PROPS,
+    confidence: CONFIDENCE,
+    allergens: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'tags of one with no foodId; leave out when unknown',
+    },
+  },
+  additionalProperties: false,
+};
+// ITEM with its ingredients: log_food's items.
+const LOG_ITEM: JsonSchema = {
+  ...ITEM,
+  properties: {
+    ...(ITEM.properties as Record<string, JsonSchema>),
+    ingredients: {
+      type: 'array',
+      items: INGREDIENT,
+      description: `at most ${FUEL_LIMITS.components}. With a saved dish's foodId: only what differs this time (amount 0 leaves one out). Without: the whole dish`,
+    },
+  },
+};
+
 const FOOD_PROPS = {
   id: {
     type: 'string',
@@ -105,12 +137,22 @@ const FOOD_PROPS = {
   archived: { type: 'boolean' },
   components: {
     type: ['array', 'null'],
-    description: 'a combo: library foods with amounts, one level deep',
+    description:
+      'a combo (a saved dish): library foods with their amounts in the whole batch, one level deep',
     items: {
       type: 'object',
       properties: { foodId: { type: 'string' }, amount: { type: 'number' }, unit: UNIT },
       required: ['foodId', 'amount', 'unit'],
     },
+  },
+  batchServings: {
+    type: ['number', 'null'],
+    description: 'a combo: how many servings the components make; omit for 1',
+  },
+  cookedWeightG: {
+    type: ['number', 'null'],
+    description:
+      'a combo: grams the whole cooked batch weighs, so it can be logged by weight; the serving size follows from it',
   },
 };
 
@@ -130,7 +172,8 @@ const dispatch = (ctx: ToolContext, method: ApiMethod, args: unknown[]) =>
   ctx.dispatch(method, args);
 
 // The day as the model reads it: the view without the internals a page needs (ids stay: the edit tools take them).
-export function fuelDayOut(v: FuelDayView) {
+// A dish shows how many ingredients it has; `lines` names the entries whose ingredients are listed too.
+export function fuelDayOut(v: FuelDayView, lines: 'all' | readonly string[] = []) {
   return {
     day: v.day,
     today: v.today,
@@ -157,6 +200,23 @@ export function fuelDayOut(v: FuelDayView) {
       foodId: e.foodId,
       meal: e.meal,
       note: e.note,
+      ...(e.ingredients?.length && {
+        ingredientCount: e.ingredients.length,
+        ...((lines === 'all' || lines.includes(e.id)) && {
+          ingredients: e.ingredients.map((l) => ({
+            id: l.id,
+            name: l.name,
+            amountText: l.amountText,
+            amount: l.amount,
+            unit: l.unit,
+            cal: l.cal,
+            proteinG: l.proteinG,
+            fatG: l.fatG,
+            carbsG: l.carbsG,
+            foodId: l.foodId,
+          })),
+        }),
+      }),
     })),
     note: v.note,
     hunger: v.hunger,
@@ -169,9 +229,14 @@ export function fuelDayOut(v: FuelDayView) {
     body: bodyDayLb(bodyOf(v)),
   };
 }
-const writeOut = (r: unknown) => {
+// A write's answer lists the ingredients of the entries it wrote, so the reply can say the amounts used.
+const writeOut = (r: unknown, changed: readonly string[] = []) => {
   const w = r as { view: FuelDayView; created: string[]; warnings: unknown[] };
-  return { day: fuelDayOut(w.view), created: w.created, warnings: w.warnings };
+  return {
+    day: fuelDayOut(w.view, [...w.created, ...changed]),
+    created: w.created,
+    warnings: w.warnings,
+  };
 };
 
 export const FUEL_TOOLS: Tool[] = [
@@ -180,6 +245,7 @@ export const FUEL_TOOLS: Tool[] = [
     description: [
       'One food day: totals against the live target, what remains (negative = over), status (hit, close, under, partial), each entry (its numbers are the portion; eaten = × fractionEaten), the note, steps, days since the last Flux session (today only), and body: the night check-in, the weigh-in (lb) and activities (with their ids).',
       'stats: true adds 7- and 30-day averages, hit counts and the streak, ending yesterday for today.',
+      'A dish is one entry with an ingredientCount; ingredients: true lists them, with the ids update_food_entry takes.',
       RULES,
     ].join(' '),
     annotations: READ,
@@ -188,12 +254,16 @@ export const FUEL_TOOLS: Tool[] = [
       properties: {
         day: { ...DAY, description: 'YYYY-MM-DD; omit for today' },
         stats: { type: 'boolean' },
+        ingredients: { type: 'boolean' },
       },
       additionalProperties: false,
     },
     async run(args, ctx) {
-      const a = pick(args, ['day', 'stats'], 'get_fuel_day');
-      return fuelDayOut((await dispatch(ctx, 'getFuelDay', [a])) as FuelDayView);
+      const { ingredients, ...a } = pick(args, ['day', 'stats', 'ingredients'], 'get_fuel_day');
+      if (ingredients !== undefined && typeof ingredients !== 'boolean')
+        throw new RpcParamError('"ingredients" must be true or false');
+      const v = (await dispatch(ctx, 'getFuelDay', [a])) as FuelDayView;
+      return fuelDayOut(v, ingredients ? 'all' : []);
     },
   },
   {
@@ -239,7 +309,10 @@ export const FUEL_TOOLS: Tool[] = [
     name: 'log_food',
     description: [
       `Logs up to ${FUEL_LIMITS.itemsPerLog} items in one write. An item is a library food (foodId, with amount and unit; no amount = its usual amount or one serving) or a named food with all four macros for the portion.`,
-      'Check list_usuals or search_foods first, and log a saved food or combo by its foodId. Other homemade food with several ingredients is one item per ingredient, all in one call, each with its own amount and unit, by foodId when saved, else with its macros: never one combined item.',
+      'Check list_usuals or search_foods first, and log a saved food or combo by its foodId, in servings, or in g when it has a cooked weight.',
+      'Other homemade food with several ingredients is one item with a name and ingredients, each with its own amount and unit, by foodId when saved, else with its macros: never loose items, never one total without them.',
+      'A saved dish made differently this time: its foodId, plus ingredients holding only what differs. Each amount there is what went into this portion, not the batch, and is not scaled; 0 leaves one out; a food the dish lacks is added. The saved dish does not change.',
+      "For a dish, say in your reply the amounts used: the answer lists the new entry's ingredients.",
       'Send the allergens of an item with no foodId; leave them out when unknown.',
       'A name without a foodId or macros is matched against the library; an unknown one is refused, nothing written. Allergen matches against the profile come back as warnings and the entry is still written: tell the user.',
       "day defaults to the app day of the first item's eatenAt, else today. Returns the day after the write, the created ids and warnings.",
@@ -251,7 +324,11 @@ export const FUEL_TOOLS: Tool[] = [
       type: 'object',
       properties: {
         day: DAY,
-        items: { type: 'array', items: ITEM, description: `1 to ${FUEL_LIMITS.itemsPerLog} items` },
+        items: {
+          type: 'array',
+          items: LOG_ITEM,
+          description: `1 to ${FUEL_LIMITS.itemsPerLog} items`,
+        },
       },
       required: ['items'],
       additionalProperties: false,
@@ -268,6 +345,7 @@ export const FUEL_TOOLS: Tool[] = [
     description: [
       'Changes one entry (day and id from get_fuel_day). Send only what changes.',
       'A new amount or unit on a library food without new macros re-scales the numbers from the food; rescale: true re-scales at the current amount.',
+      'On a dish (an entry with ingredients), amount scales every ingredient, and its numbers are their sum, so change an ingredient instead: ingredients.set (by line id), add or remove, for this entry only. rescale: true puts it back to its saved recipe, dropping such changes. Line ids: get_fuel_day with ingredients: true.',
       WRITE,
       RULES,
     ].join(' '),
@@ -288,6 +366,30 @@ export const FUEL_TOOLS: Tool[] = [
         eatenAt: { type: ['number', 'null'] },
         meal: { type: ['string', 'null'] },
         rescale: { type: 'boolean' },
+        ingredients: {
+          type: 'object',
+          properties: {
+            set: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string' },
+                  name: { type: 'string' },
+                  amount: { type: 'number' },
+                  unit: UNIT,
+                  amountText: { type: 'string' },
+                  ...MACRO_PROPS,
+                },
+                required: ['id'],
+                additionalProperties: false,
+              },
+            },
+            add: { type: 'array', items: INGREDIENT },
+            remove: { type: 'array', items: { type: 'string' }, description: 'line ids' },
+          },
+          additionalProperties: false,
+        },
       },
       required: ['day', 'id'],
       additionalProperties: false,
@@ -312,16 +414,15 @@ export const FUEL_TOOLS: Tool[] = [
           'eatenAt',
           'meal',
           'rescale',
+          'ingredients',
         ],
         'update_food_entry',
       );
       if (Object.keys(patch).length === 0) throw new RpcParamError('nothing to change');
+      const entryId = reqString({ id }, 'id');
       return writeOut(
-        await dispatch(ctx, 'updateFoodEntry', [
-          reqString({ day }, 'day'),
-          reqString({ id }, 'id'),
-          patch,
-        ]),
+        await dispatch(ctx, 'updateFoodEntry', [reqString({ day }, 'day'), entryId, patch]),
+        [entryId],
       );
     },
   },
@@ -407,7 +508,7 @@ export const FUEL_TOOLS: Tool[] = [
     description: [
       'Adds a food to the library, or updates one (by id, or the same name + brand). Numbers are per the basis.',
       "A combo lists library components (one level deep); its numbers are summed on read. Use the source's published numbers when there are any and say which source. A combo's allergens come from its components; send only tags they lack.",
-      'For a dish they make often, save each ingredient, then the dish as a combo of them (at most 12), with the amounts in one serving. Check search_foods first, so nothing is saved twice.',
+      `For a dish they make often, save each ingredient, then the dish as a combo of them (at most ${FUEL_LIMITS.components}): the amounts are for the whole batch, batchServings says how many servings it makes, and cookedWeightG what it weighs cooked, if known. Check search_foods first, so nothing is saved twice.`,
       'Send the allergens of a food that is not a combo; leave them out when unknown. Matches with the profile come back as warnings.',
       'Writes to their food library. Call it for what they asked to add or fix; if you estimated any amount or number, say which in your reply.',
       RULES,

@@ -49,6 +49,7 @@ import type {
   FoodInput,
   FoodSearch,
   FuelImportChunk,
+  IngredientPatch,
   LogFoodInput,
   ActivityInput,
   ActivityIntensity,
@@ -59,6 +60,7 @@ import type {
   StomachFeel,
   WeighInInput,
   LogFoodItem,
+  LogIngredient,
   ProfileInput,
   TargetsInput,
 } from '@aperture/shared';
@@ -138,6 +140,40 @@ const capOpts = opt(obj<{ capMin?: number }>('options', { capMin: opt(minutes) }
 
 // Fuel's inputs (fuel/types.ts). Enum-ish strings are KEY_MAX here; the engine refuses an unknown value.
 const tags = nullable(arr(str(FUEL_LIMITS.allergenTag), FUEL_LIMITS.allergens));
+const lineMacros = { cal: opt(num), proteinG: opt(num), fatG: opt(num), carbsG: opt(num) };
+// A dish's ingredients (fuel/dishTypes.ts): sent with a log item, or added to a logged entry.
+const logIngredients = arr(
+  obj<LogIngredient>('ingredient', {
+    id: opt(str(ID_MAX)),
+    foodId: opt(str(ID_MAX)),
+    name: opt(str(NAME_MAX)),
+    amount: opt(num),
+    unit: opt(strOf(KEY_MAX)),
+    amountText: opt(str(NAME_MAX)),
+    ...lineMacros,
+    confidence: opt(strOf(KEY_MAX)),
+    allergens: opt(arr(str(FUEL_LIMITS.allergenTag), FUEL_LIMITS.allergens)),
+  }),
+  FUEL_LIMITS.components,
+);
+const ingredientPatch = obj<IngredientPatch>('ingredient change', {
+  set: opt(
+    arr(
+      obj<NonNullable<IngredientPatch['set']>[number]>('ingredient', {
+        id: str(ID_MAX),
+        name: opt(str(NAME_MAX)),
+        amount: opt(num),
+        unit: opt(strOf(KEY_MAX)),
+        amountText: opt(str(NAME_MAX)),
+        ...lineMacros,
+      }),
+      FUEL_LIMITS.components,
+    ),
+  ),
+  add: opt(logIngredients),
+  remove: opt(arr(str(ID_MAX), FUEL_LIMITS.components)),
+});
+// An import entry takes these too, so a dish's ingredients are not among them: an import is single lines.
 const logItemFields = {
   id: opt(str(ID_MAX)),
   foodId: opt(str(ID_MAX)),
@@ -157,7 +193,7 @@ const logItemFields = {
   note: opt(str(TEXT_MAX)),
   allergens: opt(arr(str(FUEL_LIMITS.allergenTag), FUEL_LIMITS.allergens)),
 };
-const logItem = obj<LogFoodItem>('item', logItemFields);
+const logItem = obj<LogFoodItem>('item', { ...logItemFields, ingredients: opt(logIngredients) });
 const foodInput = obj<FoodInput>('food', {
   id: opt(str(ID_MAX)),
   name: str(NAME_MAX),
@@ -188,11 +224,18 @@ const foodInput = obj<FoodInput>('food', {
   components: opt(
     nullable(
       arr(
-        obj<FoodComponent>('component', { foodId: str(ID_MAX), amount: num, unit: strOf(KEY_MAX) }),
+        obj<FoodComponent>('component', {
+          foodId: str(ID_MAX),
+          amount: num,
+          unit: strOf(KEY_MAX),
+          name: opt(str(NAME_MAX)), // a read's echo; the engine drops it
+        }),
         FUEL_LIMITS.components,
       ),
     ),
   ),
+  batchServings: opt(nullable(num)),
+  cookedWeightG: opt(nullable(num)),
 });
 const targetsInput = obj<TargetsInput & { id?: string }>('targets', {
   id: opt(str(ID_MAX)),
@@ -822,6 +865,7 @@ export const RPC_ARGS = {
         eatenAt: opt(nullable(num)),
         meal: opt(nullable(strOf(KEY_MAX))),
         rescale: opt(bool),
+        ingredients: opt(ingredientPatch),
       },
       { notObject: 'entry patch must be an object' },
     ),
@@ -864,12 +908,15 @@ export const RPC_ARGS = {
       foods: opt(arr(foodInput, FUEL_LIMITS.importRows)),
       entries: opt(
         arr(
-          obj<LogFoodItem & { id: string; day: string; seq: number }>('import entry', {
-            ...logItemFields,
-            id: str(ID_MAX),
-            day: str(KEY_MAX),
-            seq: int,
-          }),
+          obj<Omit<LogFoodItem, 'ingredients'> & { id: string; day: string; seq: number }>(
+            'import entry',
+            {
+              ...logItemFields,
+              id: str(ID_MAX),
+              day: str(KEY_MAX),
+              seq: int,
+            },
+          ),
           FUEL_LIMITS.importRows,
         ),
       ),
