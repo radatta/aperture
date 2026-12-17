@@ -140,10 +140,12 @@ until}`. The anchor is the user's today (`USER_TIME_ZONE`, the day boundary from
   - **What:** `openDay(day)`, the part of `getDay` that touches tasks: spawn, then the stale sweep. It writes no Day
     row, which still means "the app was opened that day".
   - **When:** one row per user with a series, `push / series#<userId>` (`doneDay`, `nextAt`), read in the query that
-    already lists the push users, so a minute with nothing due reads nothing more. The day is the user's, as
-    `getDay` judges it (`USER_TIME_ZONE`, `dayStartHour`). The mark is written last and only over the row the pass
+    already lists the push users, so a minute with nothing due reads nothing more (costs:
+    [INFRA §11](../../arch/INFRA.md)). The day is the user's, as `getDay` judges it (`USER_TIME_ZONE`,
+    `dayStartHour`). The mark is written last and only over the row the pass
     read, so a pass that fails, is killed, or overlaps a series save runs again a minute later, and repeating it
-    changes nothing.
+    changes nothing. After the day start is moved earlier, the next pass still comes at the old hour (a load
+    makes the day's copies sooner); the one after is on time.
   - **On the clock from:** any save of an active series (`upsertSeries`, so `create_series` too; due at the next tick, so
     today's copy needs no app), or a load that creates a Day row. A user whose series predate this joins at their
     first load of a new day after the deploy; until then only the app makes theirs. Either write failing is logged
@@ -159,7 +161,8 @@ until}`. The anchor is the user's today (`USER_TIME_ZONE`, the day boundary from
     (offset 0) leaves one open task a day, each with its calendar event: the sweep never drops a timed task. Main's
     rules, kept on purpose.
   - **Not covered:** a whole day with no tick and no load stays missed (§7). A Lambda killed between a timed
-    occurrence's write and its calendar call leaves it with no event and no Retry note, as a BFF timeout does.
+    occurrence's write and its calendar call leaves it with no event and no Retry note (or with an event the task
+    doesn't know of), as a BFF timeout does.
 - **D7. `deleteSeries(id)` in the contract — API only.** A tombstone of the template (occurrences stay);
   no UI or MCP surface. It exists for the dev check's cleanup by recorded id (§6): `stop_series` would
   leave one inactive row per run in the test user's partition forever.
@@ -232,16 +235,17 @@ slow scenarios do: a branch that changes only those defers the past-day rows, co
 contract case "a monthly series spawns on its day, or the last day of a shorter month" through `handleRpc`.
 
 `scripts/src/devcheck/scenarios/recurring-clock.ts` (D10): on every full run, three `getDay`s at once make one
-occurrence with one plan row, and a deleted one isn't made again. Slow tier (its `slowPaths`: the pass, the poller's
-entry, its registry): with the page blank and no `getDay`, a `create_series` and an API series each get today's
+occurrence with one plan row, an edit of the series makes no second, and a deleted one isn't made again. Slow
+tier (its `slowPaths`: the pass, the poller's entry, its registry): with the page blank and no `getDay`, a `create_series` and an API series each get today's
 occurrence from the poller within about two minutes, under the fixed id, and Today then lists each once. Off dev:
-the day's start itself, an outage across it, and a series edited after its copy was made (`seriesTick.test.ts`).
+the day's start itself and an outage across it (`seriesTick.test.ts`).
 _Needs you_: a timed one's Google event in the morning.
 
 Cleanup by recorded id, as every scenario: a series is ledgered from its create response (the browser's
 `upsertSeries`, `recorder.ts`; the API's; MCP's `create_series`) with the `series` ledger kind, and
 `deleteSeries` (`scripts/src/devcheck/api/tasks.ts`) stops it, deletes the occurrences the server spawned for it — `getDay` or the poller made them, so no create
-response ever named them; the series id is their record — then tombstones the series (D7), last, so a retry still finds it. A `create_series`
+response ever named them; the series id is their record — then tombstones the series (D7) and looks once more; the
+series counts as left while it or any occurrence is, so a retry finishes the job. A `create_series`
 the server refuses as a param error resolves its `intent` with a `refused` line (nothing was written).
 
 ## 7. Deferred

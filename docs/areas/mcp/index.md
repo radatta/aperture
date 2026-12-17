@@ -166,8 +166,8 @@ followUpEstimateMin?, followUpBufferMin?}`** ([tasks/split.md](../tasks/split.md
   Settings → Retire / Restore). `isWork` here is forward-only; the app's `setCategoryWork` (backfill past sessions) stays unexposed, as does
   `deleteCategory` (reassign-everything).
 - **Stale planned tasks can lag.** The stale-planned sweep runs inside `getDay`, which no tool calls (`get_day` reads the
-  stored row through `peekDay`, on purpose), and at the day's start for a user with an active series
-  ([tasks/recurring](../tasks/recurring.md) D10). Without one, `list_tasks status=planned` / `list_backlog` still
+  stored row through `peekDay`, on purpose), and at the day's start for a user on the series clock
+  ([tasks/recurring](../tasks/recurring.md) D10). For anyone else, `list_tasks status=planned` / `list_backlog` still
   show yesterday's leftovers as planned until the app is opened that day ([TECH §taskPlans](../../arch/TECH.md)). A timed task is never planned (it's on Today on
   its day, by its time): `update_task status=planned` on one is moved back to backlog by that same sweep — bar a
   recurring occurrence due after its day, planned like an untimed task ([tasks/recurring](../tasks/recurring.md) D8).

@@ -44,7 +44,15 @@ async function expectOne(ctx: Ctx, s: DevSeries, forMs?: number): Promise<DevTas
     throw new Error(`${s.title}: ${occ.length} occurrences ${JSON.stringify(occ)}`);
   if (t.status !== 'planned' || t.seriesDay !== appDay() || !t.id.endsWith(s.id.slice(-16)))
     throw new Error(`${s.title}: the occurrence is ${JSON.stringify(t)}`);
-  const rows = (await ctx.api.reads.listPlansForDay(t.seriesDay)).filter((p) => p.taskId === t.id);
+  // Again after a pause: a list read can miss a second copy made a moment ago.
+  await new Promise((r) => setTimeout(r, 2_000));
+  const again = await occurrencesOf(ctx, s.id);
+  if (again.length !== 1) throw new Error(`${s.title}: ${again.length} occurrences a moment later`);
+  const day = t.seriesDay;
+  const rows = await settled(
+    async () => (await ctx.api.reads.listPlansForDay(day)).filter((p) => p.taskId === t.id),
+    (ps) => ps.length === 1,
+  );
   if (rows.length !== 1) throw new Error(`${s.title}: ${rows.length} plan rows today`);
   return t;
 }
@@ -119,11 +127,6 @@ export const recurringClock: Scenario = {
       entry: 'api',
       kind: 'edge',
       what: 'A series edited after its occurrence was made gets no second one',
-      offDev: {
-        file: 'lambdas/src/seriesTick.test.ts',
-        test: 'a series edited after its occurrence was made gets no second one',
-        why: 'the harness has no series edit; the edit only makes the pass run again, which the test drives',
-      },
     },
     {
       id: 'calendar',
@@ -173,20 +176,24 @@ export const recurringClock: Scenario = {
       proves: ['ui-once'],
       title: 'Today lists each once, and a reload adds none',
       async run(ctx) {
-        for (const pass of [1, 2]) {
-          for (const s of [viaMcp!, viaApi!]) {
-            await ctx.ui.goto('/tasks'); // each visit is a getDay(today)
-            await ctx.page.getByLabel('Search tasks').fill(s.title);
-            const row = ctx.page.getByRole('button', { name: s.title, exact: true });
-            await row.waitFor({ timeout: 15_000 });
-            await ctx.ui.settle();
-            const n = await row.count();
-            if (n !== 1) throw new Error(`load ${pass}: ${s.title} is listed ${n} times`);
-            await expectOne(ctx, s);
+        const search = ctx.page.getByLabel('Search tasks', { exact: true });
+        try {
+          for (const pass of [1, 2]) {
+            for (const s of [viaMcp!, viaApi!]) {
+              await ctx.ui.goto('/tasks'); // each visit is a getDay(today)
+              await search.fill(s.title);
+              const row = ctx.page.getByRole('button', { name: s.title, exact: true });
+              await row.waitFor({ timeout: 15_000 });
+              await ctx.ui.settle();
+              const n = await row.count();
+              if (n !== 1) throw new Error(`load ${pass}: ${s.title} is listed ${n} times`);
+              await expectOne(ctx, s);
+            }
+            if (pass === 1) await ctx.shot('today');
           }
-          if (pass === 1) await ctx.shot('today');
+        } finally {
+          await search.fill('').catch(() => {}); // it persists, into later scenarios too
         }
-        await ctx.page.getByLabel('Search tasks').fill(''); // it persists across lenses
       },
     },
     {
@@ -202,6 +209,22 @@ export const recurringClock: Scenario = {
           day,
         );
         await Promise.all([1, 2, 3].map(() => ctx.api.reads.getDay(day)));
+        await expectOne(ctx, raced);
+      },
+    },
+    {
+      id: 'edit',
+      entry: 'api',
+      proves: ['edit'],
+      title: 'Rename the series, then getDay → still the one occurrence',
+      async run(ctx) {
+        const day = appDay();
+        raced = await ctx.api.writes.editSeries(
+          raced!.id,
+          { title: name(ctx, 'race, renamed'), rule: { kind: 'daily' } },
+          day,
+        );
+        await ctx.api.reads.getDay(day);
         await expectOne(ctx, raced);
       },
     },

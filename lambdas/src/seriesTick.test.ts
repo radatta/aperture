@@ -123,24 +123,33 @@ describe('the series clock', () => {
     expect(lines).toEqual([{ event: 'series_day', day: addDays(D, 1), marked: true }]);
   });
 
+  // The app day turns four hours after midnight, so at 05:00 and 03:00 on the clock on these two days.
   it.each([
-    ['spring forward', '2027-03-13'],
-    ['fall back', '2026-10-31'],
-  ])('a clock change (%s) still makes each day once', async (_name, from) => {
-    const { at, client, tick, lines } = setup();
-    at(from, '12:00');
-    await client().upsertSeries(daily({ anchorDate: from }));
-    await tick();
-    for (let i = 1; i <= 2; i++) {
-      const day = addDays(from, i);
-      for (const t of ['03:59', '04:00', '04:01', '05:00']) {
+    ['spring forward', '2027-03-14', '04:59', '05:00'],
+    ['fall back', '2026-11-01', '02:59', '03:00'],
+  ])(
+    'a clock change (%s) makes the day once, as it turns, and writes nothing before',
+    async (_n, day, before, turns) => {
+      const { doc, at, client, tick, lines } = setup();
+      const eve = addDays(day, -1);
+      at(eve, '12:00');
+      const b = client();
+      await b.upsertSeries(daily({ anchorDate: eve }));
+      await tick();
+      lines.length = 0;
+      at(day, before);
+      const quiet = doc.snapshot();
+      await tick();
+      expect(doc.snapshot()).toEqual(quiet);
+      for (const t of [turns, '05:01', '12:00']) {
         at(day, t);
         await tick();
       }
-      expect(lines.filter((l) => l.day === day)).toHaveLength(1);
-    }
-    expect(lines).toHaveLength(3);
-  });
+      at(addDays(day, 1), '04:00');
+      await tick();
+      expect(lines.map((l) => l.day)).toEqual([day, addDays(day, 1)]);
+    },
+  );
 
   it('a later day start moves the next pass, and never repeats or skips a day', async () => {
     const { at, client, tick, row, lines } = setup();

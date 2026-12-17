@@ -364,6 +364,7 @@ describe('createApiClient', () => {
       'deleteSitting',
       'deleteStory',
       'deleteTask',
+      'editSeries',
       'finishTask',
       'importFuel',
       'lcSittingEvents',
@@ -787,21 +788,21 @@ describe('createApiClient', () => {
     });
   });
 
-  describe('places', () => {
-    const SECRET = `apl_${'x'.repeat(43)}`;
-
+  describe('recurring series', () => {
     // A fake BFF with one series: the poller may spawn between any two calls while it is active.
-    const seriesBff = (over: { failDelete?: string } = {}) => {
+    const seriesBff = (over: { failDelete?: string; lateAtEnd?: boolean } = {}) => {
       const tasks = new Map([
         ['o1', 'S'],
         ['o2', 'S'],
         ['other', 'X'],
       ]);
       const calls: string[] = [];
+      let listed = true;
       let late = true;
       const fetch: FetchLike = async (url, init) => {
         const method = url.split('/api/')[1]!;
         const id = (JSON.parse(init.body as string) as { args: string[] }).args[0]!;
+        if (method === 'listSeries') return reply(200, listed ? [{ id: 'S' }] : []);
         if (method !== 'listTasks') calls.push(`${method} ${id}`);
         if (method === 'listTasks')
           return reply(
@@ -815,6 +816,10 @@ describe('createApiClient', () => {
           // a pass under way when the series was stopped lands its copy
           if (late) tasks.set('late', 'S');
           late = false;
+        }
+        if (method === 'deleteSeries') {
+          listed = false;
+          if (over.lateAtEnd) tasks.set('last', 'S');
         }
         return reply(200, null);
       };
@@ -842,6 +847,24 @@ describe('createApiClient', () => {
       expect(calls).not.toContain('deleteSeries S');
     });
 
+    it('deleteSeries finishes an occurrence left after the series went, on a second run', async () => {
+      const over = { lateAtEnd: true, failDelete: 'last' as string | undefined };
+      const { api, tasks, calls } = seriesBff(over);
+      await expect(api.writes.deleteSeries('S')).rejects.toThrow('throttled');
+      over.failDelete = undefined;
+      calls.length = 0;
+      await api.writes.deleteSeries('S'); // gone from the list: no stop, no second delete of it
+      expect(calls).toEqual(['deleteTask last']);
+      expect([...tasks.keys()]).toEqual(['other']);
+    });
+
+    it('editSeries writes only a recorded series, under its own id', async () => {
+      const { api } = seriesBff();
+      const input = { title: 'x', rule: { kind: 'daily' as const } };
+      await expect(api.writes.editSeries('X', input, '2026-11-04')).rejects.toThrow();
+      await api.writes.editSeries('S', input, '2026-11-04');
+    });
+
     it('deleteOccurrence deletes only a task of a recorded series', async () => {
       const { api, calls } = seriesBff();
       await expect(api.writes.deleteOccurrence('S', 'other')).rejects.toThrow(
@@ -852,6 +875,10 @@ describe('createApiClient', () => {
       await api.writes.deleteOccurrence('S', 'o1');
       expect(calls).toContain('deleteTask o1');
     });
+  });
+
+  describe('places', () => {
+    const SECRET = `apl_${'x'.repeat(43)}`;
 
     it('names each ledger id’s kind by the via it was created with', () => {
       const entries = [

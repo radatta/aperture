@@ -13,6 +13,7 @@ import {
   MOCK_VIA,
   UI_MOCK_VIA,
   CATEGORY_VIA,
+  SERIES_VIA,
   PLACE_TOKEN_VIA,
   PUSH_SUB_VIA,
   REMINDER_TOGGLES_VIA,
@@ -674,6 +675,7 @@ function world(opts: { inPage?: string[]; shells?: string[]; existing?: string[]
         throw new Error('unused');
       },
       deleteOccurrence: unused,
+      editSeries: unused,
       upsertPlace: async () => {
         throw new Error('unused');
       },
@@ -1765,6 +1767,17 @@ describe('runPipeline', () => {
       expect(r.swept).toEqual(['old1', 'old2', 'c0']);
       expect(r.failedDeletes).toEqual([]);
       expect(r.status).toBe('PASS');
+    });
+    it('a series counts as left while an occurrence of it is, even once the series itself is gone', async () => {
+      const w = world();
+      const ledger = memLedger([{ run: 'run0', op: 'created', id: 's1', via: SERIES_VIA }]);
+      w.api.reads.listTasks = async () => [{ id: 'occ', title: 'x', seriesId: 's1' } as DevTask];
+      let tries = 0;
+      w.api.writes.deleteSeries = async () => void tries++;
+      const r = await runPipeline(deps(w, [], ledger));
+      expect(tries).toBe(1);
+      expect(r.created.map((c) => [c.id, c.final])).toEqual([['s1', 'left']]);
+      expect(r.codes).toContain('LEFTOVERS');
     });
     it('cleanup removes this run’s category after a task made before it and moved onto it', async () => {
       const w = world();

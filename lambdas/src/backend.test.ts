@@ -82,8 +82,6 @@ describe('backend recurrence', () => {
     expect(await backend.listPlansForDay('2026-08-04')).toHaveLength(0);
   });
 
-  // getDay's series pass and its stale sweep read the same `task#` rows: once nothing spawns, the sweep reuses the
-  // pass's list (one read, the same rows), and after a spawn it reads its own.
   const dailyInput = {
     title: 'Stretch',
     categoryId: null,
@@ -124,8 +122,8 @@ describe('backend recurrence', () => {
     async (where) => {
       const doc = new InMemoryDoc();
       const live = liveWrites(doc);
-      const opts = { userId: 'local', now: () => AUG_4_NOON };
-      const load = new BackendClient(new Repo(doc, live, 'local'), opts);
+      const by = (ms: number) => ({ userId: 'local', now: () => AUG_4_NOON + ms });
+      const load = new BackendClient(new Repo(doc, live, 'local'), by(0));
       const s = await load.upsertSeries(dailyInput);
       const id = occurrenceId(s.id, '2026-08-04');
       let raced = false;
@@ -144,12 +142,16 @@ describe('backend recurrence', () => {
           },
           'local',
         ),
-        opts,
+        by(1),
       );
       await clock.openDay('2026-08-04');
       expect(raced).toBe(true);
       expect((await load.listTasks()).map((t) => [t.id, t.status])).toEqual([[id, 'planned']]);
-      expect((await load.listPlansForDay('2026-08-04')).map((p) => p.taskId)).toEqual([id]);
+      const plans = await load.listPlansForDay('2026-08-04');
+      expect(plans.map((p) => p.taskId)).toEqual([id]);
+      // The first write of each stands: the loser never writes over it.
+      expect((await load.getTask(id))!.createdAt).toBe(AUG_4_NOON);
+      expect(plans[0]!.createdAt).toBe(AUG_4_NOON + (where === 'plan' ? 0 : 1));
     },
   );
 
@@ -188,6 +190,21 @@ describe('backend recurrence', () => {
     await repo.putTask({ ...made, id: ulid() });
     await backend.getDay('2026-08-04');
     expect((await backend.listTasks()).filter((t) => t.seriesId === s.id)).toHaveLength(1);
+  });
+
+  it('two first loads racing to the clock leave the row the first wrote', async () => {
+    const doc = new InMemoryDoc();
+    const live = liveWrites(doc);
+    const first = new PushRegistry(doc, live);
+    const second = new PushRegistry(doc, {
+      ...live,
+      putIf: async (item, v) => {
+        await first.ensureSeries('u1', 1);
+        return live.putIf(item, v);
+      },
+    });
+    await second.ensureSeries('u1', 2);
+    expect((await first.listTick()).series).toMatchObject([{ userId: 'u1', updatedAt: 1 }]);
   });
 
   it('the day’s first load puts a user with a series on the clock, once; a user with none gets no row', async () => {
@@ -240,6 +257,8 @@ describe('backend recurrence', () => {
     expect(await backend.listTasks()).toHaveLength(1);
   });
 
+  // getDay's series pass and its stale sweep read the same `task#` rows: the sweep reuses the pass's list, with
+  // whatever it spawned added.
   it('getDay reads task# once when the due series has spawned, and sweeps as before', async () => {
     const doc = new InMemoryDoc();
     const repo = new Repo(doc, liveWrites(doc), 'local');

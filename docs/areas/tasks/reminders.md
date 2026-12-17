@@ -163,7 +163,8 @@ hours**, so doing the thing resets it.
   cloned from finance-sync). Scheduler doesn't fire at :00: its precision is 60 s, rate or cron, and each schedule
   keeps its own second (dev's ticks started at :37, measured 2026-11-08 after a switch from `rate(1 minute)` that
   was meant to align them and didn't). So a reminder goes out up to ~60 s after its minute. Task data is the truth; there are no per-reminder schedules to drift. A tick does the following:
-  1. Lists the user registry (`PK=push`, `SK=user#<uid>`, written on first subscribe).
+  1. Lists the user registry (`PK=push`, `SK=user#<uid>`, written on first subscribe), in one range read with the
+     series clock's rows (`series#<uid>`).
   2. Queries GSI1's third key space for each user: `GSI1PK=u#<uid>#remind`, `GSI1SK=fireAt`, set on task and
      plan items atomically with their write.
   3. Re-reads each task (or plan) consistently. A plan pings only from its newest copy: a move writes the new
@@ -176,6 +177,8 @@ hours**, so doing the thing resets it.
   6. Bumps the daily guard `pcount#<day>`.
   7. Sends.
   8. Writes the heartbeat `push/health`.
+  9. Then, on its own (neither part's fault stops the other), makes the repeating tasks of every user whose day
+     has started: [recurring.md](recurring.md) D10, its cost in [INFRA §11](../../arch/INFRA.md).
 - **The arm rule** (§2, "armed before it fires"). A candidate is skipped when any of these is later than its
   fire time:
   - the row's `remindArmedAt`: when its current fire time was set. It's a table-only attribute beside the GSI
@@ -305,12 +308,13 @@ proves the whole chain. The BFF never holds the private key.
   - The VAPID private key lives in SSM `/aperture/<stage>/push/vapid_private_key` (SecureString) and is read by
     the poller's role only.
   - The public key is in `vapid_public_key` (String) and is read by the BFF only.
-  - For the habit nudges' calendar hold (D28) the poller also reads `google/client_id`, `google/client_secret`
+  - For the habit nudges' calendar hold (D28) and a timed repeating task's event the poller also reads `google/client_id`, `google/client_secret`
     and `google/tokens/*`: every connected account's refresh token, read only. Only the BFF writes them.
 - **Logs:** one JSON line per send, error or skip: `push_sent`, `push_failed`, `push_guard_tripped`,
   `push_deadline` (the tick ran out of time), `push_retry_exhausted` (a device's retries ran out),
   `push_user_dropped` (a user with no live device left the registry), the nudges' `nudge_error`, `habit_dropped`,
-  `habit_busy_free` and `habit_state_lost` (a racing tick won the state row's write), and the once-per-container stage faults `push_no_key`, `push_bad_key`, `push_no_app_url`. A send
+  `habit_busy_free` and `habit_state_lost` (a racing tick won the state row's write), and the series pass's `series_day` (a day made), `series_deferred` (too little of the tick left) and
+  `series_failed`, and the once-per-container stage faults `push_no_key`, `push_bad_key`, `push_no_app_url`. A send
   line carries the status, the task ids and a sub-id prefix — never the endpoint, the keys or the title. A
   `push_failed` line adds the notification's tag as `topic` (a ritual or a batch has no task ids) and the
   service's sanitised reason as `detail` when it gave one.

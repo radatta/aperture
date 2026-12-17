@@ -29,8 +29,10 @@ export interface SeriesTickDeps {
   log?: (line: string) => void;
 }
 
+// The first instant dayKeyInZone calls `day`: that many hours after midnight, not the wall clock's hour, which is an
+// hour off on a clock-change day.
 const startOf = (day: string, dayStartHour: number): number =>
-  userDueEpoch(day, `${String(dayStartHour).padStart(2, '0')}:00`);
+  userDueEpoch(day, '00:00') + dayStartHour * 3_600_000;
 
 export async function runSeriesTick(deps: SeriesTickDeps): Promise<void> {
   const log = deps.log ?? ((line: string) => console.log(line));

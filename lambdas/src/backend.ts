@@ -465,7 +465,7 @@ const INACTIVE_TOKEN: PlaceTokenStatus = {
 // come straight from the shared machines (taskTransition/withEstimate/split/heartbeat/…), so lifecycle
 // behavior is identical to the stub by construction. The one thing SK order doesn't give for free is
 // the stub's explicit list sorts, so each list method re-applies them for byte-for-byte parity.
-// Calendar inserts in flight at once for a bulk create (createTasks) or getDay's series spawns (syncCreated), and
+// Calendar inserts in flight at once for a bulk create (createTasks) or a day's series spawns (syncCreated), and
 // how long — measured from the call's start, so the task writes count — new ones may start for. Worst case: budget (3 s) + one
 // sync's two Google fetches at GOOGLE_TIMEOUT_MS each (token refresh + insert, liveGoogle.ts) = 11 s,
 // plus the uncapped-but-fast SSM token read and a few DynamoDB writes — inside the 15 s Lambda timeout.
@@ -2311,7 +2311,7 @@ export class BackendClient implements ApiClient {
     }
     return this.syncCreated(saved, deadline, all);
   }
-  // Fresh tasks' calendar events (createTasks, and getDay's series spawns — recurring.md D8). Timed tasks get
+  // Fresh tasks' calendar events (createTasks, and a day's series spawns, by getDay or the poller — recurring.md D8, D10). Timed tasks get
   // their events a few at a time, inside a time budget: the tasks are already saved, so the Lambda timing
   // out now would report a failed paste (and invite a duplicating resubmit) or a failed getDay. No new
   // Google call starts after the budget, or once one has failed (Google is likely down for all of them) —
@@ -2699,7 +2699,10 @@ export class BackendClient implements ApiClient {
       ...seriesCadence(input, dayStartHour), // throws before any write
     };
     // The series first, then the clock: a tick woken by the clock must find it.
-    const saved = async (s: TaskSeries) => (await this.clockSeries('armSeries', s.active), s);
+    const saved = async (s: TaskSeries) => {
+      await this.clockSeries('armSeries', s.active);
+      return s;
+    };
     if (input.id) {
       const existing = await this.repo.getSeries(input.id, { consistent: true });
       if (!existing) throw new Error(`Not found: ${input.id}`);

@@ -183,6 +183,28 @@ describe('push dispatch Lambda edge', () => {
     expect(rows()).toEqual(before);
   });
 
+  it('lists users and the clock in one read a tick; a failed one is tried again by the series pass', async () => {
+    const ranges = (doc: InMemoryDoc) => doc.queries.filter((q) => q.from === 'series#').length;
+    const { doc } = await seeded();
+    await handlePushTick(doc, new InMemoryPush(), TICK, opts({ now: () => NOW }));
+    expect(ranges(doc)).toBe(1);
+
+    const due = await withSeries();
+    const query = due.doc.query.bind(due.doc);
+    let failed = false;
+    due.doc.query = async (pk, prefix, o) => {
+      if (!failed && o?.from === 'series#') {
+        failed = true;
+        throw new Error('throttled');
+      }
+      return query(pk, prefix, o);
+    };
+    await expect(handlePushTick(due.doc, new InMemoryPush(), TICK, opts())).rejects.toThrow(
+      'throttled',
+    );
+    expect(await due.b.listTasks()).toHaveLength(1);
+  });
+
   it('a testMode tick with a day due writes nothing and makes no event', async () => {
     const { doc } = await withSeries({ dueOffsetDays: 0, dueTime: '23:00' });
     const google = new InMemoryGoogle();
