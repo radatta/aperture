@@ -23,6 +23,11 @@ export interface Project {
   exclude?: string[];
 }
 const SRC = [{ include: ['src/**/*.test.ts'] }];
+const APP_ALONE = [
+  'src/auth/auth.test.tsx',
+  'src/test/actEnv.test.tsx',
+  'src/test/cutOff.test.tsx',
+]; // app/vitest.config.ts → RUNS_ALONE
 
 // Every workspace package with a vitest suite; rules.test.ts checks this against pnpm-workspace.yaml and checks
 // `reaches` against the packages' actual imports.
@@ -35,9 +40,9 @@ export const PACKAGES: Pkg[] = [
       {
         name: 'app',
         include: ['src/**/*.test.{ts,tsx}', 'pwa/**/*.test.ts'],
-        exclude: ['src/auth/auth.test.tsx', 'src/test/actEnv.test.tsx'],
+        exclude: APP_ALONE,
       },
-      { name: 'isolated', include: ['src/auth/auth.test.tsx', 'src/test/actEnv.test.tsx'] },
+      { name: 'isolated', include: APP_ALONE },
     ],
   },
   { dir: 'lambdas', name: '@aperture/lambdas', reaches: ['packages/shared'], projects: SRC },

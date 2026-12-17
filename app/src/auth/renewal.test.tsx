@@ -1,7 +1,6 @@
 import { StrictMode, useEffect } from 'react';
 import type { ReactNode } from 'react';
-import { render, screen } from '@testing-library/react';
-import { act } from 'react';
+import { act, render, screen } from '@testing-library/react';
 import { ErrorResponse } from 'oidc-client-ts';
 import type { UserManager } from 'oidc-client-ts';
 import { AuthProvider as OidcProvider } from 'react-oidc-context';

@@ -2,9 +2,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { deferred } from '../test/deferred';
-import { realWait } from '../test/realWait';
 import { renderApp } from '../test/utils';
-import { countCalls } from '../data/calls';
+import { countCalls, QUIET_MS } from '../data/calls';
 import { BUILD_SHA } from '../shared/env';
 import { createStubClient } from '../data/stubClient';
 import { page } from '../modules/update/reload';
@@ -91,6 +90,20 @@ describe('the update tap over a real save', () => {
       expect(b.disabled).toBe(false);
       return b;
     });
+  // The tap, then twice the quiet window, on a fake clock: a busy machine can't cut it short. Call it after the last
+  // findBy/waitFor, which hang on a fake clock.
+  const tapAndWait = async (button: HTMLElement) => {
+    const user = userEvent.setup({ delay: null });
+    vi.useFakeTimers();
+    await user.click(button);
+    await act(() => vi.advanceTimersByTimeAsync(2 * QUIET_MS));
+  };
+  // The same time again once the save lands: the reload must come within it, so the wait above was long enough.
+  const letGo = (gate: { resolve: () => void }) =>
+    act(async () => {
+      gate.resolve();
+      await vi.advanceTimersByTimeAsync(2 * QUIET_MS);
+    });
 
   it('Show me opens the Settings section that hides the text', async () => {
     const user = userEvent.setup();
@@ -147,12 +160,11 @@ describe('the update tap over a real save', () => {
     await user.type(field, 'buy milk');
     await user.keyboard('{Meta>}{Enter}{/Meta}'); // saves as typed, no parse first
     await waitFor(() => expect(created).toHaveBeenCalled());
-    await user.click(button);
-    await realWait(600); // twice the quiet window
+    await tapAndWait(button);
     expect(planned).not.toHaveBeenCalled();
     expect(page.reload).not.toHaveBeenCalled();
-    await act(async () => gate.resolve());
-    await waitFor(() => expect(page.reload).toHaveBeenCalledTimes(1));
+    await letGo(gate);
+    expect(page.reload).toHaveBeenCalledTimes(1);
     expect(planned).toHaveBeenCalled();
   });
 
@@ -166,10 +178,9 @@ describe('the update tap over a real save', () => {
     await user.click(await screen.findByTitle('Start a 25-minute focus block'));
     const button = await updateNow();
     await user.click(await screen.findByRole('button', { name: 'Stop' }));
-    await user.click(button);
-    await realWait(600);
+    await tapAndWait(button);
     expect(page.reload).not.toHaveBeenCalled();
-    await act(async () => gate.resolve());
-    await waitFor(() => expect(page.reload).toHaveBeenCalledTimes(1));
+    await letGo(gate);
+    expect(page.reload).toHaveBeenCalledTimes(1);
   });
 });
