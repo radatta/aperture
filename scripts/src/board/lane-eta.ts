@@ -39,6 +39,16 @@ function currentBranch(): string {
   return b;
 }
 
+// When a lane on this name last ended (merged, in cleanup, or its file gone) at or after `since`, by the phase log;
+// null: it doesn't say.
+const endedIn = (log: ReturnType<typeof readPhaseLog>) => (lane: string, since: number) =>
+  log.findLast(
+    (r) =>
+      r.lane === lane &&
+      (r.to === null || r.to === 'merged' || r.to === 'cleanup') &&
+      r.ts >= since,
+  )?.ts ?? null;
+
 export function etaLane(board: string, branch: string | undefined, flags: Flags, now: number) {
   const json = 'json' in flags;
   const files = count(flags, 'files', /^[1-9]\d{0,4}$/);
@@ -70,7 +80,7 @@ export function etaLane(board: string, branch: string | undefined, flags: Flags,
   const far = reachedOf(lane);
   if (far === 'merged')
     return json
-      ? JSON.stringify({ lane: name, phase: lane.phase })
+      ? JSON.stringify({ lane: name, phase: lane.phase, reached: far })
       : `${name} is ${lane.phase}: its PR has opened`;
   if (lane.pr)
     return json
@@ -84,10 +94,11 @@ export function etaLane(board: string, branch: string | undefined, flags: Flags,
   const loaded = loadCache(e.cache);
   const seenTo = loaded.calls.reduce((m, c) => Math.max(m, c.ts), -Infinity);
   const prs = cachedPRs(e.cache);
+  const phaseLog = readPhaseLog(e.usageDir);
   const live = liveClock(
     {
       loaded,
-      phaseLog: readPhaseLog(e.usageDir),
+      phaseLog,
       events: readEvents(board) as unknown as Record<string, unknown>[],
       hub: hubName(),
     },
@@ -106,6 +117,7 @@ export function etaLane(board: string, branch: string | undefined, flags: Flags,
     clock,
     seenTo: Number.isFinite(seenTo) ? seenTo : null,
     prsFetchedAt: prs?.fetchedAt ?? null,
+    earlier: !!prs && endedIn(phaseLog)(name, prs.fetchedAt) !== null,
     backtest: backtest(lanes),
     lanes: reachedBy(lanes, reached),
   };
@@ -119,6 +131,7 @@ export function etaLane(board: string, branch: string | undefined, flags: Flags,
     clock,
     seenTo: r.seenTo,
     prsFetchedAt: r.prsFetchedAt,
+    earlier: r.earlier,
     backtest: r.backtest,
   });
 }
@@ -130,11 +143,9 @@ export function etaScore(board: string, flags: Flags): string {
   if ('check' in flags) {
     if ('backtest' in flags) throw new Error('eta-score: --check or --backtest, not both');
     const e = env();
-    const log = readPhaseLog(e.usageDir);
-    const gone = (lane: string, since: number) =>
-      log.findLast((r) => r.lane === lane && r.to === null && r.ts >= since)?.ts ?? null;
+    const ended = endedIn(readPhaseLog(e.usageDir));
     const prs = cachedPRs(e.cache);
-    const gaps = scoreGaps({ times, skipped, predictions, prs, gone, ...readLanes(board) });
+    const gaps = scoreGaps({ times, skipped, predictions, prs, ended, ...readLanes(board) });
     if (gaps.length) process.exitCode = 1;
     if (json) return JSON.stringify({ gaps });
     return gaps.length ? gaps.map((g) => `gap: ${g}`).join('\n') : 'lane times: no gaps';

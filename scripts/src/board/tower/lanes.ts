@@ -423,9 +423,11 @@ export function writeLane(boardDir: string, a: LaneArgs, env: LaneEnv): string {
     // first write
   }
   // `ready` past local would be the queue's READY (merge-ready, the hub's to set), not phase 7: never a step back
-  if (a.alias && prev && (['dev', 'pr', 'merged', 'cleanup'] as Phase[]).includes(prev.phase))
+  // (a merge counts through a park or a block; a fix back from dev comes through review and may say it again)
+  const past = reachedOf(prev) === 'merged' ? 'merged' : prev?.phase;
+  if (a.alias && (past === 'dev' || past === 'pr' || past === 'merged'))
     throw new Error(
-      `${a.alias} is phase 7, written as ${a.phase}; this lane is at ${prev.phase}. Merge-ready (the queue's READY) is the hub's to set`,
+      `${a.alias} is phase 7, written as ${a.phase}; this lane is at ${past}. Merge-ready (the queue's READY) is the hub's to set`,
     );
   const t = env.now.toISOString();
   const now = env.now.getTime();

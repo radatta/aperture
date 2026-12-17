@@ -496,10 +496,12 @@ describe('the predicted PR time', () => {
     [['pr --pr 41', 'merged', 'parked', 'build']],
     [['pr --pr 41', 'cleanup', 'blocked', 'plan']],
     [['dev', 'parked', 'blocked', 'plan']],
+    [['pr --pr 41', 'cleanup', 'build']],
   ])('a new lane on the name drops the PR, the progress and the time spent: %j', (writes) => {
     const d = chain(...writes);
     const last = writes.at(-1)!;
     expect(state(d)).toEqual({ pr: null, reached: last, spent: [] });
+    expect(read(d).eta.pr).not.toBeNull();
     if (last === 'plan') expect(read(d).eta.left).toEqual(kickoffLeft());
     else expect(read(d).eta.left.work).toBeGreaterThan(0);
   });
@@ -540,7 +542,20 @@ describe('the predicted PR time', () => {
       ...same,
       spent: [['plan', 30]],
     });
+    expect(state(chain('plan --pr 42', 'parked', 'build'))).toEqual({
+      pr: 42,
+      reached: 'build',
+      spent: [['plan', 30]],
+    });
     expect(state(chain('merged --pr 41', 'plan --pr 42'))).toEqual(same); // said, so kept
+  });
+
+  it('ready is refused past a merge, parked or blocked since; a fix back from dev may say it again', () => {
+    const ready = (d: string) => () => writeLane(d, args(['ready']), env(at(200)));
+    expect(ready(chain('pr --pr 41', 'merged', 'blocked'))).toThrow(/this lane is at merged/);
+    expect(ready(chain('pr --pr 41', 'cleanup'))).toThrow(/this lane is at merged/);
+    expect(ready(chain('dev'))).toThrow(/this lane is at dev/);
+    expect(ready(chain('dev', 'review'))()).toMatch(/^lane tower-web: local/);
   });
 
   it('a new lane never inherits the phase just left, and counts its own', () => {
@@ -551,13 +566,17 @@ describe('the predicted PR time', () => {
   it('files written before `basis`, and by its first version', () => {
     const from = (o: object, ...writes: string[]) => {
       const d = chain('pr --pr 41');
-      writeFileSync(join(d, 'lanes/tower-web.json'), JSON.stringify({ ...read(d), ...o }));
+      const f = read(d);
+      const plan = f.plan.map((s: object) => ({ ...s, spentMs: 60e3 })); // a minute in every step
+      writeFileSync(join(d, 'lanes/tower-web.json'), JSON.stringify({ ...f, plan, ...o }));
       writes.forEach((w, i) => writeLane(d, args([w]), env(at(30 * (i + 1)))));
       return state(d);
     };
     const parked = { phase: 'parked', basis: undefined };
     const fresh = { pr: null, spent: [] };
     expect(from(parked, 'plan')).toEqual({ ...fresh, reached: 'plan' });
+    expect(from({ phase: 'dev', basis: undefined }, 'plan')).toEqual({ ...fresh, reached: 'plan' });
+    expect(from(parked, 'build').spent).toContainEqual(['dev', 1]); // the same lane keeps it
     expect(from(parked, 'parked')).toMatchObject({ pr: 41, reached: null });
     expect(from(parked, 'parked', 'plan')).toEqual({ ...fresh, reached: 'plan' });
     expect(from(parked, 'build')).toMatchObject({ pr: 41, reached: 'build' }); // late rather than early

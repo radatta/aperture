@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { attribute } from '../usage/prs.ts';
-import { main, readEvents } from '../usage/cli.ts';
+import { DEFAULT_SINCE, main, readEvents } from '../usage/cli.ts';
 import { SID, assistantRow, bash } from '../usage/fixtures.ts';
 import { backfillCreated, cachedPRs } from '../usage/gh.ts';
 import { loadCache } from '../usage/store.ts';
@@ -264,7 +264,8 @@ describe('pnpm usage lane-times', () => {
     const list = JSON.parse(readFileSync(join(cache, 'prs.json'), 'utf8'));
     const seed = (o: object) =>
       writeFileSync(join(cache, 'prs.json'), JSON.stringify({ ...list, ...o }));
-    for (const whole of [{ since: '2026-11-10' }, { since: 'soon' }, { prs: [] }]) {
+    const later = new Date(Date.parse(DEFAULT_SINCE) + 86_400_000).toISOString().slice(0, 10);
+    for (const whole of [{ since: later }, { since: 'soon' }, { prs: [] }]) {
       seed(whole);
       expect(await ask()).toEqual([undefined]);
     }

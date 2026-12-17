@@ -120,6 +120,7 @@ describe('the views', () => {
     clock,
     seenTo: now,
     prsFetchedAt: now,
+    earlier: false,
     backtest: backtest(lanes),
     lanes: lanes.length,
     ...o,
@@ -151,6 +152,9 @@ describe('the views', () => {
       /^no list of merged PRs, so the time so far may include an earlier lane on this name/m;
     expect(runningView(run({ prsFetchedAt: null }), now)).toMatch(said);
     expect(runningView(run({ prsFetchedAt: null, clock: null }), now)).not.toMatch(said); // none counted
+    expect(runningView(run({ earlier: true }), now)).toMatch(
+      /^a lane on this name ended since the merged PRs were last fetched, so the time so far may/m,
+    );
   });
   it('the backtest says so when the rule does not beat one number', () => {
     const b = backtest(lanes)!;
@@ -178,7 +182,7 @@ describe('scoreGaps', () => {
     prs: list(pr(9, 'a', now + M)),
     lanes: [],
     problems: [],
-    gone: (_: string, since: number) => since,
+    ended: (_: string, since: number): number | null => since,
   };
   it('a merged PR with a prediction and no measured time', () => {
     expect(scoreGaps(base)).toEqual([
@@ -201,12 +205,15 @@ describe('scoreGaps', () => {
   });
   it('a predicted lane gone since the last fetch may have merged; a later fetch clears an abandoned one', () => {
     const left = (min: number) => () => now + min * M;
-    expect(scoreGaps({ ...base, prs: list(), gone: left(6) })).toEqual([
-      expect.stringMatching(/^a: gone since the merged PRs were last fetched/),
+    expect(scoreGaps({ ...base, prs: list(), ended: left(6) })).toEqual([
+      expect.stringMatching(/^a: over or gone since the merged PRs were last fetched/),
     ]);
-    expect(scoreGaps({ ...base, prs: list(), gone: left(4) })).toEqual([]);
-    const still = { ...base, prs: list(), gone: left(6), lanes: [file('a', 'build')] };
+    expect(scoreGaps({ ...base, prs: list(), ended: left(4) })).toEqual([]);
+    const still = { ...base, prs: list(), ended: () => null, lanes: [file('a', 'build')] };
     expect(scoreGaps(still)).toEqual([]); // its file is there: still running
+    // a new lane on the name doesn't hide the last one's
+    expect(scoreGaps({ ...still, ended: left(6) })).toHaveLength(1);
+    expect(scoreGaps({ ...still, ended: left(4) })).toEqual([]);
   });
   it('a lane whose file is past its merge, later than the list, is a gap; a later fetch clears it', () => {
     const over = (l: LaneFile, updated: number) =>
@@ -218,15 +225,17 @@ describe('scoreGaps', () => {
     ];
     for (const l of after) {
       expect(over(l, 6)).toEqual([
-        expect.stringMatching(/^a: over by its lane file since the merged PRs were last fetched/),
+        expect.stringMatching(/^a: over or gone since the merged PRs were last fetched/),
       ]);
       expect(over(l, 4)).toEqual([]);
     }
     expect(over(file('a', 'blocked', { reached: 'pr' }), 6)).toEqual([]);
   });
   it('a lane gone at a time nothing recorded is a gap', () => {
-    expect(scoreGaps({ ...base, prs: list(), gone: () => null })).toEqual([
-      expect.stringMatching(/^a: no lane file, and the phase log doesn't say when it went/),
+    expect(scoreGaps({ ...base, prs: list(), ended: () => null })).toEqual([
+      expect.stringMatching(
+        /^a: no lane file, .* if it was abandoned, delete its row in lane-predictions/,
+      ),
     ]);
   });
   it('an active lane past plan with no prediction, once there is history and from new files only', () => {

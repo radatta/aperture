@@ -261,7 +261,18 @@ describe('eta-lane and eta-score', () => {
       expect(text).toMatch(/so far: working 20 min; waiting 0 .* nobody working 0$/m);
       expect(text).toMatch(/the usage cache ends at/);
       expect(text).toMatch(/^no list of merged PRs, so the time so far may include/m);
-      expect(JSON.parse(run(['eta-lane', '--json']).out).prsFetchedAt).toBeNull();
+      const json = () => JSON.parse(run(['eta-lane', '--json']).out);
+      expect(json()).toMatchObject({ prsFetchedAt: null, earlier: false });
+      const fetchedAt = t0;
+      const prs = { fetchedAt, since: '2026-11-04', prs: [], limited: null };
+      writeFileSync(join(root, 'usage', 'cache', 'prs.json'), JSON.stringify(prs));
+      expect(json()).toMatchObject({ prsFetchedAt: fetchedAt, earlier: false });
+      const ended = { v: 1, lane: 'lane-a', ts: new Date(t0 + 60e3).toISOString(), from: 'pr' };
+      writeFileSync(
+        join(root, 'usage', 'phase-log.jsonl'),
+        JSON.stringify({ ...ended, to: 'merged' }) + '\n',
+      );
+      expect(json()).toMatchObject({ earlier: true });
     },
   );
 
@@ -277,6 +288,7 @@ describe('eta-lane and eta-score', () => {
     expect(run(['eta-lane', 'lane-b']).out).toBe('lane-b is merged: its PR has opened');
     laneFile('lane-b', { phase: 'parked', files: 12, basis: { ...basis, reached: 'merged' } });
     expect(run(['eta-lane', 'lane-b']).out).toBe('lane-b is parked: its PR has opened');
+    expect(JSON.parse(run(['eta-lane', 'lane-b', '--json']).out).reached).toBe('merged');
     laneFile('lane-d', { phase: 'dev', files: 12, basis, pr: 41 });
     expect(run(['eta-lane', 'lane-d']).out).toBe(
       'lane-d · dev: PR 41 has opened, so there is no PR time left to predict',

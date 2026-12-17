@@ -58,7 +58,8 @@ export type Running = {
   left: Left | null;
   clock: Clock | null; // null: the usage cache has no call of this lane's
   seenTo: number | null; // the newest call in the cache
-  prsFetchedAt: number | null; // null: no list of merged PRs, so no telling where an earlier lane on the name ended
+  prsFetchedAt: number | null; // the list of merged PRs, which says where an earlier lane on the name ended; null: none
+  earlier: boolean; // a lane on the name ended after that fetch, so the clock may hold its time
   backtest: Backtest | null;
   lanes: number; // finished lanes that reached this phase
 };
@@ -103,9 +104,9 @@ export function runningView(r: Running, now: number): string {
     out.push(
       'so far: no call of this lane in the usage cache yet (pnpm usage scan), so none taken off',
     );
-  if (clock && r.prsFetchedAt === null)
+  if (clock && (r.prsFetchedAt === null || r.earlier))
     out.push(
-      'no list of merged PRs, so the time so far may include an earlier lane on this name (pnpm usage lane-times fetches it)',
+      `${r.earlier ? 'a lane on this name ended since the merged PRs were last fetched' : 'no list of merged PRs'}, so the time so far may include an earlier lane on this name (pnpm usage lane-times fetches the list)`,
     );
   if (r.seenTo !== null && now - r.seenTo > 10 * 60e3)
     out.push(`the usage cache ends at ${at(r.seenTo, now)}: pnpm usage scan brings it up to date`);
@@ -210,7 +211,8 @@ export function backtestView(b: Backtest | null, learned: number): string {
 // What the two tables lack, from local files only: a merged PR that was predicted but never measured, and a lane past
 // plan with no prediction. Only lanes whose file this code wrote (`basis`) are asked for one. What it can't tell is a
 // gap too: no PR list, a lane file it can't read, or a lane over or gone since the list was fetched, which may have
-// merged (an abandoned one clears with the next fetch), or gone at a time nothing recorded.
+// merged (an abandoned one clears with the next fetch), or gone at a time nothing recorded. A new lane on the name
+// doesn't hide that of the last.
 export function scoreGaps(o: {
   times: TimeRow[];
   skipped: SkipRow[];
@@ -218,7 +220,7 @@ export function scoreGaps(o: {
   prs: { prs: PR[]; fetchedAt: number } | null;
   lanes: LaneFile[];
   problems: LaneProblem[];
-  gone: (lane: string, since: number) => number | null; // when its file went; null: not known
+  ended: (lane: string, since: number) => number | null; // when a lane on the name last ended; null: not known
 }): string[] {
   const have = new Set([...o.times, ...o.skipped].map((r) => r.pr));
   const unmeasured = new Map<number, string>();
@@ -237,15 +239,18 @@ export function scoreGaps(o: {
     const { pr } = cycleOf(p.lane, p.at, prs);
     if (!pr) {
       open.add(p.lane);
-      if (!o.prs || running.has(p.lane)) continue;
-      const done = over.get(p.lane);
-      const at = done ?? o.gone(p.lane, p.at);
-      if (at === null)
-        unseen.set(p.lane, "no lane file, and the phase log doesn't say when it went");
-      else if (o.prs.fetchedAt <= at)
+      if (!o.prs) continue;
+      const at = over.get(p.lane) ?? o.ended(p.lane, p.at);
+      if (at !== null) {
+        if (o.prs.fetchedAt <= at)
+          unseen.set(
+            p.lane,
+            'over or gone since the merged PRs were last fetched, so it may have merged → pnpm usage lane-times',
+          );
+      } else if (!running.has(p.lane))
         unseen.set(
           p.lane,
-          `${done === undefined ? 'gone' : 'over by its lane file'} since the merged PRs were last fetched`,
+          "no lane file, and the phase log doesn't say when it went → pnpm usage lane-times; if it was abandoned, delete its row in lane-predictions.jsonl",
         );
     } else if (!have.has(pr.number)) unmeasured.set(pr.number, p.lane);
   }
@@ -254,9 +259,7 @@ export function scoreGaps(o: {
       ? ['no list of merged PRs (cache/prs.json missing or unreadable) → pnpm usage lane-times']
       : []),
     ...o.problems.map((p) => `lanes/${p.file}: unreadable (${p.problem}), not checked`),
-    ...[...unseen].map(
-      ([lane, why]) => `${lane}: ${why}, so it may have merged → pnpm usage lane-times`,
-    ),
+    ...[...unseen].map(([lane, why]) => `${lane}: ${why}`),
     ...[...unmeasured].map(
       ([n, lane]) => `${lane}: PR ${n} merged with no measured time → pnpm usage lane-times`,
     ),

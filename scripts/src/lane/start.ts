@@ -416,7 +416,7 @@ export async function start(d: Deps, a: StartArgs): Promise<number> {
   // A live session now: nothing below rolls back.
   warmCaches(d, wt);
   try {
-    d.lanes.clear(b); // a lingering file of a past same-name lane would hand its PR number on (writeLane keeps pr)
+    d.lanes.clear(b); // a lingering file of a past same-name lane would hand its file count and step plan on
     d.lanes.write(b, 'plan', kickoff !== null ? 'kickoff sent' : 'started', b, rec.baseSha);
   } catch (err) {
     d.log(`warning: board lane not written: ${(err as Error).message}`);
