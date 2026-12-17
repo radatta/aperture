@@ -9,7 +9,7 @@ import { Text } from '../../components/Text';
 import { CheckIcon } from '../../components/icons';
 import { useRowAction } from '../../lib/useRowAction';
 import { usePlaces } from '../../data/hooks/usePlaces';
-import { useCheckOffErrand, useCreateTask, useTransitionTask } from '../../data/hooks/useTasks';
+import { useCheckOffErrand, useCreateTask } from '../../data/hooks/useTasks';
 import { useStopFocus } from '../pomodoro/useStopFocus';
 import { CategoryTag } from './CategoryTag';
 import { GroupHeader } from './GroupHeader';
@@ -17,6 +17,7 @@ import { TaskCard } from './TaskCard';
 import { TaskTitleButton } from './TaskTitleButton';
 import { COLLAPSE_AT, errandsByPlace } from './query';
 import { useOpenTask } from './task-modal-context';
+import { useFinishParent } from './useFinishParent';
 import { useCollapsedGroups } from './useTaskQuery';
 
 // How long "Add again" stays offered after a check-off: done is terminal, so a mis-tap is undone by a copy.
@@ -57,7 +58,7 @@ export function PlacesLens({
   const checkOff = useCheckOffErrand();
   const stopFocus = useStopFocus();
   const again = useCreateTask();
-  const transition = useTransitionTask();
+  const finishParent = useFinishParent();
   const collapsed = useCollapsedGroups();
   const listRef = useRef<HTMLDivElement>(null);
   const action = useRowAction(listRef);
@@ -128,7 +129,7 @@ export function PlacesLens({
     void action.run(
       task.id,
       async () => {
-        await transition.mutateAsync({ id: task.id, to: 'done' });
+        await finishParent.mutateAsync({ id: task.id, parts: partsOf(tasks, task.id) });
         setReceipt((r) => (r?.task.parentId === task.id ? null : r));
       },
       true,

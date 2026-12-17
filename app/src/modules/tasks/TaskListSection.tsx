@@ -9,7 +9,6 @@ import { PlusIcon } from '../../components/icons';
 import { useRowAction } from '../../lib/useRowAction';
 import { partsOf, partsSummary } from '@aperture/shared';
 import { useAddToDay } from '../../data/hooks/useAddToDay';
-import { useTransitionTask } from '../../data/hooks/useTasks';
 import {
   applyQuery,
   COLLAPSE_AT,
@@ -19,6 +18,7 @@ import {
   resetToLens,
 } from './query';
 import type { Place, QueryCtx, TaskGroup, TaskQuery } from './query';
+import { useFinishParent } from './useFinishParent';
 import { useCollapsedGroups } from './useTaskQuery';
 import { GroupHeader } from './GroupHeader';
 import { TaskCard } from './TaskCard';
@@ -83,7 +83,7 @@ export function TaskListSection({
   onRetry?: () => void; // the failed read's refetch
 }) {
   const { addToDay, unplan } = useAddToDay();
-  const transition = useTransitionTask();
+  const finishParent = useFinishParent();
   const collapsed = useCollapsedGroups();
   const listRef = useRef<HTMLDivElement>(null);
   const action = useRowAction(listRef);
@@ -168,7 +168,7 @@ export function TaskListSection({
           disabled={busy}
           onClick={() =>
             // explain: a part reopened elsewhere is refused by name (parts.ts partOpenError)
-            action.run(task.id, () => transition.mutateAsync({ id: task.id, to: 'done' }), true)
+            action.run(task.id, () => finishParent.mutateAsync({ id: task.id, parts }), true)
           }
         >
           Mark done
