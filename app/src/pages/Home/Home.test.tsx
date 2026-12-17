@@ -86,6 +86,40 @@ describe('the day’s intent', () => {
     expect(screen.getByRole('alert').textContent).toContain('Not saved. Check');
   });
 
+  it('a line that failed goes once back online, but not over one set elsewhere meanwhile', async () => {
+    const api = createStubClient({ seed: false, storageKey: `intent-${Math.random()}` });
+    const day = todayKey(4);
+    await api.setDayIntent(day, 'old line');
+    const save = api.setDayIntent.bind(api);
+    const user = userEvent.setup();
+    renderApp({ api });
+    await user.click(screen.getByRole('button', { name: 'Morning' }));
+    const line = await openLine();
+    const failed = async (text: string) => {
+      api.setDayIntent = () => Promise.reject(new TypeError('Load failed'));
+      await user.clear(line);
+      await user.type(line, `${text}{Enter}`);
+      await screen.findByText(/Not saved/);
+    };
+    const online = () => act(() => void window.dispatchEvent(new Event('online')));
+
+    await failed('mine');
+    const sent = vi.fn(save);
+    api.setDayIntent = sent;
+    online();
+    await waitFor(() => expect(screen.queryByText(/Not saved/)).toBeNull());
+    expect(sent.mock.calls).toEqual([[day, 'mine']]);
+
+    await failed('mine again');
+    await save(day, 'theirs'); // another device
+    api.setDayIntent = sent;
+    online();
+    await screen.findByText(/changed somewhere else/);
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect((await api.getDay(day)).intent).toBe('theirs');
+    expect(line.value).toBe('mine again');
+  });
+
   it('a failed save says so and keeps the line; Try again saves it', async () => {
     const api = createStubClient({ seed: false, storageKey: `intent-${Math.random()}` });
     const real = api.setDayIntent.bind(api);

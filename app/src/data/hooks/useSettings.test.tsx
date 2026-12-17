@@ -70,6 +70,29 @@ describe('useUpdateSettings', () => {
   });
 
   // Disconnect puts the settings row back whole too, and takes the account's calendars out of it.
+  it('Disconnect whose fresh read fails still takes the account out of the row the next tick works from', async () => {
+    const api = stub();
+    const read = api.getSettings.bind(api);
+    const gone = (await read()).calendarShapeRefs[0]!.accountSub;
+    const { result } = hook(api, () => ({
+      stored: useSettings().data,
+      tick: useUpdateSettings(),
+      disconnect: useDisconnectGoogleAccount(),
+    }));
+    await waitFor(() => expect(result.current.stored).toBeTruthy());
+    api.getSettings = () => Promise.reject(new Error('503'));
+    await act(() => result.current.disconnect.mutateAsync(gone));
+    const other = { accountSub: 'other', calendarId: 'c', summary: 'Other' };
+    await act(() =>
+      result.current.tick.mutateAsync((now) => ({
+        calendarShapeRefs: [...now.calendarShapeRefs, other as (typeof now.calendarShapeRefs)[0]],
+      })),
+    );
+    const left = (await read()).calendarShapeRefs.map((r) => r.accountSub);
+    expect(left).not.toContain(gone);
+    expect(left).toContain('other');
+  });
+
   it('Disconnect waits its turn, and a calendar ticked meanwhile doesn’t bring the removed account’s calendars back', async () => {
     const api = stub();
     const save = api.updateSettings.bind(api);

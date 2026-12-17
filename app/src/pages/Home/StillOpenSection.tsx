@@ -65,12 +65,17 @@ export function StillOpenSection({ today, dayStartHour }: { today: string; daySt
   const open = stillOpen(rows, new Set((tomorrowQ.data ?? []).map((p) => p.taskId)), left);
   // Until tomorrow's plan loads we can't tell what's already headed there — show nothing yet.
   if (!tomorrowQ.data) return null;
+  // A row that went anyway (another device moved it): said under the list rather than not at all. Not one left since.
+  const goneUnsaid =
+    action.failed &&
+    [...action.failedIds].some((id) => !left.has(id) && !open.some((r) => r.task.id === id));
   if (open.length === 0)
     return answered ? (
       <div ref={headingRef} tabIndex={-1} className="border-t border-line pt-3 outline-none">
         <Text size="sm" tone="muted">
           Everything open has a when.
         </Text>
+        {goneUnsaid && <NotSaved />}
       </div>
     ) : null;
 
@@ -128,7 +133,7 @@ export function StillOpenSection({ today, dayStartHour }: { today: string; daySt
           row={r}
           dayStartHour={dayStartHour}
           busy={action.isBusy(r.task.id)}
-          failed={action.failedId === r.task.id}
+          failed={action.failedIds.has(r.task.id)}
           // Tomorrow keeps today's row as history; a started task stays started. A timed task's
           // Tomorrow is its time, a day on — Leave only, if that's past its parent's deadline.
           onTomorrow={
@@ -141,8 +146,7 @@ export function StillOpenSection({ today, dayStartHour }: { today: string; daySt
           onLeave={() => leave(r.task.id)}
         />
       ))}
-      {/* Its row went anyway (another device moved it): said here rather than not at all. */}
-      {action.failed && !open.some((r) => r.task.id === action.failedId) && <NotSaved />}
+      {goneUnsaid && <NotSaved />}
     </div>
   );
 }

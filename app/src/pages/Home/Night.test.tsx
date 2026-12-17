@@ -50,6 +50,7 @@ async function night() {
   return { api, user, essay, lab };
 }
 
+const NOT_SAVED = "Couldn't save that — try again.";
 const row = (title: string) => within(screen.getByRole('group', { name: title }));
 
 describe('night: still open — when?', () => {
@@ -187,6 +188,33 @@ describe('night: still open — when?', () => {
     await screen.findByText("Couldn't save that — try again.");
     row('lab report').getByText("Couldn't save that — try again."); // on its own row, however long the list
     expect((await api.getTask(lab.id))?.status).toBe('in_progress');
+  });
+
+  it('two rows that fail together each say so', async () => {
+    const { api, user } = await night();
+    api.listRunningSessions = () => Promise.reject(new Error('503'));
+    await user.click(row('essay draft').getByRole('button', { name: 'Backlog' }));
+    await user.click(row('lab report').getByRole('button', { name: 'Backlog' }));
+    for (const title of ['essay draft', 'lab report'])
+      await row(title).findByText(NOT_SAVED, undefined, { timeout: 5_000 });
+    await user.click(row('essay draft').getByRole('button', { name: 'Leave' }));
+    expect(screen.getAllByText(NOT_SAVED)).toHaveLength(1); // answered: nothing left to try again
+  });
+
+  it('a row that went before its failure landed is said under the list, the last one too', async () => {
+    const { api, user, essay } = await night();
+    await user.click(row('lab report').getByRole('button', { name: 'Leave' }));
+    const unplan = api.removePlan.bind(api);
+    const plan = (await api.listPlansForDay(today())).find((p) => p.taskId === essay.id)!;
+    let fail!: (err: Error) => void;
+    api.removePlan = () => new Promise((_resolve, reject) => (fail = reject));
+    await user.click(row('essay draft').getByRole('button', { name: 'Backlog' }));
+    await waitFor(() => expect(fail).toBeTruthy());
+    await unplan(plan.id); // another device
+    await api.transitionTask(essay.id, 'backlog');
+    fail(new Error('offline'));
+    await screen.findByText('Everything open has a when.');
+    expect(screen.getByRole('alert').textContent).toBe(NOT_SAVED);
   });
 
   it('Leave hides it for the session without writing anything', async () => {

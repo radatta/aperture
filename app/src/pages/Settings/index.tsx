@@ -253,7 +253,7 @@ function CategoryRow({
     reread: async () => {
       const fresh = await api.listCategories();
       void qc.invalidateQueries({ queryKey: qk.categories() });
-      return fresh.find((c) => c.id === cat.id)?.label ?? '';
+      return fresh.find((c) => c.id === cat.id)?.label ?? null;
     },
   });
   const others = cats.filter((c) => c.id !== cat.id);
@@ -486,7 +486,10 @@ function CategoryRow({
               if (del.isPending) return;
               void writes.run(
                 () => del.mutateAsync({ id: cat.id, reassignToId: reassignTo }),
-                () => setPanel(null),
+                () => {
+                  rename.giveUp();
+                  setPanel(null);
+                },
               );
             }}
           >

@@ -95,6 +95,41 @@ describe('/tasks lenses', () => {
     }
   });
 
+  it('hours that failed go once back online, but not over hours set elsewhere meanwhile', async () => {
+    const { api } = await seeded();
+    await api.setDayCapacity(today(), 3.5);
+    const save = api.setDayCapacity.bind(api);
+    const user = userEvent.setup();
+    renderApp({ api, path: '/tasks' });
+    const box = await screen.findByLabelText<HTMLInputElement>('Hours available today');
+    const failed = async (hours: string) => {
+      api.setDayCapacity = () => Promise.reject(new TypeError('Load failed'));
+      await user.clear(box);
+      await user.type(box, hours);
+      await user.tab();
+      await screen.findByText(/Not saved/);
+    };
+    const online = () => act(() => void window.dispatchEvent(new Event('online')));
+    const hours = async () => (await api.getDay(today())).capacityHours;
+
+    await failed('6');
+    const sent = vi.fn(save);
+    api.setDayCapacity = sent;
+    online();
+    await waitFor(() => expect(screen.queryByText(/Not saved/)).toBeNull());
+    expect(sent.mock.calls).toEqual([[today(), 6]]);
+    expect(await hours()).toBe(6);
+
+    await failed('7');
+    await save(today(), 2); // another device
+    api.setDayCapacity = sent;
+    online();
+    await screen.findByText(/changed somewhere else/);
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(await hours()).toBe(2);
+    expect(box.value).toBe('7');
+  });
+
   it('Week is flat and soonest-first; adding to today moves the task to the Today lens', async () => {
     const { api, math, phys } = await seeded();
     await api.createTask({ title: 'pset 2', categoryId: math.id, dueDay: addDays(today(), 1) });

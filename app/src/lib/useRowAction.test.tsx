@@ -13,4 +13,13 @@ describe('useRowAction', () => {
     await act(() => result.current.run('a', () => Promise.resolve()));
     expect(result.current).toMatchObject({ failed: false, message: null });
   });
+
+  it('each failed row is kept until it is tried again', async () => {
+    const { result } = renderHook(() => useRowAction({ current: null }));
+    const fails = () => Promise.reject(new Error('503'));
+    await act(() => Promise.all([result.current.run('a', fails), result.current.run('b', fails)]));
+    expect([...result.current.failedIds]).toEqual(['a', 'b']);
+    await act(() => result.current.run('b', () => Promise.resolve()));
+    expect([...result.current.failedIds]).toEqual(['a']);
+  });
 });

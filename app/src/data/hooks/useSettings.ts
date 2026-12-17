@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
-import type { ApiClient, Settings, SettingsPatch } from '@aperture/shared';
+import type { Settings, SettingsPatch } from '@aperture/shared';
 import { useApi } from '../api-context';
 import { inOrder } from '../inOrder';
 import { qk } from '../queryKeys';
@@ -11,21 +11,18 @@ export function useSettings() {
 }
 
 // A read of the page's own, sent before this row was answered, can answer after it with the old row: drop it.
-async function putSettings(qc: QueryClient, next: Settings): Promise<Settings> {
+// Only inside a settings turn (inOrder).
+export async function putSettings(qc: QueryClient, next: Settings): Promise<Settings> {
   await qc.cancelQueries({ queryKey: qk.settings() });
   qc.setQueryData(qk.settings(), next);
   return next;
 }
 
-// The row fresh from the server, into the cache. Only inside a settings turn (inOrder).
-export const readSettings = async (qc: QueryClient, api: ApiClient) =>
-  putSettings(qc, await api.getSettings());
-
 // useRereadDay's counterpart (useDay.ts): a field reads the row before it sends a failed save again.
 export function useRereadSettings() {
   const api = useApi();
   const qc = useQueryClient();
-  return () => inOrder(qc, 'settings', () => readSettings(qc, api));
+  return () => inOrder(qc, 'settings', async () => putSettings(qc, await api.getSettings()));
 }
 
 // Every settings save takes its turn (inOrder), write-through included. Offline it fails and says so: the default would

@@ -14,13 +14,13 @@ interface Options<T> {
   stored: string; // the stored value, as `parse` would show it
   parse: (text: string) => Parsed<T>;
   save: (value: T) => Promise<unknown>;
-  reread: () => Promise<string>; // the stored value, fresh from the server
+  reread: () => Promise<string | null>; // the stored value, fresh from the server; null: what it belongs to is gone
 }
 
 // Text typed and not sent.
 interface Draft {
   text: string;
-  scope: string | undefined;
+  scope: string | undefined; // when it was typed, whatever an unsaved text before it belonged to
   invalid: string | null; // why it doesn't parse
   late: boolean; // left on a later day than it was typed for: a person says whether it still goes
 }
@@ -68,6 +68,7 @@ export interface FieldSave {
   onBlur: () => void;
   saveNow: () => void; // Enter and Try again: a person asked, so it saves even over a newer value
   put: (text: string) => void; // a preset: typed and saved in one tap
+  giveUp: () => void; // what it belongs to was deleted: nothing left to save to
 }
 
 export function useFieldSave<T>(opts: Options<T>): FieldSave {
@@ -101,8 +102,9 @@ export function useFieldSave<T>(opts: Options<T>): FieldSave {
   };
 
   function onChange(text: string) {
-    const base = f.draft ?? { scope: (f.sent ?? f.opts).scope, invalid: null, late: false };
-    f.draft = { ...base, text };
+    // One held as late has said so: typing on is today's.
+    const open = f.draft && !f.draft.late ? f.draft : null;
+    f.draft = { ...(open ?? { scope: f.opts.scope, invalid: null, late: false }), text };
     changed();
   }
 
@@ -112,8 +114,10 @@ export function useFieldSave<T>(opts: Options<T>): FieldSave {
       .filter((s) => s.scope === scope)
       .at(-1);
     const failed = f.sent?.failed ?? null;
-    if (!ahead && as === stored) {
-      f.sent = null; // back to what is stored: nothing to write, and a save that failed is given up
+    // A save that failed may have landed with only its answer lost: typing the old value back is sent over it.
+    const unsure = f.sent?.state === 'failed' && f.sent.scope === scope;
+    if (!ahead && !unsure && as === stored) {
+      f.sent = null; // back to what is stored: nothing to write
     } else if (ahead?.as === as) {
       f.sent = Object.assign(ahead, { text, failed }); // already on its way
     } else {
@@ -160,10 +164,10 @@ export function useFieldSave<T>(opts: Options<T>): FieldSave {
 
   function onBlur() {
     if (f.draft && f.draft.scope !== f.opts.scope) {
-      f.draft = { ...f.draft, late: true };
+      f.draft = { ...f.draft, late: true, invalid: null };
       changed();
     } else if (f.draft) submit(f.draft);
-    else if (f.sent?.state === 'failed' && !moved(f.sent)) resend(f.sent);
+    else f.online(); // nothing typed since it failed: no person asked, so the fresh read comes first
   }
 
   function saveNow() {
@@ -176,7 +180,14 @@ export function useFieldSave<T>(opts: Options<T>): FieldSave {
     saveNow();
   }
 
-  // Back online: send it again by itself, but only over the value it was typed over. Read fresh first, since the
+  function giveUp() {
+    f.draft = null;
+    f.sent = null;
+    f.waiting = [];
+    changed();
+  }
+
+  // Back online, or a failed field left again: send it again by itself, but only over the value it was typed over. Read fresh first, since the
   // value on screen may be as old as the dropped connection.
   f.online = () => {
     const s = f.sent;
@@ -185,8 +196,8 @@ export function useFieldSave<T>(opts: Options<T>): FieldSave {
     f.opts.reread().then(
       (stored) => {
         if (f.sent !== s) return; // sent again, or given up, meanwhile
-        if (s.as === stored)
-          f.sent = null; // it had landed; only its answer was lost
+        if (stored === null || s.as === stored)
+          f.sent = null; // nothing left to save to, or it had landed and only its answer was lost
         else if (s.over === stored && s.scope === f.opts.scope) {
           f.opts = { ...f.opts, stored };
           return resend(s);
@@ -223,6 +234,7 @@ export function useFieldSave<T>(opts: Options<T>): FieldSave {
     onBlur,
     saveNow,
     put,
+    giveUp,
   };
 }
 

@@ -248,7 +248,7 @@ export const silentBugs: Scenario = {
       id: 'intent-fails',
       entry: 'ui',
       kind: 'edge',
-      what: 'A Day intent save that fails → an alert and the text kept; Try again saves it',
+      what: 'A Day intent save that fails → an alert and the text kept; Try again from the keyboard saves it, and the focus goes back to the line',
     },
     {
       id: 'flux-sets-fail',
@@ -772,7 +772,9 @@ export const silentBugs: Scenario = {
             await ctx.page.getByRole('link', { name: 'Tasks', exact: true }).first().click();
             await shows(box, '3.5', 'Hours');
             await box.click();
+            await box.press('End'); // before the number, "-" makes a whole one
             await box.press('-');
+            if ((await box.inputValue()) !== '') throw new Error('"-" after 3.5 is still a number');
             await ctx.page.goBack();
             await box.waitFor({ state: 'hidden', timeout: 15_000 });
             await ctx.page.getByRole('link', { name: 'Tasks', exact: true }).first().click();
@@ -799,12 +801,16 @@ export const silentBugs: Scenario = {
           } finally {
             await drop.release();
           }
-          await ctx.page.getByRole('button', { name: 'Try again', exact: true }).click();
+          const again = ctx.page.getByRole('button', { name: 'Try again', exact: true });
+          await again.press('Enter');
           await until(
             'the intent on the server',
             async () => (await ctx.api.reads.getDay(date)).intent === text,
           );
           await alert(ctx, 'Not saved').waitFor({ state: 'hidden', timeout: 15_000 });
+          const at = await ctx.page.evaluate('document.activeElement?.getAttribute("aria-label")');
+          if (at !== 'Day intent')
+            throw new Error(`the focus went to ${String(at)}, not the field`);
         } finally {
           await ctx.api.writes.setDayCapacity(date, prior.capacityHours);
           await ctx.api.writes.setDayIntent(date, prior.intent ?? '');
@@ -897,7 +903,9 @@ export const silentBugs: Scenario = {
           const drop = await ctx.intercept('listRunningSessions', { abort: true });
           try {
             await backlogButton(ctx, t).click();
-            await ctx.ui.expectText("Couldn't save that — try again.", 15_000);
+            await nightRow(ctx, t)
+              .getByText("Couldn't save that — try again.")
+              .waitFor({ timeout: 15_000 });
             await ctx.shot('backlog-check-failed');
           } finally {
             await drop.release();

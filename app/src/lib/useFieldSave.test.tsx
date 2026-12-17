@@ -13,7 +13,7 @@ function field(initial: { stored: string; scope?: string }) {
     fail: () => Promise<void>;
   }[] = [];
   let server = initial.stored; // what a fresh read answers
-  const reread = vi.fn(() => Promise.resolve(server));
+  const reread = vi.fn((): Promise<string | null> => Promise.resolve(server));
   const now = { ...initial };
   const open = () =>
     renderHook(
@@ -47,6 +47,7 @@ function field(initial: { stored: string; scope?: string }) {
     f: () => page.result.current,
     type: (text: string) => act(() => page.result.current.onChange(text)),
     blur: () => act(() => page.result.current.onBlur()),
+    blurAgain: () => act(async () => page.result.current.onBlur()), // over a failed save: it reads fresh first
     enter: () => act(() => page.result.current.saveNow()),
     put: (text: string) => act(() => page.result.current.put(text)),
     show: (next: { stored?: string; scope?: string }) => {
@@ -115,7 +116,7 @@ describe('useFieldSave', () => {
     await h.sent[0]!.fail();
     expect(h.f()).toMatchObject({ text: '9', canRetry: true });
     expect(h.f().error).toMatch(/^Not saved\. /);
-    h.blur();
+    await h.blurAgain();
     expect(h.f().canRetry).toBe(true); // the button stays under the finger while it is sent
     await h.sent[1]!.fail();
     h.enter();
@@ -143,7 +144,7 @@ describe('useFieldSave', () => {
     expect(h.f()).toMatchObject({ text: '70', error: null });
     h.blur();
     await h.sent[2]!.fail();
-    h.blur(); // over what the last save stored, so a plain blur may retry it
+    await h.blurAgain(); // over what the last save stored, so a plain blur may retry it
     expect(texts(h)).toEqual(['9', '7', '70', '70']);
   });
 
@@ -356,62 +357,62 @@ describe('useFieldSave', () => {
       expect(h.f()).toMatchObject({ text: '4', error: null });
     });
 
-    it('the page closed: only a tried save is kept, and typed or unparsed text goes', async () => {
-      const start = async (first: 'fails' | 'in flight' | 'none') => {
+    describe('the page closed on newer text', () => {
+      const failed = async () => {
         const h = field({ stored: '5' });
-        if (first === 'none') return h;
         h.type('9');
         h.blur();
-        if (first === 'fails') await h.sent[0]!.fail();
+        await h.sent[0]!.fail();
         return h;
       };
-      const reopen = (h: Awaited<ReturnType<typeof start>>) => {
+      const reopen = (h: ReturnType<typeof field>) => {
         h.leave();
         h.back();
         return h.f();
       };
 
-      const typing = await start('none');
-      typing.type('7'); // the browser's Back: no blur
-      expect(reopen(typing)).toMatchObject({ text: '5', error: null });
-      typing.blur();
-      await typing.online();
-      expect(typing.sent).toEqual([]);
-      typing.leave();
+      it('text never sent goes: typed with no blur (the browser’s Back), or not parsed', async () => {
+        const h = field({ stored: '5' });
+        h.type('7');
+        expect(reopen(h)).toMatchObject({ text: '5', error: null });
+        h.type('bad');
+        h.blur();
+        expect(reopen(h)).toMatchObject({ text: '5', error: null });
+        h.blur();
+        await h.online();
+        expect(h.sent).toEqual([]);
+      });
 
-      const unparsed = await start('none');
-      unparsed.type('bad');
-      unparsed.blur();
-      expect(reopen(unparsed)).toMatchObject({ text: '5', error: null });
-      unparsed.leave();
+      it.each(['7', 'bad'])('over a failed save, “%s” goes and that save stays', async (newer) => {
+        const h = await failed();
+        h.type(newer);
+        if (newer === 'bad') h.blur();
+        expect(reopen(h)).toMatchObject({ text: '9', canRetry: true });
+        h.enter();
+        expect(texts(h)).toEqual(['9', '9']);
+      });
 
-      // Over a failed save, the newer text goes and the save that was tried stays.
-      for (const newer of ['7', 'bad']) {
-        const over = await start('fails');
-        over.type(newer);
-        if (newer === 'bad') over.blur();
-        expect(reopen(over)).toMatchObject({ text: '9', canRetry: true });
-        over.enter();
-        expect(texts(over)).toEqual(['9', '9']);
-        await over.sent[1]!.ok();
-        over.leave();
-      }
+      it('typed back to the stored value and not left, the save on its way still counts', async () => {
+        const h = field({ stored: '5' });
+        h.type('9');
+        h.blur();
+        h.type('5');
+        h.leave();
+        await h.sent[0]!.fail();
+        h.back();
+        expect(h.f()).toMatchObject({ text: '9', canRetry: true });
+      });
+    });
 
-      // Typed back to the stored value, not finished: the save on its way still counts.
-      const back = await start('in flight');
-      back.type('5');
-      back.leave();
-      await back.sent[0]!.fail();
-      back.back();
-      expect(back.f()).toMatchObject({ text: '9', canRetry: true });
-
-      // Finished: the failed save was given up by a person.
-      back.type('5');
-      back.blur();
-      expect(reopen(back)).toMatchObject({ text: '5', error: null });
-      await back.online();
-      expect(back.sent).toHaveLength(1);
-      back.leave();
+    it('a row deleted elsewhere: the re-read finds none, and its save is given up', async () => {
+      const h = field({ stored: '5' });
+      h.type('9');
+      h.blur();
+      await h.sent[0]!.fail();
+      h.leave();
+      h.reread.mockResolvedValueOnce(null);
+      await h.online();
+      expect(hasKeptText()).toBe(false);
     });
 
     it('hasKeptText is true only while a closed page’s tried save isn’t stored', async () => {
@@ -461,5 +462,58 @@ describe('useFieldSave', () => {
     await h.sent[1]!.ok();
     await act(async () => answers[1]!('5')); // read before the resend landed
     expect(h.sent).toHaveLength(2);
+  });
+
+  it('typed back to the stored value over a failed save, it is sent: that save may have landed', async () => {
+    const h = field({ stored: '5' });
+    h.type('9');
+    h.blur();
+    await h.sent[0]!.fail(); // a 504: the server may hold 9
+    h.type('5');
+    h.blur();
+    expect(texts(h)).toEqual(['9', '5']);
+    await h.sent[1]!.ok();
+    expect(h.f()).toMatchObject({ text: '5', error: null });
+  });
+
+  it('leaving a failed field with nothing typed since reads fresh first, and never saves over a newer value', async () => {
+    const h = field({ stored: '5' });
+    h.type('9');
+    h.enter(); // the focus stays in the field
+    await h.sent[0]!.fail();
+    h.elsewhere('12');
+    await h.blurAgain();
+    expect(texts(h)).toEqual(['9']);
+    h.show({ stored: '12' });
+    expect(h.f()).toMatchObject({ text: '9', canRetry: true });
+    expect(h.f().error).toContain('changed somewhere else');
+  });
+
+  it('text typed today over yesterday’s failed save is today’s, and leaving the field saves it', async () => {
+    const h = field({ stored: '', scope: 'mon' });
+    h.type('monday plan');
+    h.blur();
+    await h.sent[0]!.fail();
+    h.show({ stored: '', scope: 'tue' });
+    h.type('tuesday plan');
+    h.blur();
+    expect(h.sent.map((s) => [s.text, s.scope])).toEqual([
+      ['monday plan', 'mon'],
+      ['tuesday plan', 'tue'],
+    ]);
+  });
+
+  it('held at the rollover, text typed on is today’s, and an old reason it didn’t parse goes', () => {
+    const h = field({ stored: '', scope: 'mon' });
+    h.type('bad');
+    h.enter();
+    h.show({ stored: '', scope: 'tue' });
+    h.type('5');
+    h.blur();
+    expect(h.f()).toMatchObject({ text: '5', canRetry: true });
+    expect(h.f().error).toContain('new day');
+    h.type('6');
+    h.blur();
+    expect(h.sent.map((s) => [s.text, s.scope])).toEqual([['6', 'tue']]);
   });
 });

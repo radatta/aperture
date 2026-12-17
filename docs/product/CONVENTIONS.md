@@ -248,10 +248,12 @@ facts, which save their own way; a new field, or one of those when it is next re
 field shows the stored value, follows a newer one and writes nothing: saving what it was first shown would put an old
 value back over a newer one. Typed, the text stays until it is stored. A save that fails shows "Not saved" with Try
 again (`components/SaveError`, and the section's `SectionFlag` in Settings); so does a value that doesn't parse, with
-its reason and no Try again. Back online it goes by itself, after a fresh read and only over the value it was typed
-over; a day's text is never sent to the next day by itself. Leaving the page doesn't drop a save that was tried: it is
-kept under the field's `id` (one of a kind in the app) until it is stored, still goes back online, and coming back
-shows it. Text that was never sent (left mid-typing, or it doesn't parse) goes with the page. Closing the app drops
-both, and nothing says "Not saved" while you are on another page. Mount the field only once its stored value has loaded: a blank
-stand-in reads as a change made elsewhere. A test that nothing was sent waits first (`realWait`): a mutation starts a
-tick after the blur.
+its reason and no Try again. Back online, or when you leave the failed field again, it goes by itself, after a fresh
+read and only over the value it was typed over (a change made elsewhere between that read and the save is still lost); a
+day's text is never sent to the next day by itself. Leaving the page doesn't drop a save that was tried: it is kept
+under the field's `id` (one of a kind in the app) until it is stored, still goes back online, and coming back shows it.
+Where what it belongs to can be deleted, `reread` answers null and the delete calls `giveUp`. Text that was never sent
+(left mid-typing, or it doesn't parse) goes with the page, and at the day rollover, when the page loads the new day.
+Closing the app drops both, and nothing says "Not saved" while you are on another page. Mount the field only once its
+stored value has loaded: a blank stand-in reads as a change made elsewhere. A test that nothing was sent waits first
+(`realWait`): a mutation starts a tick after the blur.
