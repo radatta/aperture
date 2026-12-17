@@ -2945,7 +2945,7 @@ export class BackendClient implements ApiClient {
     ]);
     const spawned: Task[] = [];
     const theirs: Task[] = []; // another spawner's, landed since the read above
-    let synced: Task[] = [];
+    let synced: Task[];
     try {
       for (const series of missing(tasks, plansOnDay)) {
         const id = occurrenceId(series.id, day);
