@@ -13,7 +13,8 @@
 //
 // The third: `push`, the reminder poller's (reminders.md). `user#<uid>` lists who has a device to ping
 // (written on the first subscribe, removed with the last unsubscribe — the poller runs per user without a
-// fixed user id), and `health` is the poller's heartbeat. Derived, never client-set, never exported.
+// fixed user id), `series#<uid>` is when that user's repeating tasks are next made (seriesTick.ts; written by the
+// BFF for anyone with a series, devices or none), and `health` is the poller's heartbeat. Derived, never client-set, never exported.
 //
 // The fourth: `catalog#leetcode`, the full LeetCode catalog (catalog/store.ts) — stage-wide public metadata, no
 // user's data: `meta` (the live slot and the import's state), `classes` (every class given), `stage` and
@@ -29,6 +30,8 @@ export const PUSH_PK = 'push';
 export const pushSk = {
   user: (userId: string) => `user#${userId}`,
   userPrefix: () => `user#`,
+  series: (userId: string) => `series#${userId}`,
+  seriesPrefix: () => `series#`, // sorts before `user#`, after `health`: one range reads both (pushRegistry.ts)
   health: () => `health`,
 } as const;
 export const CATALOG_PK = 'catalog#leetcode';

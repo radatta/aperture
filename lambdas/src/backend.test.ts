@@ -107,8 +107,8 @@ describe('backend recurrence', () => {
       await f();
       return doc.queries.filter((q) => q.prefix === sk.taskPrefix()).length;
     };
-    // The spawn: the pass's two reads (eventual, then consistent), then the sweep's own, which sees the occurrence.
-    expect(await taskReads(() => backend.getDay('2026-08-04'))).toBe(3);
+    // The spawn: its two reads (eventual, then consistent). The sweep judges the second, plus what was made.
+    expect(await taskReads(() => backend.getDay('2026-08-04'))).toBe(2);
     const occ = (await backend.listTasks()).filter((t) => t.seriesId === series.id);
     expect(occ.map((t) => t.status)).toEqual(['planned']);
     expect((await backend.getTask(stale.id))?.status).toBe('backlog');

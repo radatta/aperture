@@ -87,6 +87,7 @@ import {
   seriesDueOn,
   seriesHasOccurrence,
   occurrenceFields,
+  occurrenceId,
   occurrencePlanned,
   setNotesArg,
   setReflectionArg,
@@ -2588,7 +2589,8 @@ class StubClient implements ApiClient {
   }
   // An occurrence is spawned once per (series, day) — identity by seriesDay (seriesHasOccurrence), so an
   // unplanned occurrence isn't respawned (recurring.md D4). Planned with a row unless it's a same-day timed
-  // one, and a timed one makes its calendar event like any timed task (D8).
+  // one, and a timed one makes its calendar event like any timed task (D8). The id is fixed (occurrenceId) and
+  // a deleted one still holds it, so it isn't made again (the Lambda's put-if-absent).
   private materializeDueSeries(day: string): void {
     const active = this.alive(this.store.series).filter((s) => s.active);
     if (active.length === 0) return;
@@ -2597,9 +2599,12 @@ class StubClient implements ApiClient {
     for (const series of active) {
       if (!seriesDueOn(series, day)) continue;
       if (seriesHasOccurrence(series, day, tasks, plansOnDay)) continue;
+      const id = occurrenceId(series.id, day);
+      if (this.store.tasks.some((t) => t.id === id)) continue;
       const task = this.writes.insert(this.store.tasks, {
         ...this.base(),
         ...occurrenceFields(series, day),
+        id,
       });
       if (occurrencePlanned(series))
         this.writes.insert(this.store.plans, {

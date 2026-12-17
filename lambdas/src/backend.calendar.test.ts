@@ -990,16 +990,20 @@ describe('calendar auto-sync (timed tasks)', () => {
       const { g, b, repo } = await connectedWithRepo();
       await b.upsertSeries(series('First', { dueOffsetDays: 1, dueTime: '14:00' }));
       await b.upsertSeries(series('Second', { dueOffsetDays: 1, dueTime: '15:00' }));
-      const putPlan = repo.putPlan.bind(repo);
+      const putPlan = repo.putPlanIfAbsent.bind(repo);
       let n = 0;
-      vi.spyOn(repo, 'putPlan').mockImplementation(async (p) => {
+      vi.spyOn(repo, 'putPlanIfAbsent').mockImplementation(async (p) => {
         if (++n === 2) throw new Error('throttled');
         return putPlan(p);
       });
       await expect(b.getDay(today)).rejects.toThrow('throttled');
-      const occ = (await b.listTasks()).filter((t) => t.seriesId);
-      expect(occ).toHaveLength(2); // the second's task landed before its row failed
-      expect(occ.every((t) => !!t.gcalEventId || !!t.gcalSyncError)).toBe(true);
+      const made = async () => (await b.listTasks()).filter((t) => t.seriesId);
+      expect(await made()).toHaveLength(1); // the second's plan row failed, so its task was never written
+      expect((await made())[0]!.gcalEventId).toBeTruthy();
+      expect(g.events.size).toBe(1);
+      // The next load makes the second, and only the second.
+      await b.getDay(today);
+      expect(await made()).toHaveLength(2);
       expect(g.events.size).toBe(2);
     });
 

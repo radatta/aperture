@@ -34,7 +34,8 @@ function incrementRandom(rand: number[]): number[] {
   return newRandom(); // overflow (astronomically unlikely) → reseed
 }
 
-function encodeTime(time: number): string {
+// Exported for an id built from a day (recurrence.ts → occurrenceId).
+export function encodeTime(time: number): string {
   let out = '';
   let t = time;
   for (let i = 0; i < TIME_LEN; i++) {

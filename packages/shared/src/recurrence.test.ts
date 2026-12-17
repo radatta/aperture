@@ -8,6 +8,7 @@ import {
   SERIES_UNTIL_ERROR,
   occurrenceDueDay,
   occurrenceFields,
+  occurrenceId,
   occurrencePlanned,
   seriesCadence,
   seriesDueOn,
@@ -16,6 +17,7 @@ import {
 } from './recurrence';
 import type { Task, TaskPlan, TaskSeries } from './types';
 import { addDays } from './dates';
+import { createUlid, isUlid } from './ulid';
 
 const base = { userId: 'u', createdAt: 0, updatedAt: 0, deletedAt: null };
 const series = (over: Partial<TaskSeries> = {}): TaskSeries => ({
@@ -317,5 +319,22 @@ describe('nextSeriesDays', () => {
       until: null,
     };
     expect(nextSeriesDays(sparse, '2026-01-02', 1)).toEqual([]);
+  });
+});
+
+describe('occurrenceId', () => {
+  const mint = createUlid(() => Date.UTC(2026, 7, 1, 12));
+  const [a, b] = [mint(), mint()]; // the same millisecond: the closest two series ids get
+
+  it('occurrenceId is a ULID fixed by the series and the day', () => {
+    const id = occurrenceId(a, '2026-08-04');
+    expect(isUlid(id)).toBe(true);
+    expect(occurrenceId(a, '2026-08-04')).toBe(id);
+    expect(occurrenceId(a, '2026-08-05')).not.toBe(id);
+    expect(occurrenceId(b, '2026-08-04')).not.toBe(id);
+    expect(occurrenceId(a, '2026-08-05') > id).toBe(true); // a later day sorts later, like any task
+  });
+  it('occurrenceId of a series id that is no ULID is still one per day', () => {
+    expect(occurrenceId('s1', '2026-08-04')).toBe('s1.2026-08-04');
   });
 });

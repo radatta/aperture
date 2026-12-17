@@ -211,6 +211,7 @@ export interface PushTickDeps {
   appUrl: string;
   deadline?: number; // epoch ms: start no user and no send past it
   log?: (line: string) => void;
+  users?: () => Promise<PushRegistryUser[]>; // the registry's users, when the caller reads them (pushDispatch.ts)
   busy?: BusyReader; // calendar busy for the habit nudges' hold; none reads as free
 }
 
@@ -401,7 +402,7 @@ export async function runPushTick(
     } else {
       // Rotated a place each minute: a device that keeps timing out can hold the first users' ticks to
       // the deadline, and the rest must not wait behind them every minute.
-      const users = await registry.listUsers();
+      const users = await (deps.users?.() ?? registry.listUsers());
       if (users.length === 0) stageChecked = true;
       const at = users.length > 0 ? Math.floor(started / 60_000) % users.length : 0;
       for (const user of [...users.slice(at), ...users.slice(0, at)]) {
