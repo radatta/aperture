@@ -396,7 +396,7 @@ function DevicesCard() {
       ) : (
         <>
           <div aria-label="Reminder health" role="group">
-            <Lines lines={pollerLines(s.poller, now)} />
+            <Lines lines={pollerLines(s.poller, now, statusQ.askedAt ?? now)} />
           </div>
           <ThisDevice status={s} />
           <DeviceList devices={s.devices} now={now} />

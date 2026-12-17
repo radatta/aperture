@@ -13,16 +13,35 @@ describe('reminder health lines', () => {
   });
 
   it('the poller: never ran, fresh, and paused once the heartbeat is past PUSH_STALE_MS', () => {
-    expect(pollerLines(idle, NOW)).toEqual([
+    expect(pollerLines(idle, NOW, NOW)).toEqual([
       { tone: 'muted', text: 'Reminder checks haven’t run yet — nothing has been sent.' },
     ]);
-    expect(pollerLines({ ...idle, lastRunAt: NOW - 20_000 }, NOW)[0]!.text).toBe(
+    expect(pollerLines({ ...idle, lastRunAt: NOW - 20_000 }, NOW, NOW)[0]!.text).toBe(
       'Reminders on · checked just now',
     );
-    expect(pollerLines({ ...idle, lastRunAt: NOW - PUSH_STALE_MS }, NOW)[0]!.tone).toBe('muted');
-    expect(pollerLines({ ...idle, lastRunAt: at(14, 2), lastSentAt: at(9, 0) }, NOW)[0]).toEqual({
+    expect(pollerLines({ ...idle, lastRunAt: NOW - PUSH_STALE_MS }, NOW, NOW)[0]!.tone).toBe(
+      'muted',
+    );
+    expect(
+      pollerLines({ ...idle, lastRunAt: at(14, 2), lastSentAt: at(9, 0) }, NOW, NOW)[0],
+    ).toEqual({
       tone: 'danger',
       text: 'Reminders paused since 2:02pm · last sent 9am',
+    });
+  });
+
+  // Only a read can find the poller stopped: an old read that found it running says no more than that.
+  it('the poller: judged at the time it was read, so a healthy read that got old is not "paused"', () => {
+    const p = { ...idle, lastRunAt: at(10, 39), lastSentAt: at(9, 0) };
+    expect(pollerLines(p, at(10, 44), at(10, 39))[0]!.text).toMatch(
+      /^Reminders on · checked 5 min ago/,
+    );
+    expect(pollerLines(p, at(10, 49), at(10, 39))).toEqual([
+      { tone: 'muted', text: 'Reminders were on at 10:39am · not checked since · last sent 9am' },
+    ]);
+    expect(pollerLines(p, at(10, 49), at(10, 45))[0]).toEqual({
+      tone: 'danger',
+      text: 'Reminders paused since 10:39am · last sent 9am',
     });
   });
 
@@ -33,11 +52,11 @@ describe('reminder health lines', () => {
       lastError: 'push_guard_tripped',
       lastErrorAt: at(10, 0),
     };
-    expect(pollerLines(p, NOW)[1]).toEqual({
+    expect(pollerLines(p, NOW, NOW)[1]).toEqual({
       tone: 'danger',
       text: 'Last problem: push_guard_tripped (10am)',
     });
-    expect(pollerLines({ ...p, lastSentAt: at(11, 0) }, NOW)).toHaveLength(1);
+    expect(pollerLines({ ...p, lastSentAt: at(11, 0) }, NOW, NOW)).toHaveLength(1);
   });
 
   it('a device: added, last sent, and its standing error', () => {

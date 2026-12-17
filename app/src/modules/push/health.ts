@@ -19,17 +19,24 @@ export const fmtWhen = (at: number, now: number): string =>
 const standing = (err: string | null, errAt: number | null, okAt: number | null) =>
   err !== null && (okAt === null || (errAt ?? 0) >= okAt);
 
-// The poller: never ran (neutral), a heartbeat past PUSH_STALE_MS (red — nothing is going out), or fresh.
-export function pollerLines(p: PushPollerHealth, now: number): HealthLine[] {
+// The poller: never ran (neutral), a heartbeat already past PUSH_STALE_MS when it was read (red — nothing is going
+// out), or fresh. `askedAt` is when that read went out: a healthy read only gets old (the page was in the background,
+// or its reads fail), which says nothing about the poller now.
+export function pollerLines(p: PushPollerHealth, now: number, askedAt: number): HealthLine[] {
   if (p.lastRunAt === null)
     return [{ tone: 'muted', text: 'Reminder checks haven’t run yet — nothing has been sent.' }];
   const lines: HealthLine[] = [];
   const ago = Math.floor((now - p.lastRunAt) / 60_000);
   const sent = p.lastSentAt !== null ? ` · last sent ${fmtWhen(p.lastSentAt, now)}` : '';
-  if (now - p.lastRunAt > PUSH_STALE_MS)
+  if (askedAt - p.lastRunAt > PUSH_STALE_MS)
     lines.push({
       tone: 'danger',
       text: `Reminders paused since ${fmtWhen(p.lastRunAt, now)}${sent}`,
+    });
+  else if (now - p.lastRunAt > PUSH_STALE_MS)
+    lines.push({
+      tone: 'muted',
+      text: `Reminders were on at ${fmtWhen(p.lastRunAt, now)} · not checked since${sent}`,
     });
   else
     lines.push({
