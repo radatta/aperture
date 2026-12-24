@@ -3,6 +3,8 @@
 // listPlaces itself, so nothing is written and the real poller's state doesn't matter). In Tasks: checking off an
 // errand, or marking a parent done, stops a focus timer left running on it or on a dropped part. Those tasks and their
 // place are made through the API, ledgered, and end done or dropped; a timer a failed step leaves is stopped with no credit.
+// In Recurring: a weekly series with no day picked is refused before it's sent (a save that got through anyway is
+// ledgered from its response by recorder.ts, so cleanup deletes it).
 // Order 379: after task-search-mcp (377) and silent-bugs (378), before fuel (380).
 import type { DevPlace, DevTask } from '../api';
 import { noConsoleErrors, type Ctx, type Scenario } from '../scenario';
@@ -14,6 +16,7 @@ const NO_PLACES = 'Couldn’t load places.';
 const LIMIT_MS = 5 * 60_000; // the app's PUSH_STALE_MS
 const FOCUS_TEST = 'app/src/pages/Settings/retryFocus.test.tsx';
 const STOP_FAILED = 'Couldn’t stop its timer — try again.';
+const NO_DAY = 'Pick at least one day';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(what: string, ok: () => Promise<boolean>, timeoutMs = 15_000) {
@@ -207,6 +210,12 @@ export const smallFixes: Scenario = {
       entry: 'ui',
       kind: 'edge',
       what: 'A link to one store scrolls to its list when the places load before the tasks',
+    },
+    {
+      id: 'weekly-no-day',
+      entry: 'ui',
+      kind: 'edge',
+      what: 'A weekly repeating task with every day unpicked: Add series says “Pick at least one day”, saves nothing and keeps the draft',
     },
   ],
   steps: [
@@ -501,6 +510,40 @@ export const smallFixes: Scenario = {
           }),
         );
         for (const t of [part, parent]) await ctx.api.writes.finishTask(t.id, 'cancelled');
+      },
+    },
+    {
+      id: 'weekly-no-day',
+      entry: 'ui',
+      proves: ['weekly-no-day'],
+      title: 'Recurring → New recurring task, Weekly with every day unpicked → Add series',
+      async run(ctx) {
+        const title = name(ctx, 'weekly no day');
+        await ctx.ui.goto('/tasks?lens=recurring');
+        await ctx.page.getByRole('button', { name: 'New recurring task' }).click();
+        await ctx.page.getByLabel('Title').fill(title);
+        await ctx.page.getByLabel('Repeats').selectOption({ label: 'Weekly (pick days)' });
+        await ctx.page.getByLabel('Estimate (min)').fill('20');
+        // Whatever days the form starts on (Mon, Wed, Fri today), each one is unpicked.
+        for (const d of ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']) {
+          const day = ctx.page.getByRole('button', { name: d, exact: true, pressed: true });
+          if (await day.count()) await day.click();
+        }
+        await ctx.page.getByRole('button', { name: 'Add series' }).click();
+        await ctx.ui.expectText(NO_DAY, 15_000);
+        await ctx.shot('weekly-no-day');
+        const kept = {
+          title: await ctx.page.getByLabel('Title').inputValue(),
+          estimate: await ctx.page.getByLabel('Estimate (min)').inputValue(),
+        };
+        if (kept.title !== title || kept.estimate !== '20')
+          throw new Error(`the draft reads ${JSON.stringify(kept)}`);
+        // A second press, a moment later, still sends nothing.
+        await ctx.page.getByRole('button', { name: 'Add series' }).click();
+        await wait(1500);
+        if ((await ctx.api.reads.listSeries()).some((x) => x.title === title))
+          throw new Error('the series was saved with no day');
+        await ctx.page.getByRole('button', { name: 'Cancel' }).click();
       },
     },
     noConsoleErrors,
