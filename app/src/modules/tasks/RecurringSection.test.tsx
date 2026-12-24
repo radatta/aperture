@@ -135,9 +135,15 @@ describe('RecurringSection — cadences', () => {
     await user.type(screen.getByLabelText('Estimate (min)'), '45');
     for (const day of ['Mon', 'Wed', 'Fri'])
       await user.click(screen.getByRole('button', { name: day, pressed: true }));
+    // Nothing is said before Add series is pressed.
+    expect(screen.queryByRole('alert')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Add series' }));
 
-    expect((await screen.findByRole('alert')).textContent).toBe('Pick at least one day');
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toBe('Pick at least one day');
+    // A second press puts up a new line, so a screen reader says it again.
+    await user.click(screen.getByRole('button', { name: 'Add series' }));
+    expect(screen.getByRole('alert')).not.toBe(said);
     expect(upsert).not.toHaveBeenCalled();
     expect(await api.listSeries()).toHaveLength(0);
     expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Lab report');
@@ -168,6 +174,32 @@ describe('RecurringSection — cadences', () => {
     await user.click(screen.getByRole('button', { name: 'Add series' }));
     await waitFor(async () => expect(await api.listSeries()).toHaveLength(1));
     expect((await api.listSeries())[0]).toMatchObject({ rule: { kind: 'daily' } });
+
+    // The saved form reopens on Weekly with no day picked, and says nothing until Add series.
+    await user.click(await screen.findByRole('button', { name: 'New recurring task' }));
+    await user.selectOptions(screen.getByLabelText('Repeats'), 'weekly');
+    expect(
+      screen.queryByRole('button', { pressed: true, name: /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat)$/ }),
+    ).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('Cancel after a refusal: reopened, the form says nothing until Add series', async () => {
+    const { api, user } = await openForm();
+    await user.type(screen.getByLabelText('Title'), 'Inbox');
+    await user.selectOptions(screen.getByLabelText('Repeats'), 'weekly');
+    for (const day of ['Mon', 'Wed', 'Fri'])
+      await user.click(screen.getByRole('button', { name: day, pressed: true }));
+    await user.click(screen.getByRole('button', { name: 'Add series' }));
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'New recurring task' }));
+    expect((screen.getByLabelText('Repeats') as HTMLSelectElement).value).toBe('weekly');
+    expect(screen.queryByRole('alert')).toBeNull();
+    await user.type(screen.getByLabelText('Title'), 'Inbox');
+    await user.click(screen.getByRole('button', { name: 'Add series' }));
+    await screen.findByRole('alert');
+    expect(await api.listSeries()).toHaveLength(0);
   });
 
   it('same day before the day start is refused inline, the draft kept', async () => {

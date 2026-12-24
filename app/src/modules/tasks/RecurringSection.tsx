@@ -114,8 +114,9 @@ function SeriesForm() {
   const [until, setUntil] = useState('');
   const [error, setError] = useState<string | null>(null);
   // A weekly rule with no day never makes a task, so Save is refused until one is picked. The line shows from
-  // that press while the rule still has no day, and goes once a day or another kind is picked.
-  const [triedNoDays, setTriedNoDays] = useState(false);
+  // that press while the rule still has no day, and goes once a day or another kind is picked. The count keys it,
+  // so a second refused press re-announces it.
+  const [refusals, setRefusals] = useState(0);
   const noDays = kind === 'weekly' && days.length === 0;
 
   const today = todayKey(settings?.dayStartHour ?? 4);
@@ -146,7 +147,7 @@ function SeriesForm() {
     // `title` only clears after the await, so an unguarded second Enter would create two series.
     if (!title.trim() || upsert.isPending) return;
     setError(null);
-    if (noDays) return setTriedNoDays(true);
+    if (noDays) return setRefusals((n) => n + 1);
     try {
       await upsert.mutateAsync({
         title: title.trim(),
@@ -166,7 +167,7 @@ function SeriesForm() {
     }
     setTitle('');
     setEstimate('');
-    setTriedNoDays(false);
+    setRefusals(0);
     onClose();
   }
 
@@ -176,7 +177,7 @@ function SeriesForm() {
     setTitle('');
     setEstimate('');
     setError(null);
-    setTriedNoDays(false);
+    setRefusals(0);
     onClose();
   }
 
@@ -324,8 +325,8 @@ function SeriesForm() {
                 );
               })}
             </div>
-            {triedNoDays && noDays && (
-              <div role="alert">
+            {refusals > 0 && noDays && (
+              <div key={refusals} role="alert">
                 <Text size="xs" tone="danger">
                   Pick at least one day
                 </Text>

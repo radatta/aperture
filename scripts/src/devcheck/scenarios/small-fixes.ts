@@ -3,11 +3,12 @@
 // listPlaces itself, so nothing is written and the real poller's state doesn't matter). In Tasks: checking off an
 // errand, or marking a parent done, stops a focus timer left running on it or on a dropped part. Those tasks and their
 // place are made through the API, ledgered, and end done or dropped; a timer a failed step leaves is stopped with no credit.
-// In Recurring: a weekly series with no day picked is refused before it's sent (a save that got through anyway is
-// ledgered from its response by recorder.ts, so cleanup deletes it).
+// In Recurring: a weekly series with no day picked is refused before it's sent; with a day picked it saves. The day
+// is never today's, so no occurrence is made; the series is ledgered from its response by recorder.ts, and deleted
+// by that id (a save that got through anyway, too).
 // Order 379: after task-search-mcp (377) and silent-bugs (378), before fuel (380).
 import type { DevPlace, DevTask } from '../api';
-import { noConsoleErrors, type Ctx, type Scenario } from '../scenario';
+import { laDay, noConsoleErrors, type Ctx, type Scenario } from '../scenario';
 import { expectStopped, statusOf, timersOn, withTimer } from './silent-bugs';
 
 const FAILED = 'Couldn’t load reminder status.';
@@ -17,6 +18,10 @@ const LIMIT_MS = 5 * 60_000; // the app's PUSH_STALE_MS
 const FOCUS_TEST = 'app/src/pages/Settings/retryFocus.test.tsx';
 const STOP_FAILED = 'Couldn’t stop its timer — try again.';
 const NO_DAY = 'Pick at least one day';
+const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+// The test user's day (its day starts at 4am), as a weekday index.
+const appWeekday = () =>
+  new Date(`${laDay(new Date(Date.now() - 4 * 3_600_000))}T12:00:00Z`).getUTCDay();
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(what: string, ok: () => Promise<boolean>, timeoutMs = 15_000) {
@@ -215,7 +220,7 @@ export const smallFixes: Scenario = {
       id: 'weekly-no-day',
       entry: 'ui',
       kind: 'edge',
-      what: 'A weekly repeating task with every day unpicked: Add series says “Pick at least one day”, saves nothing and keeps the draft',
+      what: 'A weekly repeating task with every day unpicked: Add series says “Pick at least one day”, saves nothing and keeps the draft; a day picked clears the line and saves',
     },
   ],
   steps: [
@@ -525,7 +530,7 @@ export const smallFixes: Scenario = {
         await ctx.page.getByLabel('Repeats').selectOption({ label: 'Weekly (pick days)' });
         await ctx.page.getByLabel('Estimate (min)').fill('20');
         // Whatever days the form starts on (Mon, Wed, Fri today), each one is unpicked.
-        for (const d of ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']) {
+        for (const d of DOW) {
           const day = ctx.page.getByRole('button', { name: d, exact: true });
           if ((await day.getAttribute('aria-pressed')) === 'true') await day.click();
         }
@@ -543,7 +548,24 @@ export const smallFixes: Scenario = {
         await wait(1500);
         if ((await ctx.api.reads.listSeries()).some((x) => x.title === title))
           throw new Error('the series was saved with no day');
-        await ctx.page.getByRole('button', { name: 'Cancel' }).click();
+        // Three days from today's, so it has no occurrence today.
+        const day = (appWeekday() + 3) % 7;
+        await ctx.page.getByRole('button', { name: DOW[day], exact: true }).click();
+        await ctx.page.getByText(NO_DAY).waitFor({ state: 'hidden', timeout: 5_000 });
+        await ctx.page.getByRole('button', { name: 'Add series' }).click();
+        await ctx.page.getByText(title, { exact: true }).waitFor({ timeout: 15_000 });
+        const saved = (await ctx.api.reads.listSeries()).filter((x) => x.title === title);
+        try {
+          const rule = saved[0]?.rule;
+          if (
+            saved.length !== 1 ||
+            rule?.kind !== 'weekly' ||
+            rule.daysOfWeek.join() !== String(day)
+          )
+            throw new Error(`saved as ${JSON.stringify(saved.map((x) => x.rule))}`);
+        } finally {
+          for (const s of saved) await ctx.api.writes.deleteSeries(s.id);
+        }
       },
     },
     noConsoleErrors,
