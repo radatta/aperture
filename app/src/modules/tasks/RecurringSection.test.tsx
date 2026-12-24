@@ -127,6 +127,49 @@ describe('RecurringSection — cadences', () => {
     expect((await api.listSeries())[0]).toMatchObject({ dueOffsetDays: null, dueTime: null });
   });
 
+  it('weekly with no day picked is refused inline, nothing saved, the draft kept; a day picked saves it', async () => {
+    const { api, user } = await openForm();
+    const upsert = vi.spyOn(api, 'upsertSeries');
+    await user.type(screen.getByLabelText('Title'), 'Lab report');
+    await user.selectOptions(screen.getByLabelText('Repeats'), 'weekly');
+    await user.type(screen.getByLabelText('Estimate (min)'), '45');
+    for (const day of ['Mon', 'Wed', 'Fri'])
+      await user.click(screen.getByRole('button', { name: day, pressed: true }));
+    await user.click(screen.getByRole('button', { name: 'Add series' }));
+
+    expect((await screen.findByRole('alert')).textContent).toBe('Pick at least one day');
+    expect(upsert).not.toHaveBeenCalled();
+    expect(await api.listSeries()).toHaveLength(0);
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Lab report');
+    expect((screen.getByLabelText('Estimate (min)') as HTMLInputElement).value).toBe('45');
+    expect((screen.getByLabelText('Repeats') as HTMLSelectElement).value).toBe('weekly');
+
+    // Picking a day clears the line, and the next press saves.
+    await user.click(screen.getByRole('button', { name: 'Thu', pressed: false }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Add series' }));
+    await waitFor(async () => expect(await api.listSeries()).toHaveLength(1));
+    expect((await api.listSeries())[0]).toMatchObject({
+      title: 'Lab report',
+      rule: { kind: 'weekly', daysOfWeek: [4] },
+    });
+  });
+
+  it('weekly with no day picked is fine once Repeats moves to another kind', async () => {
+    const { api, user } = await openForm();
+    await user.type(screen.getByLabelText('Title'), 'Inbox');
+    await user.selectOptions(screen.getByLabelText('Repeats'), 'weekly');
+    for (const day of ['Mon', 'Wed', 'Fri'])
+      await user.click(screen.getByRole('button', { name: day, pressed: true }));
+    await user.click(screen.getByRole('button', { name: 'Add series' }));
+    await screen.findByRole('alert');
+    await user.selectOptions(screen.getByLabelText('Repeats'), 'daily');
+    expect(screen.queryByRole('alert')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Add series' }));
+    await waitFor(async () => expect(await api.listSeries()).toHaveLength(1));
+    expect((await api.listSeries())[0]).toMatchObject({ rule: { kind: 'daily' } });
+  });
+
   it('same day before the day start is refused inline, the draft kept', async () => {
     const { api, user } = await openForm();
     await user.type(screen.getByLabelText('Title'), 'Quiz');

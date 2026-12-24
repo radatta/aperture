@@ -113,6 +113,10 @@ function SeriesForm() {
   const [dueTime, setDueTime] = useState('');
   const [until, setUntil] = useState('');
   const [error, setError] = useState<string | null>(null);
+  // A weekly rule with no day never makes a task, so Save is refused until one is picked. The line shows from
+  // that press while the rule still has no day, and goes once a day or another kind is picked.
+  const [triedNoDays, setTriedNoDays] = useState(false);
+  const noDays = kind === 'weekly' && days.length === 0;
 
   const today = todayKey(settings?.dayStartHour ?? 4);
   const monthDayValue = monthDay || String(dayOfMonth(today));
@@ -142,6 +146,7 @@ function SeriesForm() {
     // `title` only clears after the await, so an unguarded second Enter would create two series.
     if (!title.trim() || upsert.isPending) return;
     setError(null);
+    if (noDays) return setTriedNoDays(true);
     try {
       await upsert.mutateAsync({
         title: title.trim(),
@@ -161,6 +166,7 @@ function SeriesForm() {
     }
     setTitle('');
     setEstimate('');
+    setTriedNoDays(false);
     onClose();
   }
 
@@ -170,6 +176,7 @@ function SeriesForm() {
     setTitle('');
     setEstimate('');
     setError(null);
+    setTriedNoDays(false);
     onClose();
   }
 
@@ -293,26 +300,37 @@ function SeriesForm() {
           </Text>
         )}
         {kind === 'weekly' && (
-          <div className="flex flex-wrap gap-1.5">
-            {DOW.map((d, i) => {
-              const on = days.includes(i);
-              return (
-                <button
-                  key={d}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => setDays((cur) => (on ? cur.filter((x) => x !== i) : [...cur, i]))}
-                  className={
-                    'rounded-lg border px-2.5 py-1 text-xs transition ' +
-                    (on
-                      ? 'border-teal bg-teal-soft text-ink'
-                      : 'border-line text-ink-muted hover:text-ink')
-                  }
-                >
-                  {d}
-                </button>
-              );
-            })}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex flex-wrap gap-1.5">
+              {DOW.map((d, i) => {
+                const on = days.includes(i);
+                return (
+                  <button
+                    key={d}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() =>
+                      setDays((cur) => (on ? cur.filter((x) => x !== i) : [...cur, i]))
+                    }
+                    className={
+                      'rounded-lg border px-2.5 py-1 text-xs transition ' +
+                      (on
+                        ? 'border-teal bg-teal-soft text-ink'
+                        : 'border-line text-ink-muted hover:text-ink')
+                    }
+                  >
+                    {d}
+                  </button>
+                );
+              })}
+            </div>
+            {triedNoDays && noDays && (
+              <div role="alert">
+                <Text size="xs" tone="danger">
+                  Pick at least one day
+                </Text>
+              </div>
+            )}
           </div>
         )}
         {error && (

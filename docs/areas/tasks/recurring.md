@@ -44,7 +44,8 @@ offset, `until`, time or monthly day throws before any write) and `nextSeriesDay
 bounded scan over `seriesDueOn`, for the form's preview and a monthly row, D9).
 
 The rule kinds: `daily`, `weekdays` (Mon–Fri), `weekly` (`daysOfWeek`), `everyN` (every `interval` days from
-the anchor) and `monthly` (`day` 1–31, D9).
+the anchor) and `monthly` (`day` 1–31, D9). A weekly rule with no day never makes a task: the form refuses Save
+with "Pick at least one day", the draft kept, and MCP refuses it too.
 
 ## 3. Decision log
 
