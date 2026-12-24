@@ -560,7 +560,7 @@ export const smallFixes: Scenario = {
           if (
             saved.length !== 1 ||
             rule?.kind !== 'weekly' ||
-            rule.daysOfWeek.join() !== String(day)
+            (rule.daysOfWeek ?? []).join() !== String(day)
           )
             throw new Error(`saved as ${JSON.stringify(saved.map((x) => x.rule))}`);
         } finally {
