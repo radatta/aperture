@@ -168,9 +168,9 @@ export function becomeParent(task: Task, now: number): Task {
 }
 
 // Can `parent` take a part? One level; not finished; not a roll rep or a recurring occurrence (each is one
-// rep of a repeating thing — the roll would re-plan the parent, the series respawn it); and a task already
-// worked on can't turn into a container (its logged time has nowhere to go) — split it instead, which
-// keeps that work as Part 1.
+// rep of a repeating thing — the roll would re-plan the parent, the sweep would cancel it for the series' next
+// copy); and a task already worked on can't turn into a container (its logged time has nowhere to go) — split it
+// instead, which keeps that work as Part 1.
 export function assertParentEligible(parent: Task, tasks: Task[]): void {
   if (parent.parentId) throw new Error('A part can’t have parts of its own — one level only');
   if (finished(parent)) throw new Error(`Can’t add a part to a ${parent.status} task`);

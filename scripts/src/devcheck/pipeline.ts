@@ -782,7 +782,11 @@ export async function runPipeline(d: PipelineDeps): Promise<RunResult> {
       case 'financeRule':
         return (await client.reads.listFinanceRules()).some((x) => x.id === id);
       case 'series':
-        return (await client.reads.listSeries()).some((x) => x.id === id);
+        // Or an occurrence of it: one left behind has no record of its own.
+        return (
+          (await client.reads.listSeries()).some((x) => x.id === id) ||
+          (await client.reads.listTasks()).some((t) => t.seriesId === id)
+        );
       case 'pushsub':
         return (await client.reads.getPushStatus()).devices.some((d) => d.id === id);
       case 'reminderToggles': {

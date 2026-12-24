@@ -260,6 +260,13 @@ export function tasksWrites(c: Core, reads: Reads) {
       ledger.append({ run, op: 'created', id: s.id, via: SERIES_VIA, title: input.title });
       return s;
     },
+    // upsertSeries is replace-all: the caller passes every field it means to keep.
+    async editSeries(id: string, input: CreateSeriesInput, anchorDate: string): Promise<DevSeries> {
+      assertLedger(id, 'series');
+      return call<DevSeries>('upsertSeries', [
+        { categoryId: null, defaultEstimateMin: null, ...input, anchorDate, id },
+      ]);
+    },
     // An upsertSeries the BFF must refuse (a bad due time, recurring.md D8), ledgered like a create: a 4xx
     // resolves the intent as `refused`; one a regression let through is recorded by its id and cleaned.
     async createSeriesExpectingRefusal(
@@ -276,14 +283,40 @@ export function tasksWrites(c: Core, reads: Reads) {
         ledger.append({ run, op: 'refused', via: SERIES_VIA, title: input.title });
       return got;
     },
-    // A recorded series goes with every occurrence it spawned: those tasks were made server-side by getDay
-    // (no create response named them), so the series id is their record. deleteTask is the BFF's — the app's
-    // and MCP's delete refuse an occurrence only because the series would respawn it, which the tombstone ends.
+    // One occurrence of a recorded series: no create response named it, so the series id is its record, and the
+    // task must carry it.
+    async deleteOccurrence(seriesId: string, taskId: string): Promise<void> {
+      assertLedger(seriesId, 'series');
+      if ((await reads.getTask(taskId))?.seriesId !== seriesId)
+        throw new Error(`${taskId} is not an occurrence of ${seriesId}`);
+      await call<null>('deleteTask', [taskId]);
+    },
+    // A recorded series goes with every occurrence it spawned: those tasks were made server-side, by getDay or
+    // the poller's clock (no create response named them), so the series id is their record. deleteTask is the
+    // BFF's — the app's and MCP's delete refuse an occurrence. Stopped first, so nothing spawns behind the
+    // deletes. A pass under way at the stop can land one more, so it lists until nothing new shows, and once more at
+    // the end. Safe to run again: it exists while it or an occurrence is left (pipeline.ts exists).
     async deleteSeries(id: string): Promise<void> {
       assertLedger(id, 'series');
-      for (const t of (await reads.listTasks()).filter((t) => t.seriesId === id))
-        await call<null>('deleteTask', [t.id]);
+      const listed = (await reads.listSeries()).some((s) => s.id === id);
+      if (listed) await call<DevSeries>('deactivateSeries', [id]);
+      const deleted = new Set<string>(); // an eventual read can list a deleted one again
+      const sweep = async () => {
+        for (;;) {
+          const left = (await reads.listTasks()).filter(
+            (t) => t.seriesId === id && !deleted.has(t.id),
+          );
+          if (!left.length) return;
+          for (const t of left) {
+            await call<null>('deleteTask', [t.id]);
+            deleted.add(t.id);
+          }
+        }
+      };
+      await sweep();
+      if (!listed) return;
       await call<null>('deleteSeries', [id]);
+      await sweep();
     },
     // The area write (setCategoryArea). `area` is sent as given — a step proving the refusal passes a bad one.
     async setCategoryArea(id: string, area: string | null): Promise<DevCategory> {

@@ -5,7 +5,7 @@ import { inOrder } from '../inOrder';
 import { qk } from '../queryKeys';
 import { useSettings } from './useSettings';
 
-// getDay lazily materializes due recurring occurrences and sweeps stale planned tasks back to backlog
+// getDay makes the due recurring occurrences not there yet and sweeps stale planned tasks back to backlog
 // (stub + Lambda both). Sibling task queries may have resolved before those writes landed, so refetch
 // them once the day comes back — once per real fetch, not per mounted consumer. Waits for settings:
 // callers derive `day` from dayStartHour with a fallback, and a fallback that lands on tomorrow would

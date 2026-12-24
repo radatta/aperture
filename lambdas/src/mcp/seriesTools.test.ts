@@ -93,6 +93,7 @@ describe('create_series / list_series', () => {
     });
     expect(other).toEqual([]);
     const tool = TOOLS.find((t) => t.name === 'create_series');
+    expect(tool?.description).toContain('whether or not the app is opened');
     const { rule: ruleSchema } = tool?.inputSchema.properties as {
       rule: { properties: { kind: { enum: string[] }; day: unknown } };
     };

@@ -664,7 +664,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'delete_task',
     description:
-      'Permanently delete a task (no restore tool). Also removes its day plans and attachments (their stored file bytes too), DELETES its linked Google Calendar event if it has one, and its logged time stops counting toward calibration. Deleting a parent deletes every one of its parts the same way — confirm the count with the user first. The result carries the deleted task’s title (as last read), so you can confirm it was the right one, and the ids of any parts deleted with it: { deleted, title, parts? }. Refused for a recurring occurrence (seriesId set) — the series would just respawn it. To abandon a task while keeping its history, use update_task status=cancelled instead.',
+      'Permanently delete a task (no restore tool). Also removes its day plans and attachments (their stored file bytes too), DELETES its linked Google Calendar event if it has one, and its logged time stops counting toward calibration. Deleting a parent deletes every one of its parts the same way — confirm the count with the user first. The result carries the deleted task’s title (as last read), so you can confirm it was the right one, and the ids of any parts deleted with it: { deleted, title, parts? }. Refused for a recurring occurrence (seriesId set): cancel that day’s copy (update_task status=cancelled) or stop the series (stop_series) instead. To abandon a task while keeping its history, use update_task status=cancelled instead.',
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string' } },
@@ -676,7 +676,7 @@ export const TOOLS: Tool[] = [
       // deleteTask is idempotent (a bad id silently no-ops), so check first — a typo'd id should say so.
       const task = (await ctx.dispatch('getTask', [id])) as Task | null;
       if (!task) throw new Error(`Not found: ${id}`);
-      // Same guard as the UI (TaskEditor hides Delete): getDay would respawn a deleted occurrence.
+      // Same guard as the UI (TaskEditor hides Delete): an occurrence is dropped, or its series stopped.
       if (task.seriesId !== null) {
         throw new Error(
           'Recurring occurrence — use update_task status=cancelled instead of deleting',

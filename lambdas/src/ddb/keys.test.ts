@@ -136,6 +136,11 @@ describe('single-table keys', () => {
     expect(pushSk.user('u1')).toBe('user#u1');
     expect(pushSk.user('u1').startsWith(pushSk.userPrefix())).toBe(true);
     expect(pushSk.health()).toBe('health');
+    // The tick reads both lists in one range, the series clock's first; the heartbeat stays outside it.
+    expect(pushSk.series('u1')).toBe('series#u1');
+    expect(pushSk.series('u1').startsWith(pushSk.seriesPrefix())).toBe(true);
+    expect(pushSk.seriesPrefix() < pushSk.userPrefix()).toBe(true);
+    expect(pushSk.health() < pushSk.seriesPrefix()).toBe(true);
   });
 
   it('keys the pulse state as one row no other prefix reads, outside the poller range', () => {

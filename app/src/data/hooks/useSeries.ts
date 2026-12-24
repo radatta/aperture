@@ -14,7 +14,7 @@ export function useUpsertSeries() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: UpsertSeriesInput) => api.upsertSeries(input),
-    // The day too: a new series' occurrence due today materializes on the next getDay (lazy recurrence).
+    // The day too: a new series' occurrence due today is made on the next getDay (else by the poller within a minute).
     // Not awaited — the form clears on the write's own answer, like every task write (useTasks.ts).
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: qk.series() });
