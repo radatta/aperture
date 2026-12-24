@@ -526,8 +526,8 @@ export const smallFixes: Scenario = {
         await ctx.page.getByLabel('Estimate (min)').fill('20');
         // Whatever days the form starts on (Mon, Wed, Fri today), each one is unpicked.
         for (const d of ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']) {
-          const day = ctx.page.getByRole('button', { name: d, exact: true, pressed: true });
-          if (await day.count()) await day.click();
+          const day = ctx.page.getByRole('button', { name: d, exact: true });
+          if ((await day.getAttribute('aria-pressed')) === 'true') await day.click();
         }
         await ctx.page.getByRole('button', { name: 'Add series' }).click();
         await ctx.ui.expectText(NO_DAY, 15_000);
